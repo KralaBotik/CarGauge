@@ -8,7 +8,7 @@ struct DriveDashboardReadings: View {
 
     var body: some View {
         if !drive.supported.isEmpty {
-            GaugeSection(title: "Телеметрия") {
+            GaugeSection(title: "Расход топлива") {
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
                     let now = DriveClock.now
                     let rate = drive.fuel?.validUntil.map { now <= $0 } == true ? drive.fuel : nil
@@ -18,12 +18,8 @@ struct DriveDashboardReadings: View {
                         .accessibilityLabel(Text("Расход · расчёт, \(driveValue(rate?.litresPerHour, unit: "л/ч"))"))
                         .accessibilityIdentifier("live-fuel-rate")
                     LabeledContent("Расход в движении", value: driveValue(rate?.litresPer100km(speed: speed), unit: "л/100 км"))
-                    Text("Speed Density · экспериментальная оценка")
-                        .font(.caption).foregroundStyle(palette.muted)
                     if rate == nil {
-                        Text(drive.targetProfileConfirmed
-                             ? "Оценка доступна при свежих данных и штатном замкнутом контуре."
-                             : "Ожидание совпадения карт PID с профилем G4FC.")
+                        Text("Расчёт появится, когда будут доступны свежие показания двигателя.")
                             .font(.caption).foregroundStyle(palette.muted)
                     }
                     ForEach(drive.supported.filter { drive.visibleSignals.contains($0) }) { signal in
@@ -65,59 +61,89 @@ struct DriveHistorySection: View {
     @ObservedObject var drive: DriveMonitor
     @Environment(\.gaugePalette) private var palette
     @State private var trips: [RecordedTrip] = []
+    @State private var fills: [MaintenanceFill] = []
     @State private var selected: RecordedTrip?
     @State private var more = false
-    @State private var size: Int64?
     @State private var message: String?
-    @State private var calibration = false
 
     var body: some View {
-        GaugeSection(title: "История поездок", headerID: "recorded-trips") {
-            Text("Запись начинается после первого ответа двигателя. Время без подтверждённых оборотов отмечается отдельно.")
-                .font(.footnote).foregroundStyle(palette.muted)
-            if trips.isEmpty { Text("Здесь появятся сохранённые поездки.").font(.subheadline) }
-            ForEach(trips) { trip in
-                Button { selected = trip } label: {
-                    HStack(alignment: .firstTextBaseline) {
-                        VStack(alignment: .leading, spacing: GaugeSpacing.xsmall) {
-                            Text(trip.startedAt, format: .dateTime.day().month().hour().minute()).font(.headline)
-                            Text("\(driveValue(trip.distanceKm, unit: "км")) · \(driveDuration(trip.observedEngineSeconds))")
-                                .font(.caption).foregroundStyle(palette.muted)
-                        }
-                        Spacer()
-                        Image(systemName: "chevron.right").accessibilityHidden(true)
-                    }
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+        Group {
+            if let current = trips.first, current.finishReason == nil {
+                GaugeSection(title: "Текущая поездка") { tripRow(current) }
+            }
+            GaugeSection(title: "Завершённые поездки", headerID: "recorded-trips") {
+                let previous = trips.filter { $0.finishReason != nil }
+                if previous.isEmpty {
+                    Text("Здесь появятся поездки после записи показаний автомобиля.")
+                        .font(.subheadline).foregroundStyle(palette.muted)
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("recorded-trip")
+                ForEach(previous) { tripRow($0) }
+                if more {
+                    Button("Показать раньше") { Task { await load(append: true) } }.buttonStyle(GaugeActionStyle())
+                }
+                if let message { Text(message).font(.footnote).foregroundStyle(palette.warning) }
             }
-            if more { Button("Показать раньше") { Task { await load(append: true) } }.buttonStyle(GaugeActionStyle()) }
-            if let size {
-                LabeledContent("Локальная база", value: ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
-                    .accessibilityIdentifier("history-space")
-            }
-            if let message { Text(message).font(.footnote).foregroundStyle(palette.warning) }
-            Button("Калибровка по заправкам") { calibration = true }
-                .buttonStyle(GaugeActionStyle())
-                .accessibilityIdentifier("fuel-calibration")
         }
-        .task { await load(append: false) }
+        .task {
+            await load()
+            // Keep the active row current while the list is open.
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(5)) } catch { break }
+                if !trips.isEmpty && trips.first?.finishReason != nil && drive.readings.isEmpty { continue }
+                await load(preservePages: true)
+            }
+        }
         .sheet(item: $selected) { DriveTripDetail(drive: drive, trip: $0) }
-        .sheet(isPresented: $calibration) { DriveCalibrationView(drive: drive) }
     }
 
-    private func load(append: Bool) async {
+    private func tripRow(_ trip: RecordedTrip) -> some View {
+        Button { selected = trip } label: {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: GaugeSpacing.xsmall) {
+                    Text(trip.startedAt, format: .dateTime.day().month().hour().minute()).font(.headline)
+                    Text("\(driveValue(trip.distanceKm, unit: "км")) · \(driveDuration(trip.elapsedSeconds))")
+                        .font(.subheadline)
+                    if let rate = trip.averageLitresPer100km {
+                        Text("Расход ≈ " + driveValue(rate, unit: "л/100 км")).font(.caption)
+                    } else if let litres = trip.litres {
+                        Text("Израсходовано ≈ " + driveValue(litres, unit: "л")).font(.caption)
+                    }
+                    if let cost = tripCost(trip) {
+                        Text("Топливо ≈ " + cost.formatted(.currency(code: "RUB"))).font(.caption)
+                    }
+                }
+                Spacer()
+                Image(systemName: "chevron.right").accessibilityHidden(true)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .monospacedDigit()
+        .accessibilityIdentifier("recorded-trip")
+    }
+
+    private func tripCost(_ trip: RecordedTrip) -> Double? {
+        guard let volume = trip.litres,
+              let entry = fills.first(where: { $0.date.value.map { $0 <= trip.startedAt } == true }),
+              let cost = entry.knownCost, entry.litres > 0 else { return nil }
+        return volume * Double(cost) / (100 * entry.litres)
+    }
+
+    private func load(append: Bool = false, preservePages: Bool = false) async {
         do {
             let page = try await drive.archive.recentTrips(before: append ? trips.last?.id : nil, limit: 25)
-            size = try await drive.archive.databaseSize()
-            if append { trips += page } else { trips = page }
-            more = page.count == 25
+            fills = try await drive.archive.maintenanceWithoutAttachments().fills
+                .filter { $0.date.certainty == .exact }
+                .sorted { ($0.date.value ?? .distantPast) > ($1.date.value ?? .distantPast) }
+            if append { trips += page }
+            else if preservePages {
+                let ids = Set(page.map(\.id))
+                trips = page + trips.dropFirst(25).filter { !ids.contains($0.id) }
+            } else { trips = page }
+            if !preservePages { more = page.count == 25 }
             message = nil
-        } catch {
-            message = error.localizedDescription
-        }
+        } catch { message = "История поездок недоступна." }
     }
 }
 
@@ -297,6 +323,9 @@ struct DriveTripDetail: View {
 struct DriveSettingsSection: View {
     @ObservedObject var drive: DriveMonitor
     @State private var showsCalibration = false
+    @State private var size: Int64?
+    @State private var showsBackup = false
+    @AppStorage("fuelJournalCoverageAttested") private var autoCalibration = false
 
     var body: some View {
         GaugeSection(title: "Показания автомобиля") {
@@ -307,9 +336,26 @@ struct DriveSettingsSection: View {
                     }))
                 }
             }
-            Button("Калибровка по заправкам") { showsCalibration = true }.buttonStyle(GaugeActionStyle())
         }
+        GaugeSection(title: "Данные и расход") {
+            if let size {
+                LabeledContent("Место на устройстве", value: ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
+                    .accessibilityIdentifier("history-space")
+            }
+            Toggle("Уточнять расход по журналу заправок", isOn: $autoCalibration)
+                .onChange(of: autoCalibration) { _, enabled in
+                    if enabled { Task { await drive.service.updateFuelEstimate() } }
+                }
+            Text("Включайте, если записываете все заправки и всю работу двигателя между полными баками.")
+                .font(.footnote).foregroundStyle(.secondary)
+            DisclosureGroup("Резервная копия и параметры расчёта") {
+                Button("Экспорт и копия базы") { showsBackup = true }.buttonStyle(GaugeActionStyle())
+                Button("Параметры расчёта") { showsCalibration = true }.buttonStyle(GaugeActionStyle())
+            }
+        }
+        .task { size = try? await drive.archive.databaseSize() }
         .sheet(isPresented: $showsCalibration) { DriveCalibrationView(drive: drive) }
+        .sheet(isPresented: $showsBackup) { VehicleReportSheet(archive: drive.archive, initialScope: .diagnostics) }
     }
 }
 

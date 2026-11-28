@@ -27,13 +27,14 @@ import Foundation
     private var scheduledOnLink = false
     private var connectedAt: Date?
     private var lastVoltage: Double?
-    private var currentCalibration: Double = 1
+    private var currentCalibration: Double { service.calibrationFactor ?? 1 }
     private var lastThermalLevel: ThermalLevel?
     private static let signalsKey = "carGauge-visible-signals-v1"
 
     init() {
         #if DEBUG
-        let testingFixture = ProcessInfo.processInfo.arguments.contains("--telemetry-history-fixture")
+        let arguments = ProcessInfo.processInfo.arguments
+        let testingFixture = arguments.contains("--telemetry-history-fixture") || arguments.contains("--offline-usability-fixture")
         #else
         let testingFixture = false
         #endif
@@ -51,6 +52,38 @@ import Foundation
             visibleSignals = [.speed]
         }
     }
+
+    #if DEBUG
+    private var seededUsabilityFixture = false
+
+    func seedUsabilityFixture() async {
+        guard ProcessInfo.processInfo.arguments.contains("--offline-usability-fixture"),
+              !seededUsabilityFixture else { return }
+        seededUsabilityFixture = true
+        let owner = UUID()
+        let start = Date.now.addingTimeInterval(-7200)
+        for i in 0...60 {
+            let date = start.addingTimeInterval(Double(i))
+            let reading = DriveReading(signal: .coolant, value: 90, bytes: [130], timestamp: date, monotonic: Double(i))
+            _ = try? await archive.record(owner: owner, frame: .init(timestamp: date, monotonic: Double(i),
+                readings: [reading], rpm: 1700, speed: 44, fuel: nil))
+        }
+        try? await archive.end(owner: owner, reason: "engine_stopped")
+        let reading = MaintenanceOdometer(date: start, odometer: .init(123_456))
+        _ = try? await archive.applyMaintenance(.saveOdometer(reading))
+        _ = try? await archive.applyMaintenance(.saveRecord(.init(date: .init(start), work: [
+            .init(componentID: "engine-oil"), .init(componentID: "oil-filter")
+        ])))
+        var report = DiagnosticReport(startedAt: start, firstObservedCoolantAt: start, adapterName: nil,
+                                      adapterIdentification: nil, source: .simulator, stationaryConfirmedByUser: false)
+        report.state = .completed
+        report.transportProtocol = .can11Bit500
+        report.codes = [.init(status: .stored, replyGroups: [["P0133"]]), .init(status: .pending, replyGroups: [[]])]
+        try? await archive.saveDiagnostic(report)
+        await health.recordedScan(report, owner: owner)
+        await service.refresh()
+    }
+    #endif
 
     var targetProfileConfirmed: Bool { plan.isTargetProfile }
 
@@ -82,7 +115,7 @@ import Foundation
         scheduledOnLink = false
         do {
             let calibration = try await archive.calibration()
-            if liveOwner == owner { currentCalibration = calibration.factor }
+            if liveOwner == owner { service.adoptCalibration(calibration) }
         } catch {
             storageError = error.localizedDescription
         }
@@ -93,7 +126,7 @@ import Foundation
         return time - lastVoltage >= 4
     }
 
-    func settingCalibration(_ calibration: FuelCalibrationState) { currentCalibration = calibration.factor }
+    func settingCalibration(_ calibration: FuelCalibrationState) { service.adoptCalibration(calibration) }
 
     func capture(owner: UUID, client: ELM327Client, background: Bool, thermal: ThermalLevel,
                  thresholds: ThermalThresholds) async throws {
@@ -272,7 +305,10 @@ import Foundation
         }
         do {
             try await archive.end(owner: owner, reason: reason, mayResume: mayResume)
-            if !mayResume { await service.refresh() }
+            if !mayResume {
+                await service.updateFuelEstimate()
+                await service.refresh()
+            }
         } catch { storageError = error.localizedDescription }
     }
 }

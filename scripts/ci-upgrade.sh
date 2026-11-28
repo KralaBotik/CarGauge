@@ -6,7 +6,7 @@ output="$2"
 derived="$3"
 old="$output/Legacy"
 bundle=com.cargauge.prototype
-base=7d6e89cd0a67dfc91c328fa146101d45a10aa7d6
+base=47cb185ef4bc96cb63b9f7717edb1f8646048acf
 
 mkdir -p "$old"
 git archive "$base" | tar -xf - -C "$old"
@@ -24,7 +24,7 @@ old_app="$old/DerivedData/Build/Products/Release-iphonesimulator/CarGauge.app"
 new_app="$derived/Build/Products/Release-iphonesimulator/CarGauge.app"
 xcrun simctl install "$simulator" "$old_app"
 before="$(xcrun simctl get_app_container "$simulator" "$bundle" data)"
-python3 - "$before" "$bundle" "$old/Sources/CarGaugeCore/TelemetryArchive.swift" <<'PY'
+python3 - "$before" "$bundle" "$old/Sources/CarGaugeCore/TelemetryArchive.swift" "$old/Sources/CarGaugeCore/VehicleHealthArchive.swift" <<'PY'
 import json
 import plistlib
 import re
@@ -42,13 +42,15 @@ destination.write_bytes(plistlib.dumps({
     "thermalThresholds": json.dumps({"operating": 80, "warning": 108, "critical": 115}).encode(),
 }))
 source = Path(sys.argv[3]).read_text()
-schema = re.search(r'private static let schema = """(.*?)"""', source, re.S).group(1)
+schema = re.search(r'static let schemaV1 = """(.*?)"""', source, re.S).group(1)
+health = re.search(r'static let healthSchema = """(.*?)"""', Path(sys.argv[4]).read_text(), re.S).group(1)
 history = Path(sys.argv[1]) / "Library" / "Application Support" / "CarGauge" / "History.sqlite3"
 history.parent.mkdir(parents=True, exist_ok=True)
 with sqlite3.connect(history) as db:
     db.executescript(schema)
+    db.executescript(health)
     db.executescript("""
-    PRAGMA user_version = 1;
+    PRAGMA user_version = 2;
     INSERT INTO trip(id,owner,started_utc,last_utc,finish) VALUES(908,'upgrade-ci',100,105,'engine_stopped');
     INSERT INTO frame(id,trip_id,utc,elapsed,observed,km,base_litres,litres,idle,discontinuous)
       VALUES(909,908,104,4,4,.04,.001,.002,0,0);
@@ -70,7 +72,7 @@ import plistlib
 import sys
 from pathlib import Path
 
-for app, version in zip(sys.argv[1:3], ["0.8.0", "0.9.0"], strict=True):
+for app, version in zip(sys.argv[1:3], ["0.9.0", "0.9.1"], strict=True):
     info = plistlib.loads((Path(app) / "Info.plist").read_bytes())
     assert info["CFBundleShortVersionString"] == version and info["CFBundleIdentifier"] == sys.argv[4]
 p = plistlib.loads((Path(sys.argv[3]) / "Library" / "Preferences" / (sys.argv[4] + ".plist")).read_bytes())
@@ -78,7 +80,7 @@ assert p["appearance"] == "light" and p["autoConnect"] is False and p["autoLiveA
 assert json.loads(p["verifiedOBDAdapter"])["id"] == "00000000-0000-0000-0000-000000000001"
 assert json.loads(p["thermalThresholds"])["warning"] == 108
 assert json.loads(p["verifiedOBDAdapter"])["name"] == "Vgate iCar Pro BLE (CI)"
-print("VERIFIED: CarGauge 0.8.0 -> 0.9.0 update preserved preferences and verified adapter")
+print("VERIFIED: CarGauge 0.9.0 -> 0.9.1 update preserved preferences and verified adapter")
 PY
 # Xcode may reinstall the test app and move its data container. Verify the
 # database through a direct launch of the actual upgraded app first.
@@ -109,7 +111,7 @@ while True:
     if time.monotonic() >= deadline:
         raise RuntimeError(f"Release did not migrate the seeded SQLite database at {history}: {last_state}")
     time.sleep(0.5)
-print("VERIFIED: 0.8 SQLite trip, raw PID and fuel calibration survived app upgrade")
+print("VERIFIED: 0.9 SQLite trip, raw PID and fuel calibration survived app upgrade")
 PY
 xcrun simctl terminate "$simulator" "$bundle"
 

@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 @MainActor
 struct MaintenanceRecordEditor: View {
     let components: [MaintenanceComponent]
+    let suggested: MaintenanceOdometer?
     let commit: MaintenanceCommit
     @State private var draft: MaintenanceRecord
     @State private var isImporting = false
@@ -17,24 +18,16 @@ struct MaintenanceRecordEditor: View {
     @State private var confirmsRemoval = false
     @State private var fileToRemove: MaintenanceAttachment?
 
-    init(record: MaintenanceRecord?, components: [MaintenanceComponent], commit: @escaping MaintenanceCommit) {
+    init(record: MaintenanceRecord?, components: [MaintenanceComponent], suggested: MaintenanceOdometer?, commit: @escaping MaintenanceCommit) {
         _draft = State(initialValue: record ?? .init(date: .init(.now), work: [.init(componentID: "")]))
         self.components = components
+        self.suggested = suggested
         self.commit = commit
     }
 
     var body: some View {
         MaintenanceEditorForm(title: "Обслуживание", identifier: "maintenance-record-editor",
                               saveIdentifier: "maintenance-save-record", save: { try await commit(.saveRecord(draft)) }) {
-            Section("Общие сведения") {
-                MaintenanceBasisDate(title: "Дата и время работы", value: $draft.date, includesTime: true)
-                MaintenanceBasisNumber(title: "Пробег, км", value: $draft.odometer)
-                MaintenanceBasisNumber(title: "Моточасы, ч", value: $draft.engineHours)
-                Picker("Где выполнено", selection: $draft.provider) {
-                    ForEach(MaintenanceProvider.allCases) { Text($0.title).tag($0) }
-                }
-                TextField("Комментарий к записи", text: $draft.comment, axis: .vertical)
-            }
             Section("Работы") {
                 ForEach($draft.work) { $job in
                     MaintenanceWorkEditor(work: $job, components: components)
@@ -44,7 +37,26 @@ struct MaintenanceRecordEditor: View {
                     .accessibilityIdentifier("maintenance-add-work")
                     .disabled(draft.work.count >= 64)
             }
-            Section("Фото и чеки") {
+            Section("Когда и при каком пробеге") {
+                DisclosureGroup(draft.date.value.map { "Дата · " + $0.formatted(date: .abbreviated, time: .omitted)
+                    + (draft.date.certainty == .approximate ? " (примерно)" : "") } ?? "Дата неизвестна") {
+                    MaintenanceBasisDate(title: "Дата работы", value: $draft.date)
+                }
+                ServiceMileageField(value: $draft.odometer, suggested: suggested)
+                DisclosureGroup("Дополнительно") {
+                    if draft.odometer.value != nil {
+                        Toggle("Примерный пробег", isOn: Binding(get: { draft.odometer.certainty == .approximate },
+                            set: { draft.odometer.certainty = $0 ? .approximate : .exact }))
+                    }
+                    MaintenanceBasisNumber(title: "Моточасы, ч", value: $draft.engineHours)
+                    Picker("Где выполнено", selection: $draft.provider) {
+                        ForEach(MaintenanceProvider.allCases) { Text($0.title).tag($0) }
+                    }
+                    TextField("Комментарий к записи", text: $draft.comment, axis: .vertical)
+                }
+            }
+            Section {
+                DisclosureGroup("Фото и чеки") {
                 PhotosPicker(selection: $photo, matching: .images) {
                     Label("Добавить фото", systemImage: "photo")
                 }
@@ -70,6 +82,7 @@ struct MaintenanceRecordEditor: View {
                 Text("До 2 МиБ на файл и 8 МиБ на запись. Изображения и PDF остаются в устройстве.")
                     .font(.footnote).foregroundStyle(.secondary)
                 if let fileError { Text(fileError).font(.footnote).foregroundStyle(.red) }
+                }
             }
         }
         .fileImporter(isPresented: $isImporting, allowedContentTypes: [.jpeg, .png, .heic, .heif, .pdf]) { result in
@@ -138,7 +151,13 @@ struct MaintenanceRecordEditor: View {
 private struct MaintenanceWorkEditor: View {
     @Binding var work: MaintenanceWork
     let components: [MaintenanceComponent]
-    @State private var showDetails = true
+    @State private var showDetails: Bool
+
+    init(work: Binding<MaintenanceWork>, components: [MaintenanceComponent]) {
+        _work = work
+        self.components = components
+        _showDetails = State(initialValue: work.wrappedValue.componentID.isEmpty || work.wrappedValue.inspection != nil)
+    }
 
     var body: some View {
         DisclosureGroup(isExpanded: $showDetails) {
@@ -150,8 +169,6 @@ private struct MaintenanceWorkEditor: View {
             Picker("Вид работы", selection: $work.operation) {
                 ForEach(MaintenanceOperation.allCases) { Text($0.title).tag($0) }
             }
-            MaintenanceMoneyField(title: "Стоимость работ, ₽", value: $work.laborCostMinor)
-            TextField("Комментарий к работе", text: $work.comment, axis: .vertical)
             if work.inspection != nil {
                 MaintenanceInspectionEditor(inspection: Binding(
                     get: { work.inspection ?? .init() }, set: { work.inspection = $0 }
@@ -160,12 +177,16 @@ private struct MaintenanceWorkEditor: View {
             } else {
                 Button("Добавить измерения и осмотр") { work.inspection = .init() }
             }
-            ForEach($work.parts) { $part in
-                MaintenancePartEditor(part: $part)
+            DisclosureGroup("Запчасти, расходы и комментарий") {
+                MaintenanceMoneyField(title: "Стоимость работ, ₽", value: $work.laborCostMinor)
+                TextField("Комментарий к работе", text: $work.comment, axis: .vertical)
+                ForEach($work.parts) { $part in
+                    MaintenancePartEditor(part: $part)
+                }
+                .onDelete { work.parts.remove(atOffsets: $0) }
+                Button("Добавить запчасть или жидкость") { work.parts.append(.init()) }
+                    .disabled(work.parts.count >= 32)
             }
-            .onDelete { work.parts.remove(atOffsets: $0) }
-            Button("Добавить запчасть или жидкость") { work.parts.append(.init()) }
-                .disabled(work.parts.count >= 32)
         } label: {
             Text(components.first { $0.id == work.componentID }?.title ?? "Новая работа").font(.headline)
         }

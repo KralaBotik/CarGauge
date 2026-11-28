@@ -38,7 +38,7 @@ final class DashboardUITests: XCTestCase {
 
     @MainActor func testWaitingForFirstReadingDoesNotShowEmptyInstruments() {
         let app = launch(appearance: "dark", options: ["--adapter-waiting-fixture"])
-        XCTAssertTrue(app.staticTexts["Ожидание первого замера"].waitForExistence(timeout: responseTimeout))
+        XCTAssertTrue(app.staticTexts["Ожидание ответа ЭБУ"].waitForExistence(timeout: responseTimeout))
         XCTAssertFalse(app.staticTexts["coolant-value"].exists)
         XCTAssertFalse(app.buttons["retry-connection"].exists)
         snapshot(app, named: "03-Connecting")
@@ -56,7 +56,7 @@ final class DashboardUITests: XCTestCase {
         snapshot(app, named: "05-Driving-Light")
 
         app.buttons["chart-preview"].tap()
-        XCTAssertTrue(app.staticTexts["Температура за сеанс"].waitForExistence(timeout: responseTimeout))
+        XCTAssertTrue(app.staticTexts["Завершённые поездки"].waitForExistence(timeout: responseTimeout))
         XCTAssertTrue(app.staticTexts["source-indicator"].exists)
         XCTAssertTrue(app.buttons["history-nav"].isSelected)
         snapshot(app, named: "06-Trip-History")
@@ -64,9 +64,8 @@ final class DashboardUITests: XCTestCase {
         app.buttons["instruments-nav"].tap()
         XCTAssertTrue(app.staticTexts["coolant-value"].waitForExistence(timeout: responseTimeout))
         app.buttons["history-nav"].tap()
-        XCTAssertTrue(app.staticTexts["Температура за сеанс"].waitForExistence(timeout: responseTimeout))
+        XCTAssertTrue(app.staticTexts["Завершённые поездки"].waitForExistence(timeout: responseTimeout))
         app.buttons["settings-nav"].tap()
-        XCTAssertTrue(app.buttons["settings-nav"].isSelected)
         XCTAssertTrue(app.staticTexts["Оформление"].waitForExistence(timeout: responseTimeout))
         XCTAssertFalse(app.descendants(matching: .any)["simulation-scenario"].firstMatch.exists)
         snapshot(app, named: "07-Settings")
@@ -78,8 +77,10 @@ final class DashboardUITests: XCTestCase {
         XCTAssertTrue(app.switches["auto-live-activity"].exists)
         #endif
         XCTAssertTrue(diagnostics.isHittable)
-        XCTAssertLessThanOrEqual(diagnostics.frame.maxY, app.buttons["settings-nav"].frame.minY)
         diagnostics.tap()
+        let technical = app.buttons["Подробности подключения"]
+        for _ in 0..<5 where !technical.isHittable { app.swipeUp() }
+        technical.tap()
         let pid = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "PID 0105")).firstMatch
         XCTAssertTrue(pid.waitForExistence(timeout: responseTimeout))
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "0100")).firstMatch.exists)
@@ -95,13 +96,12 @@ final class DashboardUITests: XCTestCase {
     @MainActor func testReadOnlySurveyShowsCompletedFixtureAndExportFormats() {
         let app = launch(options: ["--diagnostic-survey-fixture"])
         XCTAssertTrue(app.staticTexts["coolant-value"].waitForExistence(timeout: responseTimeout))
-        app.buttons["settings-nav"].tap()
         let diagnostics = app.buttons["diagnostics-nav"]
         for _ in 0..<6 where !diagnostics.isHittable { app.swipeUp() }
         XCTAssertTrue(diagnostics.isHittable)
         diagnostics.tap()
         let start = app.buttons["survey-start"]
-        for _ in 0..<4 where !start.isHittable { app.swipeUp() }
+        for _ in 0..<10 where !start.isHittable { app.swipeUp() }
         XCTAssertTrue(start.isHittable)
         start.tap()
         let confirm = app.buttons.matching(identifier: "survey-confirm").firstMatch
@@ -154,22 +154,65 @@ final class DashboardUITests: XCTestCase {
         app.buttons["maintenance-save-odometer"].tap()
         XCTAssertTrue(app.buttons["maintenance-add-odometer"].waitForExistence(timeout: responseTimeout))
 
-        app.buttons["Журнал"].tap()
-        let add = app.buttons["maintenance-add-record"]
-        XCTAssertTrue(add.waitForExistence(timeout: responseTimeout))
-        snapshot(app, named: "19-Maintenance-Journal")
-        add.tap()
-        XCTAssertTrue(app.buttons["Отмена"].waitForExistence(timeout: responseTimeout))
+        let quick = app.buttons["garage-quick-work"]
+        reveal(quick, in: app)
+        quick.tap()
+        let oil = app.buttons["Масло и масляный фильтр"].firstMatch
+        XCTAssertTrue(oil.waitForExistence(timeout: responseTimeout))
+        oil.tap()
+        let filter = app.staticTexts["Масляный фильтр"].firstMatch
+        XCTAssertTrue(filter.waitForExistence(timeout: responseTimeout))
         snapshot(app, named: "20-Maintenance-Editor")
-        app.buttons["Отмена"].tap()
-        app.buttons["Топливо"].tap()
-        XCTAssertTrue(app.buttons["maintenance-add-fill"].waitForExistence(timeout: responseTimeout))
-        snapshot(app, named: "21-Maintenance-Fuel")
-        app.buttons["maintenance-add-fill"].tap()
-        XCTAssertTrue(app.textFields["maintenance-fill-litres"].waitForExistence(timeout: responseTimeout))
+        app.buttons["maintenance-save-record"].tap()
+        XCTAssertTrue(quick.waitForExistence(timeout: responseTimeout))
+
+        reveal(quick, in: app)
+        quick.tap()
+        app.buttons["Осмотр передних колодок"].firstMatch.tap()
+        let findings = app.buttons["Результат и измерения"].firstMatch
+        reveal(findings, in: app)
+        findings.tap()
+        let verdict = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Заключение осмотра")).firstMatch
+        reveal(verdict, in: app)
+        verdict.tap()
+        app.buttons["По осмотру замечаний нет"].firstMatch.tap()
+        app.buttons["maintenance-save-record"].tap()
+        XCTAssertTrue(quick.waitForExistence(timeout: responseTimeout))
+
+        let addFuel = app.buttons["maintenance-add-fill"].firstMatch
+        reveal(addFuel, in: app)
+        addFuel.tap()
+        let litres = app.textFields["maintenance-fill-litres"]
+        XCTAssertTrue(litres.waitForExistence(timeout: responseTimeout))
         snapshot(app, named: "27-Refuel-Editor")
-        app.buttons["Отмена"].tap()
-        app.buttons["Каталог"].tap()
+        litres.tap()
+        litres.typeText("30")
+        let paid = app.textFields["Стоимость, ₽"]
+        reveal(paid, in: app)
+        paid.tap()
+        paid.typeText("2100")
+        XCTAssertTrue(app.descendants(matching: .any)["fuel-calculated-field"].firstMatch.exists)
+        app.buttons["maintenance-save-fill"].tap()
+        XCTAssertTrue(quick.waitForExistence(timeout: responseTimeout))
+
+        let due = app.staticTexts["garage-due"]
+        reveal(due, in: app)
+        snapshot(app, named: "18-Maintenance-Filled")
+        let journal = app.buttons["Журнал"].firstMatch
+        reveal(journal, in: app)
+        journal.tap()
+        XCTAssertTrue(app.staticTexts["maintenance-journal"].waitForExistence(timeout: responseTimeout))
+        snapshot(app, named: "19-Maintenance-Journal")
+        app.buttons["В гараж"].tap()
+        let fills = app.buttons["Заправки"].firstMatch
+        reveal(fills, in: app)
+        fills.tap()
+        XCTAssertTrue(app.staticTexts["maintenance-fills"].waitForExistence(timeout: responseTimeout))
+        snapshot(app, named: "21-Maintenance-Fuel")
+        app.buttons["В гараж"].tap()
+        let catalog = app.buttons["Каталог"].firstMatch
+        reveal(catalog, in: app)
+        catalog.tap()
         let engine = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Двигатель")).firstMatch
         XCTAssertTrue(engine.waitForExistence(timeout: responseTimeout))
         engine.tap()
@@ -182,10 +225,14 @@ final class DashboardUITests: XCTestCase {
         snapshot(app, named: "23-Maintenance-Export")
     }
 
+    @MainActor private func reveal(_ element: XCUIElement, in app: XCUIApplication) {
+        for _ in 0..<8 where !element.isHittable { app.swipeUp() }
+        XCTAssertTrue(element.isHittable, element.debugDescription)
+    }
+
     @MainActor func testMonitoringRuleDetailsAndReadOnlyHistory() {
         let app = launch(options: ["--telemetry-history-fixture"])
         XCTAssertTrue(app.staticTexts["coolant-value"].waitForExistence(timeout: responseTimeout))
-        app.buttons["settings-nav"].tap()
         let diagnostics = app.buttons["diagnostics-nav"]
         for _ in 0..<7 where !diagnostics.isHittable { app.swipeUp() }
         XCTAssertTrue(diagnostics.isHittable)
@@ -195,6 +242,14 @@ final class DashboardUITests: XCTestCase {
         XCTAssertTrue(report.isHittable)
         XCTAssertTrue(app.staticTexts["source-indicator"].firstMatch.isHittable)
         snapshot(app, named: "24-Vehicle-Monitoring")
+        let finding = app.buttons["dtc-finding"].firstMatch
+        if finding.waitForExistence(timeout: 15) {
+            reveal(finding, in: app)
+            finding.tap()
+            XCTAssertTrue(app.buttons["Закрыть"].waitForExistence(timeout: responseTimeout))
+            snapshot(app, named: "29-Diagnostic-Problem")
+            app.buttons["Закрыть"].tap()
+        }
         let rule = app.buttons["monitoring-rule-coolant.warning"]
         for _ in 0..<8 where !rule.isHittable { app.swipeUp() }
         XCTAssertTrue(rule.isHittable)
@@ -209,6 +264,30 @@ final class DashboardUITests: XCTestCase {
         baseline.tap()
         XCTAssertTrue(app.buttons["Закрыть"].waitForExistence(timeout: responseTimeout))
         snapshot(app, named: "28-Vehicle-Baseline")
+    }
+
+    @MainActor func testOfflineHomeAndDailyTabsWithSavedData() {
+        for appearance in ["light", "dark"] {
+            let app = launch(appearance: appearance, options: ["--offline-usability-fixture", "-autoConnect", "NO"])
+            let saved = app.staticTexts["last-reading-date"]
+            XCTAssertTrue(saved.waitForExistence(timeout: responseTimeout))
+            reveal(saved, in: app)
+            XCTAssertFalse(app.staticTexts["coolant-value"].exists)
+            snapshot(app, named: appearance == "light" ? "30-Offline-Home-Light" : "31-Offline-Home-Dark")
+            app.buttons["history-nav"].tap()
+            let trip = app.buttons["recorded-trip"].firstMatch
+            XCTAssertTrue(trip.waitForExistence(timeout: responseTimeout))
+            snapshot(app, named: appearance == "light" ? "32-Trip-List-Light" : "33-Trip-List-Dark")
+            app.buttons["diagnostics-nav"].tap()
+            let code = app.buttons["dtc-finding"].firstMatch
+            XCTAssertTrue(code.waitForExistence(timeout: responseTimeout))
+            reveal(code, in: app)
+            snapshot(app, named: appearance == "light" ? "34-Diagnosis-Light" : "35-Diagnosis-Dark")
+            app.buttons["maintenance-nav"].tap()
+            XCTAssertTrue(app.staticTexts["maintenance-odometer"].waitForExistence(timeout: responseTimeout))
+            snapshot(app, named: appearance == "light" ? "36-Garage-Light" : "37-Garage-Dark")
+            app.terminate()
+        }
     }
 
     @MainActor func testThresholdCanBeAdjustedAndReset() {
@@ -312,7 +391,7 @@ final class DashboardUITests: XCTestCase {
         for _ in 0..<5 where !voltage.isHittable { app.swipeUp() }
         XCTAssertTrue(voltage.isHittable)
         assertBottomNavigation(app)
-        XCTAssertLessThanOrEqual(voltage.frame.maxY, app.buttons["settings-nav"].frame.minY)
+        XCTAssertLessThanOrEqual(voltage.frame.maxY, app.buttons["maintenance-nav"].frame.minY)
         snapshot(app, named: "17-Maximum-Text-Scrolled")
     }
 
@@ -344,7 +423,7 @@ final class DashboardUITests: XCTestCase {
     @discardableResult
     @MainActor private func assertBottomNavigation(_ app: XCUIApplication, file: StaticString = #filePath,
                                                      line: UInt = #line) -> CGFloat {
-        let buttons = ["instruments-nav", "history-nav", "settings-nav"].map { app.buttons[$0] }
+        let buttons = ["instruments-nav", "history-nav", "diagnostics-nav", "maintenance-nav"].map { app.buttons[$0] }
         for button in buttons {
             XCTAssertTrue(button.waitForExistence(timeout: responseTimeout), file: file, line: line)
             XCTAssertTrue(button.isHittable, file: file, line: line)
@@ -376,7 +455,7 @@ final class DashboardUITests: XCTestCase {
     @MainActor func testReleaseIgnoresTestLaunchFlags() {
         let app = XCUIApplication()
         app.launchArguments = ["--telemetry-history-fixture", "--diagnostic-survey-fixture", "--simulation-scenario", "overheat", "--adapter-list-fixture", "--adapter-waiting-fixture",
-                               "--glance-preview-fixture", "--connected-dashboard-fixture"]
+                               "--glance-preview-fixture", "--connected-dashboard-fixture", "--offline-usability-fixture"]
         app.launch()
         XCTAssertTrue(app.buttons["find-adapter"].waitForExistence(timeout: responseTimeout))
         XCTAssertFalse(app.staticTexts["coolant-value"].exists)
@@ -388,7 +467,7 @@ final class DashboardUITests: XCTestCase {
     @MainActor func testReleaseUpgradeRetainsPreferences() {
         let app = XCUIApplication()
         app.launchArguments = ["--telemetry-history-fixture", "--diagnostic-survey-fixture", "--simulation-scenario", "overheat", "--adapter-list-fixture", "--adapter-waiting-fixture",
-                               "--glance-preview-fixture", "--connected-dashboard-fixture"]
+                               "--glance-preview-fixture", "--connected-dashboard-fixture", "--offline-usability-fixture"]
         app.launch()
         XCTAssertTrue(app.buttons["retry-connection"].waitForExistence(timeout: responseTimeout))
         XCTAssertFalse(app.staticTexts["coolant-value"].exists)

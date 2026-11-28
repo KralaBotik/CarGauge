@@ -11,6 +11,8 @@ struct DashboardView: View {
     let showAdapter: () -> Void
     let showDiagnostics: () -> Void
     let showMaintenance: () -> Void
+    let showSettings: () -> Void
+    @State private var lastReading: LastVehicleReading?
 
     var body: some View {
         GaugePage(spacing: GaugeSpacing.medium) {
@@ -25,7 +27,7 @@ struct DashboardView: View {
                     let coolant = model.phase == .parked ? nil : model.coolant?.gaugeValue(at: now)
                     if model.phase == .parked {
                         parkedState
-                    } else if coolant == nil && model.history.isEmpty {
+                    } else if coolant == nil {
                         waitingState
                     } else {
                         VStack(spacing: GaugeSpacing.medium) {
@@ -37,13 +39,32 @@ struct DashboardView: View {
                     }
                 }
 
-                if !model.history.isEmpty { chartSection }
                 DriveDashboardReadings(drive: model.drive)
+                if model.phase == .streaming, !model.history.isEmpty { chartSection }
+            }
+            if model.phase != .streaming, let lastReading {
+                GaugeSection(title: "Последний замер") {
+                    LabeledContent("Температура двигателя", value: lastReading.value.formatted(.number.precision(.fractionLength(0))) + " °C")
+                        .monospacedDigit()
+                    Text("Устаревшие данные · " + lastReading.date.formatted(date: .abbreviated, time: .shortened))
+                        .font(.footnote).foregroundStyle(palette.muted)
+                        .accessibilityIdentifier("last-reading-date")
+                    #if DEBUG
+                    if model.drive.isFixture { SourceIndicator(source: .simulator) }
+                    #endif
+                }
             }
             VehicleQuickStatus(health: model.drive.health, service: model.drive.service,
                                openDiagnosis: showDiagnostics, openService: showMaintenance)
         }
         .accessibilityIdentifier("instruments-screen")
+        .task(id: model.phase) {
+            guard previewDate == nil, model.phase != .streaming, model.source == .vehicle || model.drive.isFixture else { return }
+            #if DEBUG
+            await model.drive.seedUsabilityFixture()
+            #endif
+            lastReading = try? await model.drive.archive.lastReceived(.coolant)
+        }
     }
 
     private var isSimulation: Bool {
@@ -64,26 +85,26 @@ struct DashboardView: View {
             .accessibilityAddTraits(.isHeader)
 
         return VStack(alignment: .leading, spacing: GaugeSpacing.xsmall) {
-            if needsAdapter {
+            HStack {
                 title
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .firstTextBaseline, spacing: GaugeSpacing.large) {
-                        title.fixedSize(horizontal: true, vertical: false)
-                        Spacer(minLength: 0)
-                        connectionStatus.fixedSize(horizontal: true, vertical: false)
-                    }
-                    VStack(alignment: .leading, spacing: GaugeSpacing.xsmall) {
-                        title
-                        connectionStatus
-                    }
+                Spacer()
+                Button(action: showSettings) {
+                    Image(systemName: "gearshape")
+                        .font(.title3)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Настройки")
+                .accessibilityIdentifier("settings-nav")
+            }
+            if !needsAdapter {
+                connectionStatus
                 #if DEBUG
                 if isSimulation { SourceIndicator(source: model.source) }
                 #endif
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var connectionStatus: some View {
@@ -101,17 +122,8 @@ struct DashboardView: View {
 
     private var adapterOnboarding: some View {
         VStack(alignment: .leading, spacing: GaugeSpacing.section) {
-            PairingIllustration()
-                .padding(.top, GaugeSpacing.large)
             GaugeHeading(title: "Подключите автомобиль",
-                         subtitle: "CarGauge считывает температуру двигателя через Bluetooth-адаптер.")
-            VStack(alignment: .leading, spacing: GaugeSpacing.medium) {
-                Label("Вставьте адаптер в диагностический разъём", systemImage: "powerplug")
-                Label("Включите зажигание", systemImage: "key")
-            }
-            .font(.body)
-            .foregroundStyle(palette.text)
-
+                         subtitle: "Вставьте адаптер в диагностический разъём и включите зажигание.")
             Button(action: showAdapter) {
                 Label("Найти адаптер", systemImage: "dot.radiowaves.left.and.right")
                     .frame(maxWidth: .infinity, minHeight: 36)
@@ -130,7 +142,7 @@ struct DashboardView: View {
                 ProgressView().tint(palette.accent)
                     .accessibilityLabel("Подключаемся к адаптеру")
             }
-            GaugeHeading(title: failed ? "Проверьте подключение" : waiting ? "Ожидание первого замера" : "Готово к поездке",
+            GaugeHeading(title: failed ? "Проверьте подключение" : waiting ? (model.awaitingECU ? "Ожидание ответа ЭБУ" : "Подключаем адаптер") : "Готово к поездке",
                          subtitle: failed ? connectionHelp : waiting
                              ? "Обычно достаточно включить зажигание."
                              : "Подключитесь, когда автомобиль будет готов.")

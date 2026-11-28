@@ -7,33 +7,10 @@ struct GaugeHistoryView: View {
 
     var body: some View {
         GaugePage(spacing: GaugeSpacing.section) {
-            if let first = model.history.first, let last = model.history.last {
-                GaugeHeading(title: "Температура за сеанс", subtitle: "До 30 минут текущей или последней поездки.")
-                #if DEBUG
-                if model.source == .simulator { SourceIndicator(source: model.source) }
-                #endif
-                WarmupChart(points: model.history, thresholds: model.thresholds, compact: false,
-                            alert: model.level, tripStartedAt: model.tripStartedAt)
-                GaugeSection(title: "Сводка замеров") {
-                    LabeledContent("В начале", value: "\(Int(first.reading.value)) °C")
-                    LabeledContent("Последний замер", value: "\(Int(last.reading.value)) °C")
-                    if let maximum = model.history.map(\.reading.value).max() {
-                        LabeledContent("Максимум", value: "\(Int(maximum)) °C")
-                    }
-                }
-                .monospacedDigit()
-                .accessibilityIdentifier("session-history")
-            } else {
-                Image(systemName: "chart.xyaxis.line")
-                    .font(.system(size: 34, weight: .light))
-                    .foregroundStyle(palette.accent)
-                    .accessibilityHidden(true)
-                GaugeHeading(title: "Температура за сеанс",
-                             subtitle: "Здесь появится график, когда CarGauge получит температуру от автомобиля.")
-            }
-            if model.source == .vehicle || model.drive.isFixture {
-                DriveHistorySection(drive: model.drive)
-            }
+            DriveHistorySection(drive: model.drive)
+            #if DEBUG
+            if model.source == .simulator || model.drive.isFixture { SourceIndicator(source: .simulator) }
+            #endif
         }
         .accessibilityIdentifier("history-screen")
     }
@@ -52,7 +29,7 @@ struct GaugeDiagnosticsView: View {
             #if DEBUG
             if model.source == .simulator && !model.drive.isFixture { SourceIndicator(source: model.source) }
             #endif
-            if model.source == .vehicle {
+            if model.source == .vehicle && !model.drive.isFixture {
                 GaugeSection(title: "Соединение") {
                     diagnosticField("Адаптер", model.configuredName ?? (model.hasConfiguredAdapter ? "Сохранён" : "Не настроен"))
                     diagnosticField("Bluetooth", ble.diagnostic)
@@ -60,31 +37,33 @@ struct GaugeDiagnosticsView: View {
                 }
             }
 
-            GaugeSection(title: "Параметры OBD-II") {
-                LabeledContent("Температура ОЖ", value: "PID 0105")
-                    .accessibilityIdentifier("coolant-pid")
-                LabeledContent("Обороты", value: "PID 010C")
-                LabeledContent("Напряжение", value: voltageSource)
-                diagnosticField("Маски поддержки PID", model.pidSupportSummary)
-                    .accessibilityIdentifier("pid-support-summary")
-            }
-            GaugeDiagnosticSurveyView(model: model)
             if model.source == .vehicle || model.drive.isFixture {
                 VehicleHealthSection(drive: model.drive, health: model.drive.health) {
                     Task { await model.requestWarningNotifications() }
                 }
                 DriveDiagnosticHistory(drive: model.drive)
             }
-            #if !CARGAUGE_BASIC
-            GaugeSection(title: "Общий контейнер виджета") {
-                Text(model.widgetContainerAvailable
-                     ? "Доступен приложению. Откройте виджет, чтобы проверить обмен."
-                     : "Недоступен после текущей подписи. Виджету нужен общий App Group приложения и расширения.")
-                    .font(.subheadline)
-                    .foregroundStyle(palette.muted)
-                    .accessibilityIdentifier("widget-container-state")
+            GaugeDiagnosticSurveyView(model: model)
+            DisclosureGroup("Подробности подключения") {
+                GaugeSection(title: "Параметры OBD-II") {
+                    LabeledContent("Температура ОЖ", value: "PID 0105")
+                        .accessibilityIdentifier("coolant-pid")
+                    LabeledContent("Обороты", value: "PID 010C")
+                    LabeledContent("Напряжение", value: voltageSource)
+                    diagnosticField("Маски поддержки PID", model.pidSupportSummary)
+                        .accessibilityIdentifier("pid-support-summary")
+                }
+                #if !CARGAUGE_BASIC
+                GaugeSection(title: "Общий контейнер виджета") {
+                    Text(model.widgetContainerAvailable
+                         ? "Доступен приложению. Откройте виджет, чтобы проверить обмен."
+                         : "Недоступен после текущей подписи. Виджету нужен общий App Group приложения и расширения.")
+                        .font(.subheadline)
+                        .foregroundStyle(palette.muted)
+                        .accessibilityIdentifier("widget-container-state")
+                }
+                #endif
             }
-            #endif
         }
         .accessibilityIdentifier("diagnostics-screen")
         #if DEBUG
@@ -113,7 +92,6 @@ struct GaugeSettingsView: View {
     @Binding var appearance: GaugeAppearance
     let isActive: Bool
     let showAdapter: () -> Void
-    let showDiagnostics: () -> Void
     @State private var confirmsReset = false
 
     var body: some View {
@@ -198,11 +176,6 @@ struct GaugeSettingsView: View {
             }
 
             GaugeRule()
-            Button(action: showDiagnostics) {
-                Label("Диагностика", systemImage: "waveform.path.ecg")
-            }
-            .buttonStyle(GaugeActionStyle())
-            .accessibilityIdentifier("diagnostics-nav")
             DriveSettingsSection(drive: model.drive)
         }
         .accessibilityIdentifier("settings-screen")

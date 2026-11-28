@@ -10,6 +10,8 @@ import UserNotifications
     let archive: TelemetryArchive
     let testData: Bool
     private var refreshing = false
+    private(set) var calibrationFactor: Double?
+    private var calibrating = false
     private var refreshRequested = false
 
     init(archive: TelemetryArchive, testData: Bool) {
@@ -31,8 +33,24 @@ import UserNotifications
                 _ = try? await center.requestAuthorization(options: [.alert, .badge])
             }
         }
+        if case .saveFill = change { await updateFuelEstimate() }
         await refresh()
         return ledger
+    }
+
+    func adoptCalibration(_ state: FuelCalibrationState) { calibrationFactor = state.factor }
+
+    func updateFuelEstimate() async {
+        guard !testData, UserDefaults.standard.bool(forKey: "fuelJournalCoverageAttested"), !calibrating else { return }
+        calibrating = true
+        defer { calibrating = false }
+        guard let intervals = try? await archive.maintenanceWithoutAttachments().fuelIntervals else { return }
+        for interval in intervals.reversed() {
+            guard UserDefaults.standard.bool(forKey: "fuelJournalCoverageAttested") else { return }
+            if let state = try? await archive.calibrateFromJournal(startID: interval.start.id, endID: interval.end.id, attestsCoverage: true) {
+                adoptCalibration(state)
+            }
+        }
     }
 
     func refresh() async {

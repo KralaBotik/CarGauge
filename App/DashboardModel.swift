@@ -3,7 +3,7 @@ import Combine
 import Foundation
 import UserNotifications
 
-enum MeasurementPhase {
+enum MeasurementPhase: Hashable {
     case idle, awaitingAdapter, connecting, streaming, retrying, failed, stopped, parked
 }
 
@@ -85,6 +85,8 @@ enum MeasurementPhase {
         return .vehicle
     }
 
+    var awaitingECU: Bool { phase == .connecting && adapterStage == "Проверка ELM327 и ЭБУ" }
+
     var connectionTitle: String {
         if phase == .failed {
             switch ble.diagnosticDetail {
@@ -97,7 +99,7 @@ enum MeasurementPhase {
         }
         switch phase {
         case .awaitingAdapter: return "Адаптер не настроен"
-        case .connecting: return pendingAdapterID == nil ? "Подключение…" : "Проверяем адаптер…"
+        case .connecting: return awaitingECU ? "Ожидание ответа ЭБУ" : "Подключение к адаптеру…"
         case .streaming: return "Подключено"
         case .retrying: return "Восстанавливаем связь…"
         case .failed: return "Нет связи с автомобилем"
@@ -145,7 +147,7 @@ enum MeasurementPhase {
         let args = ProcessInfo.processInfo.arguments
         launchScenario = args.firstIndex(of: "--simulation-scenario").flatMap { index in
             args.indices.contains(index + 1) ? SimulationScenario(rawValue: args[index + 1]) : nil
-        } ?? (args.contains("--diagnostic-survey-fixture") || drive.isFixture ? .warmup : nil)
+        } ?? (args.contains("--diagnostic-survey-fixture") || args.contains("--telemetry-history-fixture") ? .warmup : nil)
         discoveryFixture = args.contains("--adapter-list-fixture")
         waitingFixture = args.contains("--adapter-waiting-fixture")
         if launchScenario != nil { hasConfiguredAdapter = true }
@@ -188,6 +190,7 @@ enum MeasurementPhase {
             if waitingFixture {
                 hasConfiguredAdapter = true
                 phase = .connecting
+                adapterStage = "Проверка ELM327 и ЭБУ"
                 isRunning = true
                 return
             }

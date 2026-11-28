@@ -62,15 +62,18 @@ struct MaintenanceNumberField: View {
     @State private var text: String?
 
     var body: some View {
-        TextField(title, text: Binding(get: {
-            text ?? value.map { $0.formatted(.number.grouping(.never).precision(.fractionLength(0...6))) } ?? ""
-        }, set: { input in
-            text = input
-            let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
-            value = trimmed.isEmpty ? nil : Double(trimmed.replacingOccurrences(of: ",", with: ".")) ?? .nan
-        }))
-        .keyboardType(.decimalPad)
-        .accessibilityIdentifier(identifier ?? title)
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.subheadline)
+            TextField(title, text: Binding(get: {
+                text ?? value.map { $0.formatted(.number.grouping(.never).precision(.fractionLength(0...6))) } ?? ""
+            }, set: { input in
+                text = input
+                let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+                value = trimmed.isEmpty ? nil : Double(trimmed.replacingOccurrences(of: ",", with: ".")) ?? .nan
+            }), prompt: Text("Не указано"))
+            .keyboardType(.decimalPad)
+            .accessibilityIdentifier(identifier ?? title)
+        }
     }
 }
 
@@ -161,18 +164,37 @@ struct MaintenanceOdometerEditor: View {
     var body: some View {
         MaintenanceEditorForm(title: "Одометр", identifier: "maintenance-odometer-editor",
                               saveIdentifier: "maintenance-save-odometer", save: { try await commit(.saveOdometer(draft)) }) {
-            Section("Показания") {
-                DatePicker("Когда записано", selection: $draft.date, in: ...Date.now)
-                MaintenanceBasisNumber(title: "Пробег, км", value: $draft.odometer, identifier: "maintenance-odometer-value",
-                                       required: true)
-                MaintenanceBasisNumber(title: "Моточасы, ч", value: $draft.engineHours)
-                Toggle("Корректировка одометра", isOn: $draft.correction)
-                TextField("Комментарий", text: $draft.comment, axis: .vertical)
-            }
             Section {
-                Text("Укажите показание с приборной панели. Корректировка сохраняется отдельной отметкой.")
-                    .font(.footnote)
+                MaintenanceNumberField(title: "Пробег, км", value: Binding(
+                    get: { draft.odometer.value }, set: { draft.odometer = .init($0, certainty: draft.odometer.certainty == .approximate ? .approximate : .exact) }
+                ), identifier: "maintenance-odometer-value")
+                DisclosureGroup("Дополнительно") {
+                    DatePicker("Когда записано", selection: $draft.date, in: ...Date.now)
+                    Toggle("Примерный пробег", isOn: Binding(get: { draft.odometer.certainty == .approximate },
+                        set: { draft.odometer.certainty = $0 ? .approximate : .exact }))
+                    MaintenanceBasisNumber(title: "Моточасы, ч", value: $draft.engineHours)
+                    Toggle("Корректировка одометра", isOn: $draft.correction)
+                    TextField("Комментарий", text: $draft.comment, axis: .vertical)
+                }
+            } footer: {
+                Text("Введите показание с приборной панели.")
             }
+        }
+    }
+}
+
+struct ServiceMileageField: View {
+    @Binding var value: MaintenanceValue<Double>
+    let suggested: MaintenanceOdometer?
+    var body: some View {
+        MaintenanceNumberField(title: "Одометр, км", value: Binding(
+            get: { value.value },
+            set: { value = .init($0, certainty: value.certainty == .approximate ? .approximate : .exact) }))
+        if value.value == nil, let suggested, let km = suggested.odometer.value {
+            Button("Вставить \(km.formatted(.number)) км из журнала") { value = suggested.odometer }
+                .frame(minHeight: 44)
+            Text("Ручное показание · " + suggested.date.formatted(date: .abbreviated, time: .omitted))
+                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 }
@@ -181,39 +203,59 @@ struct MaintenanceOdometerEditor: View {
 struct MaintenanceFillEditor: View {
     @State private var draft: MaintenanceFill
     @State private var volume: Double?
+    let suggested: MaintenanceOdometer?
     let commit: MaintenanceCommit
 
-    init(fill: MaintenanceFill?, commit: @escaping MaintenanceCommit) {
-        _draft = State(initialValue: fill ?? .init(date: .init(.now), odometer: .init(),
-                                                   litres: 0, fullTank: false))
+    init(fill: MaintenanceFill?, suggested: MaintenanceOdometer?, commit: @escaping MaintenanceCommit) {
+        _draft = State(initialValue: fill ?? .init(date: .init(.now), odometer: .init(), litres: 0, fullTank: false))
         _volume = State(initialValue: fill?.litres)
+        self.suggested = suggested
         self.commit = commit
+    }
+
+    private var purchase: FuelPurchase? {
+        FuelPurchase(litres: volume, priceMinor: draft.unitPriceMinor, totalMinor: draft.totalMinor)
     }
 
     var body: some View {
         MaintenanceEditorForm(title: "Заправка", identifier: "maintenance-fill-editor",
                               saveIdentifier: "maintenance-save-fill", save: {
-            guard let volume else { throw MaintenanceValidationError.invalidValue }
-            draft.litres = volume
-            try await commit(.saveFill(draft))
+            guard let purchase else { throw MaintenanceValidationError.invalidValue }
+            var saved = draft
+            saved.litres = purchase.litres
+            saved.unitPriceMinor = purchase.priceMinor
+            saved.totalMinor = purchase.totalMinor
+            try await commit(.saveFill(saved))
         }) {
-            Section("Данные заправки") {
-                MaintenanceBasisDate(title: "Дата и время заправки", value: $draft.date, includesTime: true)
-                MaintenanceBasisNumber(title: "Пробег, км", value: $draft.odometer)
-                MaintenanceNumberField(title: "Литры", value: $volume, identifier: "maintenance-fill-litres")
-                TextField("Тип топлива", text: $draft.fuel)
-                Toggle("Полный бак", isOn: $draft.fullTank)
-            }
-            Section("Расходы") {
-                MaintenanceMoneyField(title: "Цена за литр, ₽", value: $draft.unitPriceMinor)
-                MaintenanceMoneyField(title: "Стоимость по чеку, ₽", value: $draft.totalMinor)
-                if draft.totalMinor == nil, let volume, let price = draft.unitPriceMinor,
-                   let cents = Int64(exactly: (volume * Double(price)).rounded()), cents >= 0 {
-                    LabeledContent("Расчётная стоимость", value: (Double(cents) / 100).formatted(.currency(code: "RUB")))
+            Section {
+                MaintenanceNumberField(title: "Объём, л", value: $volume, identifier: "maintenance-fill-litres")
+                MaintenanceMoneyField(title: "Стоимость, ₽", value: $draft.totalMinor)
+                MaintenanceMoneyField(title: "Цена за литр, ₽/л", value: $draft.unitPriceMinor)
+                if let purchase, volume == nil {
+                    calculated("Объём", purchase.litres.formatted(.number.precision(.fractionLength(0...3))) + " л")
+                } else if let purchase, draft.totalMinor == nil, let cents = purchase.totalMinor {
+                    calculated("Стоимость", (Double(cents) / 100).formatted(.currency(code: "RUB")))
+                } else if let purchase, draft.unitPriceMinor == nil, let cents = purchase.priceMinor {
+                    calculated("Цена за литр", (Double(cents) / 100).formatted(.currency(code: "RUB")) + "/л")
                 }
-                TextField("Комментарий", text: $draft.comment, axis: .vertical)
+                Toggle("Полный бак", isOn: $draft.fullTank)
+                ServiceMileageField(value: $draft.odometer, suggested: suggested)
+            } footer: {
+                Text("Укажите два значения из трёх, чтобы посчитать третье. Стоимость и пробег можно оставить пустыми.")
+            }
+            Section {
+                DisclosureGroup("Дополнительно") {
+                    MaintenanceBasisDate(title: "Дата заправки", value: $draft.date, includesTime: true)
+                    TextField("Тип топлива", text: $draft.fuel)
+                    TextField("Комментарий", text: $draft.comment, axis: .vertical)
+                }
             }
         }
+    }
+
+    private func calculated(_ title: String, _ value: String) -> some View {
+        LabeledContent(title + " · расчёт", value: value)
+            .accessibilityIdentifier("fuel-calculated-field")
     }
 }
 
@@ -304,11 +346,11 @@ struct MaintenanceSettingsEditor: View {
             }
             Section("Заблаговременность") {
                 Toggle("Напоминания об обслуживании", isOn: $draft.notify)
-                MaintenanceIntegerField(title: "Дней", value: Binding(
+                MaintenanceIntegerField(title: "До срока, дней", value: Binding(
                     get: { draft.leadDays }, set: { draft.leadDays = $0 ?? 0 }))
-                MaintenanceNumberField(title: "Километров", value: Binding(
+                MaintenanceNumberField(title: "До срока, км", value: Binding(
                     get: { draft.leadKm }, set: { draft.leadKm = $0 ?? 0 }))
-                MaintenanceNumberField(title: "Моточасов", value: Binding(
+                MaintenanceNumberField(title: "До срока, моточасы", value: Binding(
                     get: { draft.leadHours }, set: { draft.leadHours = $0 ?? 0 }))
             }
             Section("Источник интервалов") {

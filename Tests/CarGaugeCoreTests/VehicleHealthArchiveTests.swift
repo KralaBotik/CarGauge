@@ -68,6 +68,8 @@ private func survey(at second: Double, stored: [[String]]? = nil,
     let old = try #require(await archive.trip(id: 7))
     #expect(old.distanceKm == 0.04)
     #expect(old.litres == 0.002)
+    let snapshot = try #require(await archive.lastReceived(.coolant))
+    #expect(snapshot.value == 90 && snapshot.date.timeIntervalSince1970 == 103.75)
     #expect(try await archive.calibration().factor == 1.2)
     #expect(try await archive.plot(tripID: 7, channels: [.coolant]).series[.coolant]?.first?.time == 3.75)
     #expect(try await archive.recordedSurvey(historical.id.uuidString)?.codes.first?.replyGroups == [["P0133"]])

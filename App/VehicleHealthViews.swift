@@ -7,31 +7,37 @@ struct VehicleQuickStatus: View {
     let openDiagnosis: () -> Void
     let openService: () -> Void
 
+    @State private var lastCheck: DiagnosticReport?
+
     var body: some View {
-        if health.update != nil || !health.openIssues.isEmpty || service.next != nil {
-            GaugeSection(title: "Автомобиль") {
-                Button(action: openDiagnosis) {
-                    VStack(alignment: .leading) {
-                        Text("Диагностика").font(.headline)
-                        Text(diagnosticSummary).font(.caption)
-                    }
-                }.buttonStyle(GaugeActionStyle())
-                Button(action: openService) {
-                    VStack(alignment: .leading) {
-                        Text("Обслуживание").font(.headline)
-                        Text(service.next.map { "\($0.component.title) · \($0.state.title)" } ?? "Добавьте пробег и историю работ")
-                            .font(.caption)
-                    }
-                }.buttonStyle(GaugeActionStyle())
+        GaugeSection(title: "Сводка автомобиля") {
+            Button(action: openDiagnosis) {
+                Label(diagnosticSummary, systemImage: "stethoscope")
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .buttonStyle(GaugeActionStyle())
+            .accessibilityIdentifier("home-diagnostic-summary")
+            Button(action: openService) {
+                Label(service.next.map { "\($0.component.title) · \($0.state.title)" } ?? "Ближайшее обслуживание · срок не задан",
+                      systemImage: "wrench.and.screwdriver")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(GaugeActionStyle())
+            .accessibilityIdentifier("home-service-summary")
         }
+        .task(id: health.diagnosticRevision) { lastCheck = try? await health.archive.lastSurvey() }
     }
 
     private var diagnosticSummary: String {
         if let first = health.openIssues.first {
             return health.rules.first { $0.id == first.ruleID }?.title ?? first.ruleID
         }
-        return health.update.map { "Наблюдение · \($0.regime.title)" } ?? "Ожидаются данные"
+        guard let report = lastCheck else { return "Диагностика · проверок ещё нет" }
+        let groups = report.codes.filter { $0.status == .stored || $0.status == .pending }
+        let codes = Set(groups.flatMap { $0.replyGroups.flatMap { $0 } })
+        let result = codes.isEmpty ? (groups.count == 2 ? "В проверенных ответах кодов нет" : "Проверка неполная")
+                                   : "Кодов двигателя: \(codes.count)"
+        return result + " · " + report.startedAt.formatted(date: .abbreviated, time: .shortened)
     }
 }
 

@@ -52,7 +52,7 @@ import SwiftUI
 }
 
 private enum GaugeDestination: Hashable {
-    case diagnostics
+    case settings
 }
 
 struct CarGaugeShell: View {
@@ -66,7 +66,6 @@ struct CarGaugeShell: View {
     @State private var path: [GaugeDestination] = []
     @State private var showsAdapterSetup = false
     @State private var showsServiceExport = false
-    @State private var showsFuelCalibration = false
     @State private var serviceComparison: ServicingComparisonRequest?
 
     var body: some View {
@@ -76,9 +75,10 @@ struct CarGaugeShell: View {
                 sectionView
                     .navigationDestination(for: GaugeDestination.self) { destination in
                         switch destination {
-                        case .diagnostics:
-                            GaugeDiagnosticsView(model: model, ble: model.ble)
-                                .navigationTitle("Диагностика")
+                        case .settings:
+                            GaugeSettingsView(model: model, appearance: $appearance, isActive: isActive,
+                                              showAdapter: { showsAdapterSetup = true })
+                                .navigationTitle("Настройки")
                                 .navigationBarTitleDisplayMode(.inline)
                                 .toolbar(.visible, for: .navigationBar)
                                 .toolbarBackground(palette.canvas, for: .navigationBar)
@@ -107,9 +107,6 @@ struct CarGaugeShell: View {
         .sheet(isPresented: $showsServiceExport) {
             VehicleReportSheet(archive: model.drive.archive, initialScope: .servicing)
         }
-        .sheet(isPresented: $showsFuelCalibration) {
-            DriveCalibrationView(drive: model.drive)
-        }
         .sheet(item: $serviceComparison) {
             ServicingComparisonSheet(drive: model.drive, request: $0)
         }
@@ -122,26 +119,28 @@ struct CarGaugeShell: View {
         case .instruments:
             DashboardView(model: model, previewDate: previewDate,
                           showHistory: { selectSection(.history) }, showAdapter: { showsAdapterSetup = true },
-                          showDiagnostics: { path.append(.diagnostics) }, showMaintenance: { selectSection(.maintenance) })
-                .navigationTitle("Приборы")
+                          showDiagnostics: { selectSection(.diagnostics) }, showMaintenance: { selectSection(.maintenance) },
+                          showSettings: { path.append(.settings) })
                 .toolbar(.hidden, for: .navigationBar)
         case .history:
             GaugeHistoryView(model: model)
-                .navigationTitle("Поездка")
+                .navigationTitle("Поездки")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar(.visible, for: .navigationBar)
+                .toolbar { settingsItem }
+        case .diagnostics:
+            GaugeDiagnosticsView(model: model, ble: model.ble)
+                .navigationTitle("Диагностика")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar(.visible, for: .navigationBar)
+                .toolbarBackground(GaugePalette(scheme: colorScheme).canvas, for: .navigationBar)
+                .toolbarBackground(.visible, for: .navigationBar)
+                .toolbar { settingsItem }
         case .maintenance:
-            MaintenanceView(store: model.drive.service, openFuelCalibration: { showsFuelCalibration = true },
-                            useFuelInterval: { interval in
-                                let archive = model.drive.archive
-                                let state = try await archive.calibrateFromJournal(startID: interval.start.id,
-                                                                                  endID: interval.end.id,
-                                                                                  attestsCoverage: true)
-                                model.drive.settingCalibration(state)
-                            }, compareRecord: { record, component in
-                                serviceComparison = ServicingComparisonRequest(record: record, component: component)
-                            }, portal: model.drive.service)
-                .navigationTitle("Обслуживание")
+            MaintenanceView(store: model.drive.service, compareRecord: { record, component in
+                serviceComparison = ServicingComparisonRequest(record: record, component: component)
+            }, portal: model.drive.service)
+                .navigationTitle("Гараж")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar(.visible, for: .navigationBar)
                 .toolbar {
@@ -149,14 +148,15 @@ struct CarGaugeShell: View {
                         Button("Поделиться отчётом", systemImage: "square.and.arrow.up") { showsServiceExport = true }
                             .accessibilityIdentifier("maintenance-export")
                     }
+                    settingsItem
                 }
-        case .settings:
-            GaugeSettingsView(model: model, appearance: $appearance, isActive: isActive,
-                              showAdapter: { showsAdapterSetup = true },
-                              showDiagnostics: { path.append(.diagnostics) })
-                .navigationTitle("Настройки")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar(.visible, for: .navigationBar)
+        }
+    }
+
+    private var settingsItem: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Button("Настройки", systemImage: "gearshape") { path.append(.settings) }
+                .accessibilityIdentifier("settings-nav")
         }
     }
 

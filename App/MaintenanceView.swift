@@ -4,34 +4,29 @@ import SwiftUI
 @MainActor
 struct MaintenanceView: View {
     let store: any MaintenanceStore
-    var openFuelCalibration: (() -> Void)? = nil
-    var useFuelInterval: (@MainActor (MaintenanceFuelInterval) async throws -> Void)? = nil
     var compareRecord: ((MaintenanceRecord, MaintenanceComponent) -> Void)? = nil
     @ObservedObject var portal: VehicleServicePortal
 
     @Environment(\.gaugePalette) private var palette
-    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var ledger = MaintenanceLedger()
     @State private var counters = MaintenanceCounters()
     @State private var page = Page.overview
     @State private var editor: Editor?
     @State private var pendingDelete: Deletion?
     @State private var confirmsDeletion = false
-    @State private var confirmsCalibration = false
-    @State private var calibrationCandidate: MaintenanceFuelInterval?
-    @State private var calibrationMessage: String?
     @State private var error: String?
     @State private var loaded = false
 
     enum Page: String, CaseIterable, Identifiable {
-        case overview, journal, fills, catalog
+        case overview, journal, fills, catalog, expenses
         var id: Self { self }
         var title: String {
             switch self {
-            case .overview: "Сроки"
+            case .overview: "Сводка"
             case .journal: "Журнал"
-            case .fills: "Топливо"
+            case .fills: "Заправки"
             case .catalog: "Каталог"
+            case .expenses: "Расходы"
             }
         }
     }
@@ -66,8 +61,7 @@ struct MaintenanceView: View {
 
     var body: some View {
         GaugePage(spacing: GaugeSpacing.section) {
-            GaugeHeading(title: "Обслуживание", subtitle: "Регламент, журнал работ и расходы")
-            picker
+            if page != .overview { Button("В гараж") { page = .overview }.buttonStyle(GaugeActionStyle()) }
             if let error {
                 Text(error).font(.footnote).foregroundStyle(palette.warning)
                 Button("Перечитать журнал") { Task { await reload() } }.buttonStyle(GaugeActionStyle())
@@ -78,6 +72,7 @@ struct MaintenanceView: View {
                 case .journal: journal
                 case .fills: fuel
                 case .catalog: catalog
+                case .expenses: expenses
                 }
             } else if error == nil {
                 ProgressView("Загрузка журнала")
@@ -88,11 +83,11 @@ struct MaintenanceView: View {
         .sheet(item: $editor) { item in
             switch item {
             case .record(let record):
-                MaintenanceRecordEditor(record: record, components: ledger.components, commit: commit)
+                MaintenanceRecordEditor(record: record, components: ledger.components, suggested: ledger.latestOdometer, commit: commit)
             case .odometer(let reading):
                 MaintenanceOdometerEditor(reading: reading, commit: commit)
             case .fill(let fill):
-                MaintenanceFillEditor(fill: fill, commit: commit)
+                MaintenanceFillEditor(fill: fill, suggested: ledger.latestOdometer, commit: commit)
             case .rule(let rule, let component):
                 MaintenanceRuleEditor(rule: rule, selectedComponent: component, components: ledger.components, commit: commit)
             case .component:
@@ -114,39 +109,37 @@ struct MaintenanceView: View {
         } message: { _ in
             Text("Связанные вложения этой записи также будут удалены.")
         }
-        .confirmationDialog("Учесть интервал в калибровке?", isPresented: $confirmsCalibration,
-                            titleVisibility: .visible, presenting: calibrationCandidate) { interval in
-            Button("Подтверждаю полную запись") {
-                guard let useFuelInterval else { return }
-                Task {
-                    do {
-                        try await useFuelInterval(interval)
-                        calibrationMessage = "Интервал принят. Новая калибровка действует на будущие оценки."
-                    } catch {
-                        calibrationMessage = error.localizedDescription
-                    }
-                }
-                calibrationCandidate = nil
+    }
+
+    private enum QuickWork: String, CaseIterable, Identifiable {
+        case oil = "Масло и масляный фильтр", frontPads = "Передние колодки", rearPads = "Задние колодки"
+        case coolant = "Замена антифриза", airFilter = "Воздушный фильтр"
+        case frontPadCheck = "Осмотр передних колодок", inspection = "Осмотр компонента", topUp = "Долив жидкости"
+        var id: Self { self }
+
+        var jobs: [MaintenanceWork] {
+            switch self {
+            case .oil: [.init(componentID: "engine-oil"), .init(componentID: "oil-filter")]
+            case .frontPads: [.init(componentID: "front-pads")]
+            case .rearPads: [.init(componentID: "rear-pads")]
+            case .coolant: [.init(componentID: "coolant")]
+            case .airFilter: [.init(componentID: "air-filter")]
+            case .frontPadCheck: [.init(componentID: "front-pads", operation: .inspection, inspection: .init(position: .front))]
+            case .inspection: [.init(componentID: "", operation: .inspection, inspection: .init())]
+            case .topUp: [.init(componentID: "", operation: .topUp)]
             }
-            Button("Отмена", role: .cancel) { calibrationCandidate = nil }
-        } message: { _ in
-            Text("Подтвердите, что внесены все заправки и между ними записана вся работа двигателя, включая стоянки и прогрев.")
         }
     }
 
-    @ViewBuilder private var picker: some View {
-        if typeSize.isAccessibilitySize {
-            sectionPicker.pickerStyle(.menu)
-        } else {
-            sectionPicker.pickerStyle(.segmented)
-        }
+    private func quickWork(_ item: QuickWork, historical: Bool) {
+        editor = .record(.init(date: historical ? .init() : .init(.now), work: item.jobs))
     }
 
-    private var sectionPicker: some View {
-        Picker("Раздел обслуживания", selection: $page) {
-            ForEach(Page.allCases) { Text($0.title).tag($0) }
-        }
-        .accessibilityIdentifier("maintenance-ledger-sections")
+    private func pageButton(_ target: Page, symbol: String) -> some View {
+        Button { page = target } label: {
+            Label(target.title, systemImage: symbol)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }.buttonStyle(GaugeActionStyle())
     }
 
     private func requestDeletion(_ deletion: Deletion) {
@@ -157,31 +150,27 @@ struct MaintenanceView: View {
     private var overview: some View {
         let statuses = MaintenanceDueEvaluator.statuses(ledger: ledger, current: counters)
         let pending = statuses.filter { $0.state.canRemind }
-        let unknown = statuses.filter { $0.state == .unknownHistory }
         return Group {
-            GaugeSection(title: "Пробег и моточасы", headerID: "maintenance-odometer") {
-                LabeledContent("Последнее ручное показание", value: estimate(counters.odometerKm, unit: "км", certainty: counters.odometerCertainty))
-                if let estimated = counters.estimatedOdometerKm {
-                    LabeledContent("Оценка по записанным поездкам", value: "≈" + number(estimated, unit: "км"))
-                }
-                LabeledContent("Моточасы по записи владельца", value: estimate(counters.engineHours, unit: "ч", certainty: counters.engineHoursCertainty))
+            GaugeSection(title: "Hyundai Elantra HD", headerID: "maintenance-odometer") {
                 #if DEBUG
-                if portal.testData, counters.observedEngineHours != nil || portal.usage?.additionalRunTimeSeconds != nil {
-                    SourceIndicator(source: .simulator)
-                }
+                if portal.testData { SourceIndicator(source: .simulator) }
                 #endif
-                if let hours = counters.observedEngineHours {
-                    LabeledContent(ledger.latestOdometer == nil ? "Наблюдалось в журнале" : "Наблюдалось после отметки", value: number(hours, unit: "ч"))
-                }
-                if let seconds = portal.usage?.additionalRunTimeSeconds, seconds > 0 {
-                    LabeledContent("До наблюдения · оценка по 011F", value: "≈" + number(seconds / 3600, unit: "ч"))
-                }
-                if let notice = portal.noticeMessage {
-                    Text(notice).font(.footnote).foregroundStyle(palette.warning)
-                }
-                Button("Записать одометр") { editor = .odometer(nil) }
+                LabeledContent("Последний пробег", value: estimate(counters.odometerKm, unit: "км", certainty: counters.odometerCertainty))
+                Button("Записать пробег") { editor = .odometer(nil) }
                     .buttonStyle(GaugeActionStyle())
                     .accessibilityIdentifier("maintenance-add-odometer")
+                DisclosureGroup("Пробег и моточасы подробнее") {
+                    if let estimated = counters.estimatedOdometerKm {
+                        LabeledContent("Оценка по поездкам", value: "≈" + number(estimated, unit: "км"))
+                    }
+                    LabeledContent("Ручные моточасы", value: estimate(counters.engineHours, unit: "ч", certainty: counters.engineHoursCertainty))
+                    if let hours = counters.observedEngineHours {
+                        LabeledContent("Записанная работа двигателя", value: number(hours, unit: "ч"))
+                    }
+                    if let seconds = portal.usage?.additionalRunTimeSeconds, seconds > 0 {
+                        LabeledContent("Оценка до подключения", value: "≈" + number(seconds / 3600, unit: "ч"))
+                    }
+                }
                 if !ledger.odometers.isEmpty {
                     DisclosureGroup("Показания и корректировки") {
                         ForEach(ledger.odometers.sorted(by: { $0.date > $1.date })) { reading in
@@ -192,31 +181,80 @@ struct MaintenanceView: View {
                         }
                     }
                 }
-                Text("Поездки без телефона не входят в оценку. Для расчёта сроков используется ручное показание.")
-                    .font(.footnote).foregroundStyle(palette.muted)
             }
-            GaugeSection(title: "Ближайшие работы") {
+            GaugeSection(title: "Быстрые действия") {
+                Menu {
+                    ForEach(QuickWork.allCases) { item in
+                        Button(item.rawValue) { quickWork(item, historical: false) }
+                    }
+                    Button("Другая работа") { editor = .record(nil) }
+                } label: {
+                    Label("Добавить работу", systemImage: "plus")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(GaugeActionStyle(emphasized: true))
+                .accessibilityIdentifier("garage-quick-work")
+                Button("Добавить заправку", systemImage: "fuelpump") { editor = .fill(nil) }
+                    .buttonStyle(GaugeActionStyle())
+                    .accessibilityIdentifier("maintenance-add-fill")
+            }
+            GaugeSection(title: "Ближайшее обслуживание", headerID: "garage-due") {
                 if pending.isEmpty {
-                    Text("По настроенным интервалам и осмотрам срочных записей пока нет.")
+                    Text(ledger.rules.isEmpty ? "Добавьте историю работ и настройте сроки по своей сервисной книжке."
+                        : "По заданным срокам срочных работ нет. Сроки с неполной историей пока не рассчитаны.")
                         .foregroundStyle(palette.muted)
                 }
-                ForEach(pending.prefix(12)) { entry in dueRow(entry) }
-                if pending.count > 12 {
-                    DisclosureGroup("Ещё \(pending.count - 12)") {
-                        ForEach(pending.dropFirst(12)) { entry in dueRow(entry) }
-                    }
-                }
-                if !unknown.isEmpty {
-                    DisclosureGroup("История или срок неизвестны · \(unknown.count)") {
-                        ForEach(unknown) { entry in dueRow(entry) }
-                    }
-                }
+                dueGroup("Просрочено", entries: pending.filter { $0.state == .overdue })
+                dueGroup("Требуется проверка", entries: pending.filter { $0.state == .requiresInspection || $0.state == .replacementRecommended })
+                dueGroup("Ближайшие работы", entries: pending.filter { $0.state == .due || $0.state == .soon })
                 Button("Регламент и напоминания") { editor = .settings }
                     .buttonStyle(GaugeActionStyle())
                     .accessibilityIdentifier("maintenance-settings")
+                if let notice = portal.noticeMessage {
+                    Text(notice).font(.footnote).foregroundStyle(palette.warning)
+                }
+            }
+            GaugeSection(title: "Последние работы") {
+                let records = ledger.records.sorted { $0.displayDate > $1.displayDate }
+                ForEach(records.prefix(3)) { record in
+                    Button {
+                        editor = .record(record)
+                    } label: {
+                        LabeledContent(recordTitle(record), value: valueDate(record.date))
+                            .frame(minHeight: 44)
+                    }.buttonStyle(.plain)
+                }
+                if records.isEmpty {
+                    Menu("Заполнить историю расходников") {
+                        ForEach(QuickWork.allCases.prefix(5)) { item in
+                            Button(item.rawValue) { quickWork(item, historical: true) }
+                        }
+                        Button("Заполнить позже", role: .cancel) {}
+                    }.buttonStyle(GaugeActionStyle())
+                    Text("Если дату или пробег не помните, оставьте их пустыми.")
+                        .font(.footnote).foregroundStyle(palette.muted)
+                }
+                pageButton(.journal, symbol: "book")
+            }
+            GaugeSection(title: "Гараж") {
+                pageButton(.catalog, symbol: "car")
+                pageButton(.fills, symbol: "fuelpump")
+                pageButton(.expenses, symbol: "rublesign.circle")
             }
         }
         .monospacedDigit()
+    }
+
+    @ViewBuilder private func dueGroup(_ title: String, entries: [MaintenanceDue]) -> some View {
+        if !entries.isEmpty {
+            Text(title).font(.subheadline.weight(.semibold))
+            ForEach(entries.prefix(3)) { dueRow($0) }
+            if entries.count > 3 {
+                DisclosureGroup("Показать ещё \(entries.count - 3)") {
+                    ForEach(entries.dropFirst(3)) { dueRow($0) }
+                }
+            }
+        }
     }
 
     private var journal: some View {
@@ -252,17 +290,11 @@ struct MaintenanceView: View {
     }
 
     private var fuel: some View {
-        let expenses = ledger.expenses
-        return Group {
+        Group {
             GaugeSection(title: "Заправки", headerID: "maintenance-fills") {
                 Button("Добавить заправку") { editor = .fill(nil) }
                     .buttonStyle(GaugeActionStyle(emphasized: true))
                     .accessibilityIdentifier("maintenance-add-fill")
-                if let openFuelCalibration {
-                    Button("Открыть калибровку расхода", action: openFuelCalibration).buttonStyle(GaugeActionStyle())
-                    Text("Калибровка фиксирует принятый интервал. Если исправили заправку, сбросьте калибровку перед повторным учётом.")
-                        .font(.footnote).foregroundStyle(palette.muted)
-                }
                 if ledger.fills.isEmpty {
                     Text("Сохраните объём, пробег и признак полного бака.").foregroundStyle(palette.muted)
                 }
@@ -283,11 +315,14 @@ struct MaintenanceView: View {
                     Text("Для сверки нужны два полных бака, точные даты, одометр и все заправки между ними.")
                         .font(.footnote).foregroundStyle(palette.muted)
                 }
-                if let calibrationMessage {
-                    Text(calibrationMessage).font(.footnote).foregroundStyle(palette.muted)
-                }
             }
-            GaugeSection(title: "Внесённые расходы") {
+        }
+        .monospacedDigit()
+    }
+
+    private var expenses: some View {
+        let expenses = ledger.expenses
+        return GaugeSection(title: "Внесённые расходы") {
                 LabeledContent("Топливо", value: money(expenses.fuelMinor))
                 LabeledContent("Обслуживание", value: money(expenses.maintenanceMinor))
                 LabeledContent("Ремонт", value: money(expenses.repairMinor))
@@ -299,24 +334,16 @@ struct MaintenanceView: View {
                     Text("Часть стоимости не указана для \(expenses.entriesWithUnknownCost) работ или заправок.")
                         .font(.footnote).foregroundStyle(palette.muted)
                 }
-            }
         }
         .monospacedDigit()
     }
 
     private func fuelIntervalRow(_ interval: MaintenanceFuelInterval) -> some View {
         VStack(alignment: .leading, spacing: GaugeSpacing.small) {
-            LabeledContent("Между полными баками", value: number(interval.litresPer100km, unit: "л/100 км"))
+            LabeledContent("Фактический расход по заправкам", value: number(interval.litresPer100km, unit: "л/100 км"))
             Text("\(valueDate(interval.start.date)) — \(valueDate(interval.end.date)) · \(number(interval.distanceKm, unit: "км"))")
                 .font(.footnote).foregroundStyle(palette.muted)
-            if useFuelInterval != nil {
-                Button("Сверить с калибровкой") {
-                    calibrationCandidate = interval
-                    confirmsCalibration = true
-                }
-                .buttonStyle(GaugeActionStyle())
-                .accessibilityIdentifier("maintenance-use-fill-interval")
-            }
+
         }
     }
 

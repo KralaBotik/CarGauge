@@ -1,14 +1,14 @@
 import SwiftUI
 
 enum GaugeMainSection: String, CaseIterable {
-    case instruments, history, maintenance, settings
+    case instruments, history, diagnostics, maintenance
 
     var title: String {
         switch self {
-        case .instruments: "Приборы"
-        case .history: "Поездка"
-        case .maintenance: "ТО"
-        case .settings: "Настройки"
+        case .instruments: "Главная"
+        case .history: "Поездки"
+        case .maintenance: "Гараж"
+        case .diagnostics: "Диагностика"
         }
     }
 
@@ -17,7 +17,7 @@ enum GaugeMainSection: String, CaseIterable {
         case .instruments: "gauge.with.dots.needle.33percent"
         case .history: "chart.xyaxis.line"
         case .maintenance: "wrench.and.screwdriver"
-        case .settings: "gearshape"
+        case .diagnostics: "stethoscope"
         }
     }
 }
@@ -74,7 +74,7 @@ struct GaugeNavigationBar: View {
             .background(selected ? palette.panel : .clear, in: RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(section == .maintenance ? "Обслуживание" : section.title)
+        .accessibilityLabel(section.title)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("\(section.rawValue)-nav")
     }
