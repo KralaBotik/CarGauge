@@ -75,11 +75,7 @@ import Foundation
         _ = try? await archive.applyMaintenance(.saveRecord(.init(date: .init(start), work: [
             .init(componentID: "engine-oil"), .init(componentID: "oil-filter")
         ])))
-        var report = DiagnosticReport(startedAt: start, firstObservedCoolantAt: start, adapterName: nil,
-                                      adapterIdentification: nil, source: .simulator, stationaryConfirmedByUser: false)
-        report.state = .completed
-        report.transportProtocol = .can11Bit500
-        report.codes = [.init(status: .stored, replyGroups: [["P0133"]]), .init(status: .pending, replyGroups: [[]])]
+        let report = DiagnosticReport.usabilityFixture(at: start)
         try? await archive.saveDiagnostic(report)
         await health.recordedScan(report, owner: owner)
         await service.refresh()

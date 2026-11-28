@@ -323,3 +323,18 @@ public struct DiagnosticReport: Codable, Sendable {
                  ""] + codeRows + ["", "Запросов: \(exchanges.count)", ""] + commandRows).joined(separator: "\n") + "\n"
     }
 }
+
+
+#if DEBUG
+extension DiagnosticReport {
+    public static func usabilityFixture(at start: Date) -> DiagnosticReport {
+        var report = DiagnosticReport(startedAt: start, firstObservedCoolantAt: start,
+                                      adapterName: nil, adapterIdentification: nil,
+                                      source: .simulator, stationaryConfirmedByUser: false)
+        report.state = .completed
+        report.transportProtocol = .can11Bit500
+        report.codes = [.init(status: .stored, replyGroups: [["P0133"]]), .init(status: .pending, replyGroups: [[]])]
+        return report
+    }
+}
+#endif
