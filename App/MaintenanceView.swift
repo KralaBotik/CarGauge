@@ -78,6 +78,7 @@ struct MaintenanceView: View {
                 ProgressView("Загрузка журнала")
             }
         }
+        .id(page)
         .accessibilityIdentifier("maintenance-screen")
         .task { await reload() }
         .sheet(item: $editor) { item in

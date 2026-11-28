@@ -269,7 +269,7 @@ final class DashboardUITests: XCTestCase {
     @MainActor func testOfflineHomeAndDailyTabsWithSavedData() {
         for appearance in ["light", "dark"] {
             let app = launch(appearance: appearance, options: ["--offline-usability-fixture", "-autoConnect", "NO"])
-            let saved = app.staticTexts["last-reading-date"]
+            let saved = app.staticTexts["last-reading-date"].firstMatch
             XCTAssertTrue(saved.waitForExistence(timeout: responseTimeout))
             reveal(saved, in: app)
             XCTAssertFalse(app.staticTexts["coolant-value"].exists)

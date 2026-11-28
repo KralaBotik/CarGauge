@@ -85,7 +85,7 @@ enum MeasurementPhase: Hashable {
         return .vehicle
     }
 
-    var awaitingECU: Bool { phase == .connecting && adapterStage == "Проверка ELM327 и ЭБУ" }
+    @Published private(set) var awaitingECU = false
 
     var connectionTitle: String {
         if phase == .failed {
@@ -190,6 +190,7 @@ enum MeasurementPhase: Hashable {
             if waitingFixture {
                 hasConfiguredAdapter = true
                 phase = .connecting
+                awaitingECU = true
                 adapterStage = "Проверка ELM327 и ЭБУ"
                 isRunning = true
                 return
@@ -346,6 +347,7 @@ enum MeasurementPhase: Hashable {
         if source == .vehicle && (ble.isClosed || ble.selectedID != targetID) { replaceBLE() }
         let id = runID
         isRunning = true
+        awaitingECU = false
         phase = .connecting
         status = "Подключение…"
 
@@ -521,12 +523,14 @@ enum MeasurementPhase: Hashable {
             transport = link
             let client = ELM327Client(transport: link)
             do {
+                awaitingECU = false
                 phase = .connecting
                 status = "Подключение…"
                 adapterStage = "Связь по Bluetooth"
                 try await link.connect()
                 guard !Task.isCancelled, id == runID else { return }
                 let connectedAt = Date()
+                awaitingECU = true
                 adapterStage = "Проверка ELM327 и ЭБУ"
                 try await client.initialize(voltageSource: supplementaryRecovery.initialVoltageSource)
                 guard !Task.isCancelled, id == runID else { return }
@@ -569,6 +573,7 @@ enum MeasurementPhase: Hashable {
                     }
                     pendingAdapterID = nil
                     pendingAdapterName = nil
+                    awaitingECU = false
                     phase = .streaming
                     if selectedNewAdapter { completedAdapterSelection = UUID() }
                     adapterStage = "ELM327 и ЭБУ отвечают"

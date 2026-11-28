@@ -76,7 +76,8 @@ struct MaintenanceNumberField: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.subheadline)
             TextField(title, text: Binding(get: {
-                text ?? value.map { $0.formatted(.number.grouping(.never).precision(.fractionLength(0...6))) } ?? ""
+                if let text, !text.isEmpty || value == nil { return text }
+                return value.map { $0.formatted(.number.grouping(.never).precision(.fractionLength(0...6))) } ?? ""
             }, set: { input in
                 text = input
                 let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)

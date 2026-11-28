@@ -30,7 +30,8 @@ struct VehicleQuickStatus: View {
 
     private var diagnosticSummary: String {
         if let first = health.openIssues.first {
-            return health.rules.first { $0.id == first.ruleID }?.title ?? first.ruleID
+            let title = health.rules.first { $0.id == first.ruleID }?.title ?? first.ruleID
+            return title + " · " + first.occurredAt.formatted(date: .abbreviated, time: .shortened)
         }
         guard let report = lastCheck else { return "Диагностика · проверок ещё нет" }
         let groups = report.codes.filter { $0.status == .stored || $0.status == .pending }

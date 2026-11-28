@@ -12,7 +12,7 @@ struct DashboardView: View {
     let showDiagnostics: () -> Void
     let showMaintenance: () -> Void
     let showSettings: () -> Void
-    @State private var lastReading: LastVehicleReading?
+    @State private var lastReadings: [LastVehicleReading] = []
 
     var body: some View {
         GaugePage(spacing: GaugeSpacing.medium) {
@@ -42,13 +42,18 @@ struct DashboardView: View {
                 DriveDashboardReadings(drive: model.drive)
                 if model.phase == .streaming, !model.history.isEmpty { chartSection }
             }
-            if model.phase != .streaming, let lastReading {
-                GaugeSection(title: "Последний замер") {
-                    LabeledContent("Температура двигателя", value: lastReading.value.formatted(.number.precision(.fractionLength(0))) + " °C")
-                        .monospacedDigit()
-                    Text("Устаревшие данные · " + lastReading.date.formatted(date: .abbreviated, time: .shortened))
-                        .font(.footnote).foregroundStyle(palette.muted)
-                        .accessibilityIdentifier("last-reading-date")
+            if model.phase != .streaming, !lastReadings.isEmpty {
+                GaugeSection(title: "Последние замеры") {
+                    ForEach(lastReadings, id: \.signal) { reading in
+                        VStack(alignment: .leading, spacing: 3) {
+                            LabeledContent(reading.signal == .coolant ? "Температура двигателя" : reading.signal.title,
+                                           value: reading.value.formatted(.number.precision(.fractionLength(0...1))) + " " + reading.signal.unit)
+                                .monospacedDigit()
+                            Text("Устаревшие данные · " + reading.date.formatted(date: .abbreviated, time: .shortened))
+                                .font(.footnote).foregroundStyle(palette.muted)
+                                .accessibilityIdentifier("last-reading-date")
+                        }
+                    }
                     #if DEBUG
                     if model.drive.isFixture { SourceIndicator(source: .simulator) }
                     #endif
@@ -63,7 +68,11 @@ struct DashboardView: View {
             #if DEBUG
             await model.drive.seedUsabilityFixture()
             #endif
-            lastReading = try? await model.drive.archive.lastReceived(.coolant)
+            var saved: [LastVehicleReading] = []
+            for signal in [DriveSignal.coolant, .rpm, .adapterVoltage] {
+                if let value = try? await model.drive.archive.lastReceived(signal) { saved.append(value) }
+            }
+            if !Task.isCancelled { lastReadings = saved }
         }
     }
 
