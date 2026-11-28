@@ -22,23 +22,32 @@ extension MaintenanceLedger {
     /// Once a tank is full, litres added at every known fill through the next
     /// full tank reconstruct aggregate consumption. Neither endpoint alone
     /// licenses an estimate for an interval with an unknown date or odometer.
-    public var fuelIntervals: [MaintenanceFuelInterval] {
+    public var fuelIntervals: [MaintenanceFuelInterval] { fillIntervals(requireAllOdometers: false) }
+    public var calibrationIntervals: [MaintenanceFuelInterval] { fillIntervals(requireAllOdometers: true) }
+
+    private func fillIntervals(requireAllOdometers: Bool) -> [MaintenanceFuelInterval] {
         guard fills.allSatisfy({ $0.date.value != nil }) else { return [] }
         let ordered = fills.sorted { ($0.date.value ?? .distantPast) < ($1.date.value ?? .distantPast) }
         let duplicateDates = Set(Dictionary(grouping: ordered, by: \.date.value).filter { $0.value.count > 1 }.keys)
         var start: MaintenanceFill?
         var previous: MaintenanceFill?
+        var lastKnownOdometer: Double?
         var volume = 0.0
         var complete = false
         var result: [MaintenanceFuelInterval] = []
         for entry in ordered {
-            let reliable = entry.date.certainty == .exact && entry.odometer.certainty == .exact
-                && (entry.odometer.value?.isFinite == true) && (entry.odometer.value ?? -1) >= 0
-                && entry.litres.isFinite && entry.litres > 0
+            let km = entry.odometer.value
+            let hasExactOdometer = entry.odometer.certainty == .exact && km.map { $0.isFinite && $0 >= 0 } == true
+            let reliableDateAndVolume = entry.date.certainty == .exact && entry.litres.isFinite && entry.litres > 0
+            let needsExactOdometer = requireAllOdometers || entry.fullTank
+            let reliable = reliableDateAndVolume && (!needsExactOdometer || hasExactOdometer)
             if let previous {
                 complete = complete && reliable && (entry.date.value ?? .distantPast) > (previous.date.value ?? .distantPast)
-                    && (entry.odometer.value ?? -1) >= (previous.odometer.value ?? .infinity)
+                if hasExactOdometer, let km, let lastKnownOdometer {
+                    complete = complete && km >= lastKnownOdometer
+                }
             }
+            if hasExactOdometer { lastKnownOdometer = km }
             if start != nil { volume += entry.litres }
             if entry.fullTank {
                 if complete, let start, let left = start.odometer.value, let right = entry.odometer.value,
@@ -49,6 +58,7 @@ extension MaintenanceLedger {
                 start = reliable ? entry : nil
                 complete = reliable && !duplicateDates.contains(entry.date.value)
                 volume = 0
+                lastKnownOdometer = reliable ? km : nil
             }
             previous = entry
         }

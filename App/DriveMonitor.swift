@@ -34,7 +34,8 @@ import Foundation
     init() {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
-        let testingFixture = arguments.contains("--telemetry-history-fixture") || arguments.contains("--offline-usability-fixture")
+        let testingFixture = arguments.contains("--telemetry-history-fixture")
+            || arguments.contains("--offline-usability-fixture") || arguments.contains("--empty-usability-fixture")
         #else
         let testingFixture = false
         #endif

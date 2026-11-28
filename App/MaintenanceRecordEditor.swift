@@ -52,7 +52,7 @@ struct MaintenanceRecordEditor: View {
                     Picker("Где выполнено", selection: $draft.provider) {
                         ForEach(MaintenanceProvider.allCases) { Text($0.title).tag($0) }
                     }
-                    TextField("Комментарий к записи", text: $draft.comment, axis: .vertical)
+                    ServiceTextField(title: "Комментарий к записи", text: $draft.comment)
                 }
             }
             Section {
@@ -179,7 +179,7 @@ private struct MaintenanceWorkEditor: View {
             }
             DisclosureGroup("Запчасти, расходы и комментарий") {
                 MaintenanceMoneyField(title: "Стоимость работ, ₽", value: $work.laborCostMinor)
-                TextField("Комментарий к работе", text: $work.comment, axis: .vertical)
+                ServiceTextField(title: "Комментарий к работе", text: $work.comment)
                 ForEach($work.parts) { $part in
                     MaintenancePartEditor(part: $part)
                 }
@@ -197,11 +197,11 @@ private struct MaintenancePartEditor: View {
     @Binding var part: MaintenancePart
     var body: some View {
         DisclosureGroup(part.maker.isEmpty ? "Запчасть или жидкость" : part.maker) {
-            TextField("Производитель", text: $part.maker)
-            TextField("Артикул", text: $part.partNumber)
-            TextField("Характеристики и допуск", text: $part.specification, axis: .vertical)
+            ServiceTextField(title: "Производитель", text: $part.maker)
+            ServiceTextField(title: "Артикул", text: $part.partNumber)
+            ServiceTextField(title: "Характеристики и допуск", text: $part.specification)
             MaintenanceNumberField(title: "Количество или объём", value: $part.quantity)
-            TextField("Единица измерения", text: $part.unit)
+            ServiceTextField(title: "Единица измерения", text: $part.unit)
             MaintenanceMoneyField(title: "Стоимость, ₽", value: $part.costMinor)
         }
     }
@@ -232,10 +232,10 @@ private struct MaintenanceInspectionEditor: View {
                 MaintenanceBasisDate(title: "Дата производства или установки", value: $inspection.manufactureOrInstallation)
             }
             if componentID.hasPrefix("tyre") {
-                TextField("Размер", text: $inspection.dimensions)
-                TextField("Сезон установки", text: $inspection.season)
+                ServiceTextField(title: "Размер", text: $inspection.dimensions)
+                ServiceTextField(title: "Сезон установки", text: $inspection.season)
             }
-            TextField("Поверхность, повреждения, результат теста", text: $inspection.condition, axis: .vertical)
+            ServiceTextField(title: "Поверхность, повреждения, результат теста", text: $inspection.condition)
             ForEach($inspection.measurements) { $measurement in
                 Picker("Параметр", selection: $measurement.kind) {
                     ForEach(MaintenanceMeasurementKind.allCases) { Text($0.title).tag($0) }

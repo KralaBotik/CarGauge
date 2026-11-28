@@ -49,6 +49,11 @@ history.parent.mkdir(parents=True, exist_ok=True)
 with sqlite3.connect(history) as db:
     db.executescript(schema)
     db.executescript(health)
+    odometer = {"id": "00000000-0000-0000-0000-000000000091", "date": 800000000.0,
+                "odometer": {"value": 123456, "certainty": "exact"}, "engineHours": {"certainty": "unknown"},
+                "correction": False, "comment": ""}
+    db.execute("INSERT INTO maintenance_entry(kind,id,utc,payload) VALUES(?,?,?,?)",
+               ("odometer", odometer["id"], 1778307200.0, json.dumps(odometer).encode("utf-8")))
     db.executescript("""
     PRAGMA user_version = 2;
     INSERT INTO trip(id,owner,started_utc,last_utc,finish) VALUES(908,'upgrade-ci',100,105,'engine_stopped');
@@ -105,6 +110,8 @@ while True:
                 assert db.execute("SELECT owner, finish FROM trip WHERE id=908").fetchone() == ("upgrade-ci", "engine_stopped")
                 assert db.execute("SELECT value, bytes FROM reading WHERE frame_id=909").fetchone() == (90.0, "82")
                 assert db.execute("SELECT km,litres,base_litres FROM fill").fetchone() == (300.0, 24.0, 20.0)
+                assert db.execute("SELECT json_extract(CAST(payload AS TEXT), '$.odometer.value') "
+                                  "FROM maintenance_entry WHERE kind='odometer'").fetchone() == (123456,)
                 break
     except sqlite3.OperationalError as error:
         last_state = str(error)

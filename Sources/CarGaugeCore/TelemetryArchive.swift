@@ -335,7 +335,7 @@ public actor TelemetryArchive {
         guard active == nil, pendingEnd == nil else { throw FuelCalibrationError.activeEngine }
         guard attestsCoverage else { throw FuelCalibrationError.unobserved }
         let ledger = try maintenanceWithoutAttachments()
-        guard let interval = ledger.fuelIntervals.first(where: { $0.start.id == startID && $0.end.id == endID }),
+        guard let interval = ledger.calibrationIntervals.first(where: { $0.start.id == startID && $0.end.id == endID }),
               let start = interval.start.date.value, let end = interval.end.date.value, end > start else {
             throw FuelCalibrationError.invalid
         }

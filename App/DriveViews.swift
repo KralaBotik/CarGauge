@@ -133,9 +133,11 @@ struct DriveHistorySection: View {
     private func load(append: Bool = false, preservePages: Bool = false) async {
         do {
             let page = try await drive.archive.recentTrips(before: append ? trips.last?.id : nil, limit: 25)
-            fills = try await drive.archive.maintenanceWithoutAttachments().fills
-                .filter { $0.date.certainty == .exact }
-                .sorted { ($0.date.value ?? .distantPast) > ($1.date.value ?? .distantPast) }
+            if !preservePages && !append {
+                fills = try await drive.archive.maintenanceWithoutAttachments().fills
+                    .filter { $0.date.certainty == .exact }
+                    .sorted { ($0.date.value ?? .distantPast) > ($1.date.value ?? .distantPast) }
+            }
             if append { trips += page }
             else if preservePages {
                 let ids = Set(page.map(\.id))
@@ -364,63 +366,35 @@ struct DriveCalibrationView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.gaugePalette) private var palette
     @State private var state: FuelCalibrationState?
-    @State private var odometer = ""
-    @State private var litres = ""
     @State private var message: String?
-    @State private var confirmsRestart = false
     @State private var confirmsReset = false
-    @State private var confirmsCoverage = false
 
     var body: some View {
         GaugePage(spacing: GaugeSpacing.section) {
             Button("Закрыть") { dismiss() }.buttonStyle(GaugeActionStyle())
-            GaugeHeading(title: "Калибровка расхода", subtitle: "Полный бак до и после интервала поездок.")
-            #if DEBUG
-            if drive.isFixture { SourceIndicator(source: .simulator) }
-            #endif
-            GaugeSection(title: "Заправка") {
+            GaugeHeading(title: "Параметры расчёта",
+                         subtitle: "Вводите заправки в гараже. Для подходящих интервалов коэффициент уточняется автоматически.")
+            GaugeSection(title: "Расчёт расхода") {
                 if let state {
                     LabeledContent("Множитель будущих оценок", value: driveValue(state.factor, unit: "×", precision: 3))
                     LabeledContent("Учтено интервалов", value: String(state.matchedFills))
-                    if let initial = state.initialOdometer {
-                        LabeledContent("Начальное показание", value: driveValue(initial, unit: "км"))
+                    if state.matchedFills > 0 || state.initialOdometer != nil {
+                        Button("Сбросить коэффициент", role: .destructive) { confirmsReset = true }
+                            .buttonStyle(GaugeActionStyle())
                     }
                 }
-                TextField("Одометр, км", text: $odometer).keyboardType(.decimalPad)
-                if state?.initialOdometer != nil {
-                    TextField("Долито до полного, л", text: $litres).keyboardType(.decimalPad)
-                    Toggle("Я записал все работы двигателя между заправками", isOn: $confirmsCoverage)
-                }
-                Button(state?.initialOdometer == nil ? "Отметить полный бак" : "Учесть полную заправку") {
-                    Task { await save(restart: false) }
-                }
-                .buttonStyle(GaugeActionStyle())
-                .disabled(state?.initialOdometer != nil && !confirmsCoverage)
-                if state?.initialOdometer != nil {
-                    Button("Начать новый интервал") { confirmsRestart = true }.buttonStyle(GaugeActionStyle())
-                }
-                if let state, state.matchedFills > 0 {
-                    Button("Сбросить коэффициент", role: .destructive) { confirmsReset = true }
-                        .buttonStyle(GaugeActionStyle())
-                }
-                Text("Нужна запись почти всех поездок между заправками. Расчёт допускается при покрытии от 90% пробега и работы двигателя. Учитываются только законченные поездки. Ранее сохранённые значения сохраняют исходную калибровку.")
-                    .font(.footnote).foregroundStyle(palette.muted)
-                if let message { Text(message).font(.footnote) }
+                if let message { Text(message).font(.footnote).foregroundStyle(palette.muted) }
             }
         }
         .task {
             do { state = try await drive.archive.calibration() }
-            catch { message = error.localizedDescription }
+            catch { message = "Параметры расчёта недоступны." }
         }
         .confirmationDialog("Сбросить действующий коэффициент?", isPresented: $confirmsReset) {
             Button("Сбросить", role: .destructive) { Task { await reset() } }
             Button("Отмена", role: .cancel) {}
         } message: {
-            Text("Будущие оценки вернутся к исходной модели. Журнал топлива и рассчитанные ранее значения сохранятся.")
-        }
-        .confirmationDialog("Начать новый интервал?", isPresented: $confirmsRestart) {
-            Button("Отметить полный бак") { Task { await save(restart: true) } }
-            Button("Отмена", role: .cancel) {}
+            Text("Будущие поездки будут использовать исходную модель. Старые показания и заправки сохранятся.")
         }
     }
 
@@ -429,40 +403,9 @@ struct DriveCalibrationView: View {
             let changed = try await drive.archive.resetCalibration()
             state = changed
             drive.settingCalibration(changed)
-            message = "Будущие оценки используют исходный коэффициент."
-            odometer = ""
-            litres = ""
-            confirmsCoverage = false
+            UserDefaults.standard.set(false, forKey: "fuelJournalCoverageAttested")
+            message = "Уточнение расхода приостановлено. Его можно снова включить в настройках."
         } catch { message = error.localizedDescription }
-    }
-
-    private func save(restart: Bool) async {
-        guard let km = Double(odometer.replacingOccurrences(of: ",", with: ".")) else {
-            message = FuelCalibrationError.invalid.errorDescription
-            return
-        }
-        do {
-            let changed: FuelCalibrationState
-            if restart {
-                changed = try await drive.archive.restartCalibration(odometer: km)
-            } else if state?.initialOdometer == nil {
-                changed = try await drive.archive.startCalibration(odometer: km)
-            } else {
-                guard let actual = Double(litres.replacingOccurrences(of: ",", with: ".")) else {
-                    message = FuelCalibrationError.invalid.errorDescription
-                    return
-                }
-                changed = try await drive.archive.finishCalibration(odometer: km, litres: actual, attestsCoverage: confirmsCoverage)
-            }
-            state = changed
-            drive.settingCalibration(changed)
-            message = "Заправка сохранена."
-            odometer = ""
-            litres = ""
-            confirmsCoverage = false
-        } catch {
-            message = error.localizedDescription
-        }
     }
 }
 

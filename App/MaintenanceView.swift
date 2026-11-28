@@ -312,7 +312,7 @@ struct MaintenanceView: View {
                         }
                     }
                 } else {
-                    Text("Для сверки нужны два полных бака, точные даты, одометр и все заправки между ними.")
+                    Text("Нужны две полные заправки с точным пробегом и все заправки между ними.")
                         .font(.footnote).foregroundStyle(palette.muted)
                 }
             }

@@ -55,6 +55,17 @@ struct MaintenanceEditorForm<Content: View>: View {
     }
 }
 
+struct ServiceTextField: View {
+    let title: String
+    @Binding var text: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.subheadline)
+            TextField(title, text: $text, prompt: Text("Не указано"), axis: .vertical)
+        }
+    }
+}
+
 struct MaintenanceNumberField: View {
     let title: String
     @Binding var value: Double?
@@ -174,7 +185,7 @@ struct MaintenanceOdometerEditor: View {
                         set: { draft.odometer.certainty = $0 ? .approximate : .exact }))
                     MaintenanceBasisNumber(title: "Моточасы, ч", value: $draft.engineHours)
                     Toggle("Корректировка одометра", isOn: $draft.correction)
-                    TextField("Комментарий", text: $draft.comment, axis: .vertical)
+                    ServiceTextField(title: "Комментарий", text: $draft.comment)
                 }
             } footer: {
                 Text("Введите показание с приборной панели.")
@@ -246,8 +257,8 @@ struct MaintenanceFillEditor: View {
             Section {
                 DisclosureGroup("Дополнительно") {
                     MaintenanceBasisDate(title: "Дата заправки", value: $draft.date, includesTime: true)
-                    TextField("Тип топлива", text: $draft.fuel)
-                    TextField("Комментарий", text: $draft.comment, axis: .vertical)
+                    ServiceTextField(title: "Тип топлива", text: $draft.fuel)
+                    ServiceTextField(title: "Комментарий", text: $draft.comment)
                 }
             }
         }

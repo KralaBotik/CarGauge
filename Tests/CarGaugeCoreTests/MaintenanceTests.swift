@@ -103,6 +103,19 @@ private func issue(_ ledger: MaintenanceLedger, current: MaintenanceCounters = .
     #expect(ledger.fuelIntervals.isEmpty)
 }
 
+@Test func actualFuelCountsPartialFillWithoutOdometerAndKeepsCalibrationGate() throws {
+    var ledger = MaintenanceLedger()
+    for (date, km, litres, full) in [
+        (day(2026, 11, 1), 120_000.0 as Double?, 30.0, true),
+        (day(2026, 11, 2), nil, 10, false),
+        (day(2026, 11, 10), 120_400, 18, true)
+    ] {
+        try ledger.apply(.saveFill(.init(date: .init(date), odometer: .init(km), litres: litres, fullTank: full)))
+    }
+    #expect(ledger.fuelIntervals.first?.litresPer100km == 7)
+    #expect(ledger.calibrationIntervals.isEmpty)
+}
+
 @Test func maintenanceBundleValidationRedactionAndDeleteAreSeparate() throws {
     var ledger = MaintenanceLedger()
     let part = MaintenancePart(maker: "Тестовая марка", partNumber: "Частные данные", costMinor: 9_000)

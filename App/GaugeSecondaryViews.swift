@@ -29,13 +29,6 @@ struct GaugeDiagnosticsView: View {
             #if DEBUG
             if model.source == .simulator && !model.drive.isFixture { SourceIndicator(source: model.source) }
             #endif
-            if model.source == .vehicle && !model.drive.isFixture {
-                GaugeSection(title: "Соединение") {
-                    diagnosticField("Адаптер", model.configuredName ?? (model.hasConfiguredAdapter ? "Сохранён" : "Не настроен"))
-                    diagnosticField("Bluetooth", ble.diagnostic)
-                    diagnosticField("Обмен с автомобилем", model.adapterStage)
-                }
-            }
 
             if model.source == .vehicle || model.drive.isFixture {
                 VehicleHealthSection(drive: model.drive, health: model.drive.health) {
@@ -45,6 +38,13 @@ struct GaugeDiagnosticsView: View {
             }
             GaugeDiagnosticSurveyView(model: model)
             DisclosureGroup("Подробности подключения") {
+                if model.source == .vehicle && !model.drive.isFixture {
+                    GaugeSection(title: "Соединение") {
+                        diagnosticField("Адаптер", model.configuredName ?? (model.hasConfiguredAdapter ? "Сохранён" : "Не настроен"))
+                        diagnosticField("Bluetooth", ble.diagnostic)
+                        diagnosticField("Обмен с автомобилем", model.adapterStage)
+                    }
+                }
                 GaugeSection(title: "Параметры OBD-II") {
                     LabeledContent("Температура ОЖ", value: "PID 0105")
                         .accessibilityIdentifier("coolant-pid")

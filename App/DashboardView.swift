@@ -85,26 +85,38 @@ struct DashboardView: View {
             .accessibilityAddTraits(.isHeader)
 
         return VStack(alignment: .leading, spacing: GaugeSpacing.xsmall) {
-            HStack {
-                title
-                Spacer()
-                Button(action: showSettings) {
-                    Image(systemName: "gearshape")
-                        .font(.title3)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+            if needsAdapter {
+                HStack { title; Spacer(); settingsButton }
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: GaugeSpacing.small) {
+                        title.fixedSize()
+                        Spacer(minLength: 0)
+                        connectionStatus.fixedSize()
+                        settingsButton
+                    }
+                    VStack(alignment: .leading, spacing: GaugeSpacing.xsmall) {
+                        HStack { title; Spacer(); settingsButton }
+                        connectionStatus
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Настройки")
-                .accessibilityIdentifier("settings-nav")
-            }
-            if !needsAdapter {
-                connectionStatus
                 #if DEBUG
                 if isSimulation { SourceIndicator(source: model.source) }
                 #endif
             }
         }
+    }
+
+    private var settingsButton: some View {
+        Button(action: showSettings) {
+            Image(systemName: "gearshape")
+                .font(.title3)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Настройки")
+        .accessibilityIdentifier("settings-nav")
     }
 
     private var connectionStatus: some View {
@@ -213,7 +225,7 @@ struct DashboardView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("График температуры в поездке")
-            .accessibilityHint("Открывает историю замеров")
+            .accessibilityHint("Открывает список поездок")
             .accessibilityIdentifier("chart-preview")
             WarmupChart(points: model.history, thresholds: model.thresholds, compact: true,
                         alert: model.level, tripStartedAt: model.tripStartedAt)

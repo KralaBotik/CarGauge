@@ -290,6 +290,28 @@ final class DashboardUITests: XCTestCase {
         }
     }
 
+    @MainActor func testDailyTabsWithNoSavedData() {
+        for appearance in ["light", "dark"] {
+            let app = launch(appearance: appearance, options: ["--empty-usability-fixture", "-autoConnect", "NO"])
+            XCTAssertTrue(app.buttons["find-adapter"].waitForExistence(timeout: responseTimeout))
+            XCTAssertTrue(app.buttons["home-diagnostic-summary"].exists)
+            XCTAssertFalse(app.staticTexts["last-reading-date"].exists)
+            snapshot(app, named: appearance == "light" ? "38-Empty-Home-Light" : "39-Empty-Home-Dark")
+            app.buttons["history-nav"].tap()
+            XCTAssertTrue(app.staticTexts["recorded-trips"].waitForExistence(timeout: responseTimeout))
+            XCTAssertFalse(app.buttons["recorded-trip"].exists)
+            snapshot(app, named: appearance == "light" ? "40-Empty-Trips-Light" : "41-Empty-Trips-Dark")
+            app.buttons["diagnostics-nav"].tap()
+            XCTAssertTrue(app.staticTexts["monitoring-screen"].waitForExistence(timeout: responseTimeout))
+            XCTAssertFalse(app.buttons["dtc-finding"].exists)
+            snapshot(app, named: appearance == "light" ? "42-Empty-Diagnosis-Light" : "43-Empty-Diagnosis-Dark")
+            app.buttons["maintenance-nav"].tap()
+            XCTAssertTrue(app.staticTexts["maintenance-odometer"].waitForExistence(timeout: responseTimeout))
+            snapshot(app, named: appearance == "light" ? "44-Empty-Garage-Light" : "45-Empty-Garage-Dark")
+            app.terminate()
+        }
+    }
+
     @MainActor func testThresholdCanBeAdjustedAndReset() {
         let app = launch()
         app.buttons["settings-nav"].tap()
@@ -455,7 +477,7 @@ final class DashboardUITests: XCTestCase {
     @MainActor func testReleaseIgnoresTestLaunchFlags() {
         let app = XCUIApplication()
         app.launchArguments = ["--telemetry-history-fixture", "--diagnostic-survey-fixture", "--simulation-scenario", "overheat", "--adapter-list-fixture", "--adapter-waiting-fixture",
-                               "--glance-preview-fixture", "--connected-dashboard-fixture", "--offline-usability-fixture"]
+                               "--glance-preview-fixture", "--connected-dashboard-fixture", "--offline-usability-fixture", "--empty-usability-fixture"]
         app.launch()
         XCTAssertTrue(app.buttons["find-adapter"].waitForExistence(timeout: responseTimeout))
         XCTAssertFalse(app.staticTexts["coolant-value"].exists)
@@ -467,7 +489,7 @@ final class DashboardUITests: XCTestCase {
     @MainActor func testReleaseUpgradeRetainsPreferences() {
         let app = XCUIApplication()
         app.launchArguments = ["--telemetry-history-fixture", "--diagnostic-survey-fixture", "--simulation-scenario", "overheat", "--adapter-list-fixture", "--adapter-waiting-fixture",
-                               "--glance-preview-fixture", "--connected-dashboard-fixture", "--offline-usability-fixture"]
+                               "--glance-preview-fixture", "--connected-dashboard-fixture", "--offline-usability-fixture", "--empty-usability-fixture"]
         app.launch()
         XCTAssertTrue(app.buttons["retry-connection"].waitForExistence(timeout: responseTimeout))
         XCTAssertFalse(app.staticTexts["coolant-value"].exists)

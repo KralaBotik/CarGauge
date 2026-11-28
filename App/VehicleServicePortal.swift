@@ -12,6 +12,7 @@ import UserNotifications
     private var refreshing = false
     private(set) var calibrationFactor: Double?
     private var calibrating = false
+    private var appliedJournalFills: Set<UUID> = []
     private var refreshRequested = false
 
     init(archive: TelemetryArchive, testData: Bool) {
@@ -38,18 +39,28 @@ import UserNotifications
         return ledger
     }
 
-    func adoptCalibration(_ state: FuelCalibrationState) { calibrationFactor = state.factor }
+    func adoptCalibration(_ state: FuelCalibrationState) {
+        calibrationFactor = state.factor
+        if state.matchedFills == 0 { appliedJournalFills.removeAll() }
+    }
 
     func updateFuelEstimate() async {
         guard !testData, UserDefaults.standard.bool(forKey: "fuelJournalCoverageAttested"), !calibrating else { return }
         calibrating = true
         defer { calibrating = false }
-        guard let intervals = try? await archive.maintenanceWithoutAttachments().fuelIntervals else { return }
-        for interval in intervals.reversed() {
+        guard let intervals = try? await archive.maintenanceWithoutAttachments().calibrationIntervals else { return }
+        for interval in intervals.reversed() where !appliedJournalFills.contains(interval.end.id) {
             guard UserDefaults.standard.bool(forKey: "fuelJournalCoverageAttested") else { return }
-            if let state = try? await archive.calibrateFromJournal(startID: interval.start.id, endID: interval.end.id, attestsCoverage: true) {
+            do {
+                let state = try await archive.calibrateFromJournal(startID: interval.start.id, endID: interval.end.id, attestsCoverage: true)
                 adoptCalibration(state)
-            }
+                appliedJournalFills.insert(interval.end.id)
+            } catch FuelCalibrationError.alreadyCalibrated {
+                appliedJournalFills.insert(interval.end.id)
+            } catch FuelCalibrationError.activeEngine {
+                // Retry when the active trip closes.
+                return
+            } catch { continue }
         }
     }
 
