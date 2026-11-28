@@ -244,8 +244,8 @@ private struct MaintenanceInspectionEditor: View {
                     get: { measurement.value.isFinite ? measurement.value : nil },
                     set: { measurement.value = $0 ?? .nan }
                 ))
-                TextField(measurement.kind == .discLimitMm ? "Источник минимума" : "Оборудование или источник",
-                          text: $measurement.source)
+                ServiceTextField(title: measurement.kind == .discLimitMm ? "Источник минимума" : "Оборудование или источник",
+                                 text: $measurement.source)
             }
             .onDelete { inspection.measurements.remove(atOffsets: $0) }
             Button("Добавить измерение") {

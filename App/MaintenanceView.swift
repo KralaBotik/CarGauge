@@ -353,26 +353,37 @@ struct MaintenanceView: View {
             Text("Обычные или тяжёлые условия выбирает владелец. Личный интервал можно задать для любой работы.")
                 .font(.footnote).foregroundStyle(palette.muted)
             ForEach(MaintenanceCategory.allCases) { category in
-                let components = ledger.components.filter { $0.category == category }
-                DisclosureGroup(category.title) {
-                    ForEach(components) { component in
-                        VStack(alignment: .leading, spacing: GaugeSpacing.small) {
-                            Text(component.title).font(.headline)
-                            Text(component.policy.title).font(.caption).foregroundStyle(palette.muted)
-                            ForEach(ledger.rules.filter { $0.componentID == component.id }) { rule in
-                                itemRow(title: rule.operation.title + " · " + rule.source.kind.title,
-                                        detail: ruleLimits(rule),
-                                        edit: { editor = .rule(rule, nil) }, delete: { requestDeletion(.rule(rule.id)) })
-                            }
-                            Button("Задать интервал") { editor = .rule(nil, component.id) }
-                                .buttonStyle(GaugeActionStyle())
-                            GaugeRule()
-                        }
-                    }
+                if category == .other {
+                    catalogGroup("Колёса", components: ledger.components.filter(isWheelComponent))
                 }
+                let components = ledger.components.filter { $0.category == category && !isWheelComponent($0) }
+                catalogGroup(category.title, components: components)
             }
             Button("Добавить свой компонент") { editor = .component }
                 .buttonStyle(GaugeActionStyle())
+        }
+    }
+
+    private func isWheelComponent(_ component: MaintenanceComponent) -> Bool {
+        component.id.hasPrefix("tyre") || component.id.hasPrefix("wheel")
+    }
+
+    private func catalogGroup(_ title: String, components: [MaintenanceComponent]) -> some View {
+        DisclosureGroup(title) {
+            ForEach(components) { component in
+                VStack(alignment: .leading, spacing: GaugeSpacing.small) {
+                    Text(component.title).font(.headline)
+                    Text(component.policy.title).font(.caption).foregroundStyle(palette.muted)
+                    ForEach(ledger.rules.filter { $0.componentID == component.id }) { rule in
+                        itemRow(title: rule.operation.title + " · " + rule.source.kind.title,
+                                detail: ruleLimits(rule),
+                                edit: { editor = .rule(rule, nil) }, delete: { requestDeletion(.rule(rule.id)) })
+                    }
+                    Button("Задать интервал") { editor = .rule(nil, component.id) }
+                        .buttonStyle(GaugeActionStyle())
+                    GaugeRule()
+                }
+            }
         }
     }
 

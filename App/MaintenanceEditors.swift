@@ -307,8 +307,8 @@ struct MaintenanceRuleEditor: View {
                 MaintenanceNumberField(title: "Моточасы", value: $draft.engineHours)
             }
             Section(draft.source.kind.title) {
-                TextField("Документ или причина выбора", text: $draft.source.citation, axis: .vertical)
-                TextField("К каким условиям относится", text: $draft.source.applicability, axis: .vertical)
+                ServiceTextField(title: "Документ или причина выбора", text: $draft.source.citation)
+                ServiceTextField(title: "К каким условиям относится", text: $draft.source.applicability)
                 if let reference = draft.source.reference { Link("Источник", destination: reference) }
             }
         }
@@ -324,7 +324,7 @@ struct MaintenanceComponentEditor: View {
         MaintenanceEditorForm(title: "Свой компонент", identifier: "maintenance-component-editor",
                               save: { try await commit(.saveComponent(component)) }) {
             Section("Каталог") {
-                TextField("Название", text: $component.title)
+                ServiceTextField(title: "Название", text: $component.title)
                 Picker("Группа", selection: $component.category) {
                     ForEach(MaintenanceCategory.allCases) { Text($0.title).tag($0) }
                 }
