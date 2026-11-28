@@ -172,12 +172,15 @@ final class DashboardUITests: XCTestCase {
         let findings = app.buttons["Результат и измерения"].firstMatch
         reveal(findings, in: app)
         findings.tap()
-        let verdict = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Заключение осмотра")).firstMatch
+        let verdict = app.descendants(matching: .any)["inspection-finding-satisfactory"].firstMatch
         reveal(verdict, in: app)
         verdict.tap()
-        app.buttons["По осмотру замечаний нет"].firstMatch.tap()
-        app.buttons["maintenance-save-record"].tap()
-        XCTAssertTrue(quick.waitForExistence(timeout: responseTimeout))
+        let saveInspection = app.buttons["maintenance-save-record"]
+        XCTAssertTrue(saveInspection.isHittable)
+        saveInspection.tap()
+        XCTAssertTrue(saveInspection.wait(for: \.exists, toEqual: false, timeout: responseTimeout))
+        let savedInspection = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Передние колодки")).firstMatch
+        XCTAssertTrue(savedInspection.waitForExistence(timeout: responseTimeout))
 
         let addFuel = app.buttons["maintenance-add-fill"].firstMatch
         reveal(addFuel, in: app)

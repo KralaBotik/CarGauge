@@ -34,8 +34,10 @@ import UserNotifications
                 _ = try? await center.requestAuthorization(options: [.alert, .badge])
             }
         }
-        if case .saveFill = change { await updateFuelEstimate() }
-        await refresh()
+        Task {
+            if case .saveFill = change { await updateFuelEstimate() }
+            await refresh()
+        }
         return ledger
     }
 

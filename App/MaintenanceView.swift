@@ -475,7 +475,8 @@ struct MaintenanceView: View {
 
     private func commit(_ change: MaintenanceChange) async throws {
         ledger = try await store.applyMaintenance(change)
-        await refreshUsage()
+        counters = ledger.odometerCounters()
+        Task { await refreshUsage() }
     }
 
     private func refreshUsage() async {

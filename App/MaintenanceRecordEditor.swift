@@ -217,8 +217,13 @@ private struct MaintenanceInspectionEditor: View {
                 ForEach(MaintenancePosition.allCases) { Text($0.title).tag($0) }
             }
             Picker("Заключение осмотра", selection: $inspection.finding) {
-                ForEach(MaintenanceFinding.allCases) { Text($0.title).tag($0) }
+                ForEach(MaintenanceFinding.allCases) { finding in
+                    Text(finding.title)
+                        .accessibilityIdentifier("inspection-finding-" + finding.rawValue)
+                        .tag(finding)
+                }
             }
+            .pickerStyle(.inline)
             Toggle("Назначить повторный осмотр", isOn: Binding(
                 get: { inspection.nextCheck != nil },
                 set: { inspection.nextCheck = $0 ? (Calendar.current.date(byAdding: .day, value: 1, to: .now) ?? .now) : nil }

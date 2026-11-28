@@ -12,7 +12,6 @@ struct MaintenanceEditorForm<Content: View>: View {
     @ViewBuilder var content: Content
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.gaugePalette) private var palette
     @State private var error: String?
     @State private var saving = false
 
@@ -20,10 +19,6 @@ struct MaintenanceEditorForm<Content: View>: View {
         NavigationStack {
             Form {
                 content
-                if let error {
-                    Text(error).font(.footnote).foregroundStyle(palette.warning)
-                        .accessibilityIdentifier("maintenance-editor-error")
-                }
             }
             .accessibilityIdentifier(identifier)
             .navigationTitle(title)
@@ -51,6 +46,11 @@ struct MaintenanceEditorForm<Content: View>: View {
                 }
             }
             .interactiveDismissDisabled(saving)
+            .alert("Запись не сохранена", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+                Button("Продолжить редактирование", role: .cancel) { error = nil }
+            } message: {
+                Text(error ?? "")
+            }
         }
     }
 }
