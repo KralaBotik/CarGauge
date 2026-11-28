@@ -23,7 +23,9 @@ struct GaugeDiagnosticsView: View {
 
     var body: some View {
         GaugePage(spacing: GaugeSpacing.section) {
-            GaugeHeading(title: model.connectionTitle, subtitle: model.status)
+            Label(model.connectionTitle, systemImage: "link")
+                .font(.subheadline)
+                .foregroundStyle(palette.muted)
                 .accessibilityIdentifier("diagnostic-status")
 
             #if DEBUG

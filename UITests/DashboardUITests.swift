@@ -339,9 +339,10 @@ final class DashboardUITests: XCTestCase {
         let app = launch(scenario: "disconnect")
         let temperature = app.staticTexts["coolant-value"]
         XCTAssertTrue(temperature.waitForExistence(timeout: responseTimeout))
-        XCTAssertTrue(temperature.wait(for: \.label, toEqual: "Нет свежих данных", timeout: responseTimeout))
         let retry = app.buttons["retry-connection"]
         XCTAssertTrue(retry.waitForExistence(timeout: responseTimeout))
+        XCTAssertFalse(temperature.exists)
+        XCTAssertTrue(app.staticTexts["connection-status"].exists)
         snapshot(app, named: "10-Lost-Connection")
     }
 
@@ -349,7 +350,7 @@ final class DashboardUITests: XCTestCase {
         let app = launch(scenario: "reconnect")
         let value = app.staticTexts["coolant-value"]
         XCTAssertTrue(value.waitForLabel(matching: "[0-9]+ градусов Цельсия", timeout: responseTimeout))
-        XCTAssertTrue(value.wait(for: \.label, toEqual: "Нет свежих данных", timeout: responseTimeout))
+        XCTAssertTrue(value.wait(for: \.exists, toEqual: false, timeout: responseTimeout))
         XCTAssertTrue(value.waitForLabel(matching: "[0-9]+ градусов Цельсия", timeout: responseTimeout))
         snapshot(app, named: "13-Recovered")
     }
