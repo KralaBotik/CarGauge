@@ -247,7 +247,10 @@ struct MaintenanceView: View {
                     } label: {
                         LabeledContent(recordTitle(record), value: valueDate(record.date))
                             .frame(minHeight: 44)
-                    }.buttonStyle(.plain)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("maintenance-recent-record")
                 }
                 if records.isEmpty {
                     Menu("Заполнить историю расходников") {

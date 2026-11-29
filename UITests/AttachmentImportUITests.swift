@@ -47,9 +47,11 @@ final class AttachmentImportUITests: XCTestCase {
         app.buttons["instruments-nav"].tap()
         XCTAssertTrue(app.staticTexts["coolant-value"].waitForExistence(timeout: 40))
         app.buttons["maintenance-nav"].tap()
-        let record = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Моторное масло, Масляный фильтр")).firstMatch
+        let record = app.buttons.matching(identifier: "maintenance-recent-record").firstMatch
         reveal(record, in: app)
-        record.tap()
+        XCTAssertTrue(record.label.contains("Моторное масло"))
+        record.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(save.waitForExistence(timeout: 30), app.debugDescription)
         reveal(attachments, in: app)
         attachments.tap()
         reveal(photo, in: app)
