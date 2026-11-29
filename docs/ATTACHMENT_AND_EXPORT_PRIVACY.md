@@ -21,3 +21,5 @@
 ## Privacy Manifest
 
 Валидатор сравнивает манифест собранного приложения с исходным, проверяет отсутствие tracking и точные причины фактически используемых API в проверяемом дереве Swift. Из доступа к файловым временны́м меткам следует причина C617.1 для чтения метаданных локального контейнера. После перехода на дату из записи диагностики манифесту достаточно причины CA92.1 для собственных настроек, если в проверяемом коде отсутствуют другие обращения из этой категории. [Apple Required Reason APIs](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype) · [Apple File Protection](https://developer.apple.com/documentation/uikit/encrypting-your-app-s-files)
+
+Для проверки места перед записью архива на iOS указан NSPrivacyAccessedAPICategoryDiskSpace с E174.1. Сведения о свободном месте используются только для локального решения. [Разрешённые причины Apple](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype)
