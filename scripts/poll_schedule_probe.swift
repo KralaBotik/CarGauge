@@ -25,7 +25,9 @@ private struct Sample {
         var now = 0.0
         var random: UInt64 = 94
         func activateMasks() {
-            for page in OBDSupportPage.allCases { plan.record(page: page, bits: VehiclePollPlan.referenceMasks[page.base]!) }
+            plan.record(page: .pids01To20, bits: 0xBE3EB813)
+            plan.record(page: .pids21To40, bits: 0x80058011)
+            plan.record(page: .pids41To60, bits: 0xBC000000)
         }
         func jitter() -> Double {
             random = random &* 6364136223846793005 &+ 1
