@@ -90,10 +90,10 @@ extension TelemetryArchive {
         let trip: Int64?
         if let owner {
             let current = currentTripID(owner: owner) ?? -1
-            trip = try db.scalar("""
+            trip = try db.integer("""
                 SELECT id FROM trip WHERE owner=? AND started_utc<=? AND (last_utc>=? OR id=?)
                   ORDER BY started_utc DESC,id DESC LIMIT 1
-                """, [.text(owner.uuidString), .time(report.startedAt), .time(report.startedAt), .integer(current)]).map(Int64.init)
+                """, [.text(owner.uuidString), .time(report.startedAt), .time(report.startedAt), .integer(current)])
         } else {
             trip = nil
         }

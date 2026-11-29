@@ -459,7 +459,7 @@ public actor TelemetryArchive {
         let db = try database()
         guard active == nil, pendingEnd == nil else { throw FuelCalibrationError.activeEngine }
         try db.transaction {
-            let lastID = Int64(try db.scalar("SELECT COALESCE(MAX(id),0) FROM fill") ?? 0)
+            let lastID = try db.integer("SELECT COALESCE(MAX(id),0) FROM fill") ?? 0
             try Self.saveLocalState(lastID, key: "fuel-calibration-epoch", in: db)
             try Self.saveLocalState(date.timeIntervalSince1970, key: "fuel-calibration-reset-utc", in: db)
             try db.run("DELETE FROM fill_start WHERE id=1", [])
@@ -502,8 +502,8 @@ public actor TelemetryArchive {
         guard officialKm.isFinite, officialKm > 0, odometer.isFinite, litres.isFinite, litres > 0,
               date > start else { throw FuelCalibrationError.invalid }
 
-        let after = Int64(try db.scalar("SELECT trip_cursor FROM fill_start WHERE id=1") ?? 0)
-        let through = Int64(try db.scalar("SELECT COALESCE(MAX(id),0) FROM trip") ?? 0)
+        let after = try db.integer("SELECT trip_cursor FROM fill_start WHERE id=1") ?? 0
+        let through = try db.integer("SELECT COALESCE(MAX(id),0) FROM trip") ?? 0
         let rejected = try db.transaction { () throws -> FuelCalibrationError? in
             if let rejected = try Self.commitCalibration(db, start: start, end: date, officialKm: officialKm, litres: litres,
                                                           afterTrip: after, throughTrip: through) { return rejected }

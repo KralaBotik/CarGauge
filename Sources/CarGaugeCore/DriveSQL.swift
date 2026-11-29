@@ -129,6 +129,14 @@ final class DriveSQL {
         return value
     }
 
+    func integer(_ sql: String, _ bindings: [Value] = []) throws -> Int64? {
+        var value: Int64?
+        try query(sql, bindings) { row in
+            value = sqlite3_column_type(row, 0) == SQLITE_NULL ? nil : sqlite3_column_int64(row, 0)
+        }
+        return value
+    }
+
     static func number(_ row: OpaquePointer, _ column: Int32) -> Double? {
         sqlite3_column_type(row, column) == SQLITE_NULL ? nil : sqlite3_column_double(row, column)
     }

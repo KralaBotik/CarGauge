@@ -74,3 +74,19 @@ import Testing
     #expect(monitoring.evaluate(.init(timestamp: origin + 12, monotonic: 12, readings: [:])).events.isEmpty)
     #expect(monitoring.checkpoint.openIssues.contains { $0.ruleID == "coolant.critical" })
 }
+
+@Test func importedIntegerKeyAtSQLiteLimitDoesNotTrapDuringCalibrationReset() async throws {
+    let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: path) }
+    let url = path.appending(path: "history.sqlite")
+    let archive = TelemetryArchive(url: url)
+    _ = try await archive.calibration()
+    let db = try DriveSQL(url: url)
+    try db.run("""
+        INSERT INTO fill(id,start_utc,end_utc,km,litres,base_litres,engine_seconds,fuel_seconds,paired_km)
+        VALUES(?,0,1,300,32,30,100,100,300)
+        """, [.integer(.max)])
+    let reset = try await archive.resetCalibration()
+    #expect(reset.factor == 1)
+    #expect(try db.integer("SELECT id FROM fill") == .max)
+}
