@@ -6,7 +6,7 @@ output="$2"
 derived="$3"
 old="$output/Legacy"
 bundle=com.cargauge.prototype
-base=f27be34a8671ceb4c4c042737aaaa59759f08c7a
+base=672bc424f1ab08081e963b7c71d46d1feeb26330
 
 mkdir -p "$old"
 git archive "$base" | tar -xf - -C "$old"
@@ -24,10 +24,30 @@ old_app="$old/DerivedData/Build/Products/Release-iphonesimulator/CarGauge.app"
 new_app="$derived/Build/Products/Release-iphonesimulator/CarGauge.app"
 xcrun simctl install "$simulator" "$old_app"
 before="$(xcrun simctl get_app_container "$simulator" "$bundle" data)"
-python3 - "$before" "$bundle" "$old/Sources/CarGaugeCore/TelemetryArchive.swift" "$old/Sources/CarGaugeCore/VehicleHealthArchive.swift" <<'PY'
+xcrun simctl launch "$simulator" "$bundle"
+python3 - "$before" <<'PY'
+from pathlib import Path
+import sqlite3
+import sys
+import time
+
+path = Path(sys.argv[1]) / "Library" / "Application Support" / "CarGauge" / "History.sqlite3"
+for _ in range(60):
+    try:
+        with sqlite3.connect(path.as_uri() + "?mode=ro", uri=True) as db:
+            if db.execute("PRAGMA user_version").fetchone() == (2,):
+                print("VERIFIED: The previous Release app created and opened its database.")
+                break
+    except sqlite3.OperationalError:
+        pass
+    time.sleep(0.5)
+else:
+    raise RuntimeError("Previous Release app did not create a working history database")
+PY
+xcrun simctl terminate "$simulator" "$bundle"
+python3 - "$before" "$bundle" <<'PY'
 import json
 import plistlib
-import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -41,21 +61,15 @@ destination.write_bytes(plistlib.dumps({
     "verifiedOBDAdapter": json.dumps({"id": "00000000-0000-0000-0000-000000000001", "name": "Vgate iCar Pro BLE (CI)"}).encode(),
     "thermalThresholds": json.dumps({"operating": 80, "warning": 108, "critical": 115}).encode(),
 }))
-source = Path(sys.argv[3]).read_text()
-schema = re.search(r'static let schemaV1 = """(.*?)"""', source, re.S).group(1)
-health = re.search(r'static let healthSchema = """(.*?)"""', Path(sys.argv[4]).read_text(), re.S).group(1)
 history = Path(sys.argv[1]) / "Library" / "Application Support" / "CarGauge" / "History.sqlite3"
-history.parent.mkdir(parents=True, exist_ok=True)
-with sqlite3.connect(history) as db:
-    db.executescript(schema)
-    db.executescript(health)
+with sqlite3.connect(history.as_uri() + "?mode=rw", uri=True) as db:
+    assert db.execute("PRAGMA user_version").fetchone() == (2,)
     odometer = {"id": "00000000-0000-0000-0000-000000000091", "date": 800000000.0,
                 "odometer": {"value": 123456, "certainty": "exact"}, "engineHours": {"certainty": "unknown"},
                 "correction": False, "comment": ""}
     db.execute("INSERT INTO maintenance_entry(kind,id,utc,payload) VALUES(?,?,?,?)",
                ("odometer", odometer["id"], 1778307200.0, json.dumps(odometer).encode("utf-8")))
     db.executescript("""
-    PRAGMA user_version = 2;
     INSERT INTO trip(id,owner,started_utc,last_utc,finish) VALUES(908,'upgrade-ci',100,105,'engine_stopped');
     INSERT INTO frame(id,trip_id,utc,elapsed,observed,km,base_litres,litres,idle,discontinuous)
       VALUES(909,908,104,4,4,.04,.001,.002,0,0);
@@ -77,7 +91,7 @@ import plistlib
 import sys
 from pathlib import Path
 
-for app, version in zip(sys.argv[1:3], ["0.9.1", "0.9.2"], strict=True):
+for app, version in zip(sys.argv[1:3], ["0.9.2", "0.9.3"], strict=True):
     info = plistlib.loads((Path(app) / "Info.plist").read_bytes())
     assert info["CFBundleShortVersionString"] == version and info["CFBundleIdentifier"] == sys.argv[4]
 p = plistlib.loads((Path(sys.argv[3]) / "Library" / "Preferences" / (sys.argv[4] + ".plist")).read_bytes())
@@ -85,7 +99,7 @@ assert p["appearance"] == "light" and p["autoConnect"] is False and p["autoLiveA
 assert json.loads(p["verifiedOBDAdapter"])["id"] == "00000000-0000-0000-0000-000000000001"
 assert json.loads(p["thermalThresholds"])["warning"] == 108
 assert json.loads(p["verifiedOBDAdapter"])["name"] == "Vgate iCar Pro BLE (CI)"
-print("VERIFIED: CarGauge 0.9.1 -> 0.9.2 update preserved preferences and verified adapter")
+print("VERIFIED: CarGauge 0.9.2 -> 0.9.3 update preserved preferences and verified adapter")
 PY
 # Xcode may reinstall the test app and move its data container. Verify the
 # database through a direct launch of the actual upgraded app first.

@@ -21,13 +21,18 @@ jobs:
   core:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    container: swift:6.2.3-noble
+    container: swift:6.2.3-noble@sha256:6dd90eb2359663a2cde8f03e9951f488b23134b3b8fce20e9dcb6cada75dd803
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install SQLite headers
         run: apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev
+      - name: Record Linux dependencies
+        run: |
+          swift --version
+          dpkg-query --show libsqlite3-0 libsqlite3-dev
+          swift package show-dependencies --format json
       - name: Test Swift core
         shell: bash
         run: |
@@ -50,6 +55,10 @@ jobs:
   ios:
     name: iOS Simulator and device build
     needs: core
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
     runs-on: macos-26
     timeout-minutes: 40
     env:
@@ -60,12 +69,18 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Install XcodeGen
+      - name: Install pinned XcodeGen
         run: |
-          if ! command -v xcodegen >/dev/null; then
-            brew install xcodegen
-          fi
-          xcodegen --version
+          set -euo pipefail
+          install_dir="$RUNNER_TEMP/cargauge-xcodegen"
+          mkdir -p "$install_dir"
+          curl --proto '=https' --tlsv1.2 --retry 2 --fail --location \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.44.1/xcodegen.zip \
+            --output "$install_dir/xcodegen.zip"
+          (cd "$install_dir" && echo 'a2e905fb68446e9bb4008cdfe2e13e3f176d0cbcca828b71770f8e53fca91b73  xcodegen.zip' | shasum -a 256 -c -)
+          unzip -q "$install_dir/xcodegen.zip" -d "$install_dir"
+          "$install_dir/xcodegen/bin/xcodegen" --version
+          echo "$install_dir/xcodegen/bin" >> "$GITHUB_PATH"
       - name: Test on an iPhone simulator and build for iPhone
         run: scripts/ci-ios.sh full
       - name: Upload iOS diagnostics
@@ -91,14 +106,22 @@ jobs:
           include-hidden-files: true
           retention-days: 14
           if-no-files-found: warn
+      - name: Attest IPA and build manifest
+        if: ${{ success() && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/foundation-0.9.3') }}
+        uses: actions/attest-build-provenance@96278af6caaf10aea03fd8d33a09a777ca52d62f # v3.2.0
+        with:
+          subject-path: |
+            .artifacts/ios.*/CarGauge.ipa
+            .artifacts/ios.*/CarGauge-build.json
       - name: Publish CarGauge.ipa
-        if: ${{ success() && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/field-defects-0.9.2') }}
+        if: ${{ success() && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/fix/foundation-0.9.3') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: CarGauge-IPA
           path: |
             .artifacts/ios.*/CarGauge.ipa
             .artifacts/ios.*/CarGauge.ipa.sha256
+            .artifacts/ios.*/CarGauge-build.json
           include-hidden-files: true
           compression-level: 0
           retention-days: 14
