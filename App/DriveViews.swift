@@ -193,7 +193,7 @@ struct DriveTripDetail: View {
         .task(id: channels) {
             do {
                 repeat {
-                    guard let snapshot = try await drive.archive.detail(tripID: trip.id, channels: channels) else { break }
+                    guard let snapshot = try await drive.archive.detailForDisplay(tripID: trip.id, channels: channels) else { break }
                     plot = snapshot.plot
                     trip = snapshot.trip
                     markers = try await drive.archive.historyMarkers(trip: snapshot.trip.id)
@@ -270,7 +270,7 @@ struct DriveTripDetail: View {
 
     private func plotSection(_ title: String, unit: String, points: [TripPlot.Point],
                              length: Double, tolerance: Double) -> some View {
-        let reduced = reducedPlot(points)
+        let reduced = points
         let singletons = Set(Dictionary(grouping: reduced, by: \.segment).compactMap { _, points in
             points.count == 1 ? points.first?.id : nil
         })
@@ -320,17 +320,7 @@ struct DriveTripDetail: View {
         }
     }
 
-    private func reducedPlot(_ points: [TripPlot.Point]) -> [TripPlot.Point] {
-        let step = max(1, points.count / 480)
-        guard step > 1 else { return points }
-        return points.enumerated().compactMap { index, point in
-            if index == 0 || index == points.count - 1 || index % step == 0
-                || point.segment != points[index - 1].segment || point.segment != points[index + 1].segment {
-                return point
-            }
-            return nil
-        }
-    }
+
 }
 
 struct DriveSettingsSection: View {

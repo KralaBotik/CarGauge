@@ -20,6 +20,7 @@ public actor TelemetryArchive {
     }
 
     private let url: URL
+    private let readSnapshotOnly: Bool
     private var connection: DriveSQL?
     private var active: Active?
     private var pendingEnd: PendingEnd?
@@ -27,11 +28,29 @@ public actor TelemetryArchive {
     // Reject older session tasks that resume after stop or replacement.
     private var endedOwners: [UUID] = []
 
-    public init(url: URL) { self.url = url }
+    public init(url: URL) {
+        self.url = url
+        readSnapshotOnly = false
+    }
+
+    private init(snapshotOf url: URL) {
+        self.url = url
+        readSnapshotOnly = true
+    }
+
+    func snapshotReader() throws -> TelemetryArchive {
+        _ = try database()
+        return TelemetryArchive(snapshotOf: url)
+    }
 
     func database() throws -> DriveSQL {
         guard !restoreAwaitingRestart else { throw VehicleBackupError.restartRequired }
         if let connection { return connection }
+        if readSnapshotOnly {
+            let reader = try DriveSQL(url: url, readOnly: true)
+            connection = reader
+            return reader
+        }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let db = try DriveSQL(url: url)
         try db.execute("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;")
@@ -288,6 +307,12 @@ public actor TelemetryArchive {
         return (trip, try plot(tripID: tripID, channels: channels))
     }
 
+    public func detailForDisplay(tripID: Int64, channels: Set<DriveSignal>) async throws
+        -> (trip: RecordedTrip, plot: TripPlot)? {
+        let reader = try snapshotReader()
+        return try await reader.detail(tripID: tripID, channels: channels)
+    }
+
     private func trips(condition: String, bindings: [DriveSQL.Value]) throws -> [RecordedTrip] {
         let db = try database()
         var trips: [RecordedTrip] = []
@@ -321,9 +346,8 @@ public actor TelemetryArchive {
 
     public func plot(tripID: Int64, channels: Set<DriveSignal>) throws -> TripPlot {
         let db = try database()
-        var series: [DriveSignal: [TripPlot.Point]] = [:]
-        var fuel: [TripPlot.Point] = []
-        var elapsed = 0.0
+        let binding: [DriveSQL.Value] = [.integer(tripID)]
+        var series: [DriveSignal: TripPlotReduction] = [:]
         var last: [DriveSignal: (time: Double, segment: Int, epoch: Int)] = [:]
         var chartEpoch = 0
         var fuelSegment = 0
@@ -331,13 +355,20 @@ public actor TelemetryArchive {
         var lastFuelExpiry: Double?
         var openFrame: Int64?
         return try db.transaction(readOnly: true) {
+            let elapsed = try db.scalar("SELECT MAX(elapsed) FROM frame WHERE trip_id=?", binding) ?? 0
+            let frameCount = try db.scalar("SELECT COUNT(*) FROM frame WHERE trip_id=?", binding) ?? 0
+            let width = frameCount > 1200 && elapsed.isFinite && elapsed > 0 ? elapsed / 240 : nil
+            var fuel = TripPlotReduction(bucketWidth: width)
+            let requested = channels.sorted { $0.rawValue < $1.rawValue }
+            let filters = requested.isEmpty ? "0" : "r.signal IN (" + Array(repeating: "?", count: requested.count).joined(separator: ",") + ")"
+            let signals = requested.map { DriveSQL.Value.integer(Int64($0.rawValue)) }
             try db.query("""
                 SELECT f.id,f.elapsed,f.rate,r.signal,r.value,r.quality,r.offset,f.discontinuous,f.fuel_valid_for FROM frame f
-                  LEFT JOIN reading r ON r.frame_id=f.id WHERE f.trip_id=? ORDER BY f.elapsed,f.id
-                """, [.integer(tripID)]) { row in
+                  LEFT JOIN reading r ON r.frame_id=f.id AND \(filters)
+                  WHERE f.trip_id=? ORDER BY f.elapsed,f.id
+                """, signals + binding) { row in
                 let id = sqlite3_column_int64(row, 0)
                 let time = sqlite3_column_double(row, 1)
-                elapsed = max(elapsed, time)
                 if openFrame != id {
                     openFrame = id
                     if sqlite3_column_int(row, 7) != 0 {
@@ -347,7 +378,7 @@ public actor TelemetryArchive {
                     if let rate = DriveSQL.number(row, 2) {
                         if (lastFuel.map { time - $0 > TripInterval.maximumGap } ?? true)
                             || (lastFuelExpiry.map { time > $0 } ?? false) { fuelSegment += 1 }
-                        fuel.append(.init(id: id, time: time, value: rate, segment: fuelSegment))
+                        fuel.add(.init(id: id, time: time, value: rate, segment: fuelSegment))
                         lastFuel = time
                         lastFuelExpiry = DriveSQL.number(row, 8).map { time + $0 }
                     } else {
@@ -368,10 +399,10 @@ public actor TelemetryArchive {
                     return
                 }
                 last[signal] = (sampleTime, segment, chartEpoch)
-                series[signal, default: []].append(.init(id: id, time: sampleTime, value: value, segment: segment))
+                series[signal, default: TripPlotReduction(bucketWidth: width)].add(.init(id: id, time: sampleTime, value: value, segment: segment))
             }
             let gaps = try db.scalar("SELECT COUNT(*) FROM gap WHERE trip_id=?", [.integer(tripID)]) ?? 0
-            return TripPlot(seconds: elapsed, series: series, fuel: fuel, gaps: Int(gaps))
+            return TripPlot(seconds: elapsed, series: series.mapValues { $0.points }, fuel: fuel.points, gaps: Int(gaps))
         }
     }
 

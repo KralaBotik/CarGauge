@@ -116,7 +116,7 @@ public struct DiagnosticReadiness: Codable, Sendable, Equatable {
     public let confirmedCodeCount: Int
     public let compressionIgnition: Bool
     public let monitors: [Monitor]
-    public let bytes: [UInt8]
+    public internal(set) var bytes: [UInt8]
 
     init(bytes: [UInt8]) {
         self.bytes = bytes
@@ -146,7 +146,7 @@ public struct DiagnosticReadiness: Codable, Sendable, Equatable {
 public struct DiagnosticMeasurement: Codable, Sendable, Equatable {
     public let sensor: DiagnosticSensor
     public let value: Double?
-    public let rawBytes: [UInt8]
+    public internal(set) var rawBytes: [UInt8]
     /// Timestamp of collection, including for freeze-frame data. The fault time may be unknown.
     public let collectedAt: Date
     public let freezeFrame: UInt8?
@@ -263,7 +263,12 @@ public struct DiagnosticReport: Codable, Sendable {
     public func json(includeRaw: Bool) throws -> Data {
         var copy = self
         if !includeRaw {
-            for i in copy.exchanges.indices { copy.exchanges[i].rawResponse = nil }
+            for i in copy.exchanges.indices {
+                copy.exchanges[i].rawResponse = nil
+                copy.exchanges[i].detail = nil
+            }
+            for i in copy.measurements.indices { copy.measurements[i].rawBytes = [] }
+            for i in copy.readiness.indices { copy.readiness[i].bytes = [] }
         }
         let document = ExportEnvelope(
             schemaVersion: schemaVersion, vehicle: vehicle, modules: modules,
@@ -289,14 +294,14 @@ public struct DiagnosticReport: Codable, Sendable {
         return copy
     }
 
-    public func csv() -> String {
+    public func csv(includeRaw: Bool = false) -> String {
         let iso = ISO8601DateFormatter()
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let columns = "collected_at_utc,origin,freeze_frame,pid,reply_in_request,value,unit,raw_pid_bytes"
         let rows = measurements.map { sample in
             let frame = sample.freezeFrame.map { String($0) } ?? ""
             let value = sample.value.map { String($0) } ?? ""
-            let raw = sample.rawBytes.map { String(format: "%02X", $0) }.joined()
+            let raw = includeRaw ? sample.rawBytes.map { String(format: "%02X", $0) }.joined() : ""
             let fields = [iso.string(from: sample.collectedAt), sample.origin, frame, sample.sensor.pid,
                           String(sample.responseIndex), value, sample.sensor.unit, raw]
             return fields.map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }.joined(separator: ",")

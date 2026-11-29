@@ -227,7 +227,8 @@ import Foundation
         let failure: FuelRejection? = linkFailure.map { ($0 as? OBDError) == .timeout ? .replyTimeout : .linkLost }
         let evaluation = SpeedDensity.evaluate(readings: updatedReadings, at: now,
                                                targetProfile: targetProfileConfirmed, calibration: currentCalibration,
-                                               linkFailure: failure)
+                                               linkFailure: failure, previousReadings: readings,
+                                               commandedLambdaAvailable: plan.supports(.commandedLambda))
         readings = updatedReadings
         fuel = evaluation
         let diagnostic = fuelJournal.observe(evaluation, at: .now, monotonic: now, background: background,

@@ -78,10 +78,18 @@ struct ReportSurvey: Encodable {
         stationaryConfirmed = report.stationaryConfirmedByUser
         modules = report.modules
         codes = report.codes
-        readiness = report.readiness
+        readiness = includePrivate ? report.readiness : report.readiness.map { item in
+            var redacted = item
+            redacted.bytes = []
+            return redacted
+        }
         freezeCauses = report.freezeCauses
         supported = report.pages
-        measurements = report.measurements
+        measurements = includePrivate ? report.measurements : report.measurements.map { item in
+            var redacted = item
+            redacted.rawBytes = []
+            return redacted
+        }
         exchanges = report.exchanges.map {
             Exchange(command: $0.command, start: $0.startedAt, finish: $0.finishedAt,
                      durationMilliseconds: $0.elapsedMilliseconds, outcome: $0.outcome,
@@ -104,38 +112,38 @@ extension TelemetryArchive {
         return rows
     }
 
-    func archivedReadings(trip: Int64, range: ClosedRange<Date>? = nil) throws -> [ArchivedReading] {
-        let db = try database()
-        var elements: [ArchivedReading] = []
-        let rangeFilter = range == nil ? "" : " AND f.utc BETWEEN ? AND ?"
-        let arguments: [DriveSQL.Value] = range.map { bounds in [.integer(trip), .time(bounds.lowerBound), .time(bounds.upperBound)] }
-            ?? [.integer(trip)]
-        try db.query("""
-            SELECT f.elapsed,r.utc,r.offset,r.signal,r.value,r.quality,r.bytes
-            FROM frame f LEFT JOIN reading r ON r.frame_id=f.id
-            WHERE f.trip_id=?
-            """ + rangeFilter + " ORDER BY f.elapsed,f.id,r.signal", arguments) { row in
+    private func withArchivedReadings(trip: Int64, range: ClosedRange<Date>? = nil,
+                                      includePrivate: Bool, visit: (ArchivedReading) throws -> Void) throws {
+        let rangeFilter = range == nil ? "" : " AND utc BETWEEN ? AND ?"
+        let arguments: [DriveSQL.Value] = [.integer(trip)] +
+            (range.map { [.time($0.lowerBound), .time($0.upperBound)] } ?? [])
+        try database().query("""
+            WITH selected AS (
+                SELECT id,utc,elapsed,rate,fuel_method FROM frame WHERE trip_id=?\(rangeFilter)
+            )
+            SELECT MAX(0,f.elapsed+r.offset) AS offset,r.utc,r.signal,r.value,r.quality,r.bytes,NULL AS method
+                FROM selected f JOIN reading r ON r.frame_id=f.id
+            UNION ALL
+            SELECT elapsed,utc,NULL,rate,NULL,NULL,fuel_method FROM selected
+            ORDER BY offset,signal
+            """, arguments) { row in
             let elapsed = sqlite3_column_double(row, 0)
-            if let signal = DriveSignal(rawValue: UInt8(clamping: sqlite3_column_int(row, 3))),
-               let quality = DriveSQL.string(row, 5) {
-                elements.append(ArchivedReading(trip: trip, time: Date(timeIntervalSince1970: sqlite3_column_double(row, 1)),
-                    elapsedSeconds: max(0, elapsed + sqlite3_column_double(row, 2)), parameter: signal.command,
-                    unit: signal.unit, value: DriveSQL.number(row, 4), quality: quality,
-                    source: signal == .adapterVoltage ? "adapter" : "ecu", dataHex: DriveSQL.string(row, 6)))
-            }
-            // A separate query emits one model output per frame, irrespective of its readings.
-            if elements.count > 250_000 {
-                throw DriveSQL.Failure(message: "Телеметрия слишком велика для одного отчёта. Используйте резервную копию SQLite.")
+            let date = Date(timeIntervalSince1970: sqlite3_column_double(row, 1))
+            let value = DriveSQL.number(row, 3)
+            if let number = DriveSQL.number(row, 2) {
+                guard let signal = DriveSignal(rawValue: UInt8(clamping: Int(number))) else { return }
+                try visit(ArchivedReading(trip: trip, time: date, elapsedSeconds: elapsed,
+                    parameter: signal.command, unit: signal.unit, value: value,
+                    quality: DriveSQL.string(row, 4) ?? "unknown",
+                    source: signal == .adapterVoltage ? "adapter" : "anonymous_ecu",
+                    dataHex: includePrivate ? DriveSQL.string(row, 5) : nil))
+            } else {
+                try visit(ArchivedReading(trip: trip, time: date, elapsedSeconds: elapsed,
+                    parameter: "fuel-estimate", unit: "л/ч", value: value,
+                    quality: value == nil ? "unknown" : "experimental",
+                    source: DriveSQL.string(row, 6) ?? "unavailable", dataHex: nil))
             }
         }
-        try db.query("SELECT utc,elapsed,rate,fuel_method FROM frame f WHERE trip_id=?" + rangeFilter + " ORDER BY elapsed,id",
-                     arguments) { row in
-            elements.append(ArchivedReading(trip: trip, time: Date(timeIntervalSince1970: sqlite3_column_double(row, 0)),
-                elapsedSeconds: sqlite3_column_double(row, 1), parameter: "fuel-estimate", unit: "л/ч",
-                value: DriveSQL.number(row, 2), quality: DriveSQL.number(row, 2) == nil ? "unknown" : "experimental",
-                source: DriveSQL.string(row, 3) ?? "unavailable", dataHex: nil))
-        }
-        return elements.sorted { ($0.elapsedSeconds, $0.parameter) < ($1.elapsedSeconds, $1.parameter) }
     }
 
     func archivedGaps(trip: Int64) throws -> [ArchivedGap] {
@@ -149,18 +157,14 @@ extension TelemetryArchive {
         return gaps
     }
 
-    static func telemetryCSV(_ readings: [ArchivedReading]) -> Data {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let header = "trip,time_utc,elapsed_seconds,parameter,unit,value,quality,source,pid_bytes_hex"
-        var out = header + "\n"
-        for row in readings {
-            let fields = [String(row.trip), formatter.string(from: row.time), String(row.elapsedSeconds), row.parameter,
-                          row.unit, row.value.map { String($0) } ?? "", row.quality, row.source, row.dataHex ?? ""]
-            out += fields.map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }.joined(separator: ",") + "\n"
-        }
-        return Data(out.utf8)
+    private static let telemetryCSVHeader = "trip,time_utc,elapsed_seconds,parameter,unit,value,quality,source,pid_bytes_hex\n"
+
+    private static func telemetryCSVLine(_ row: ArchivedReading, formatter: ISO8601DateFormatter) -> String {
+        let fields = [String(row.trip), formatter.string(from: row.time), String(row.elapsedSeconds), row.parameter,
+                      row.unit, row.value.map { String($0) } ?? "", row.quality, row.source, row.dataHex ?? ""]
+        return fields.map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }.joined(separator: ",") + "\n"
     }
+
 }
 
 private struct VehicleReportEnvelope: Encodable {
@@ -202,7 +206,54 @@ extension TelemetryArchive {
         }
     }
 
-    private func exportVehicle(scope: VehicleReportScope, format: VehicleReportFormat, includePrivate: Bool) throws -> Data {
+    public func writeVehicleReport(scope: VehicleReportScope, format: VehicleReportFormat,
+                                   includePrivate: Bool = false, to url: URL) async throws {
+        let reader = try snapshotReader()
+        try await reader.writeReportFile(scope: scope, format: format, includePrivate: includePrivate, to: url)
+    }
+
+    private func writeReportFile(scope: VehicleReportScope, format: VehicleReportFormat,
+                                 includePrivate: Bool, to url: URL) throws {
+        try Task.checkCancellation()
+        #if os(iOS)
+        let protection: Data.WritingOptions = .completeFileProtection
+        #else
+        let protection: Data.WritingOptions = []
+        #endif
+        if format != .csv {
+            let data = try vehicleReport(scope: scope, format: format, includePrivate: includePrivate)
+            try Task.checkCancellation()
+            try data.write(to: url, options: [.atomic, protection])
+            return
+        }
+        try Data().write(to: url, options: [.atomic, protection])
+        let file = try FileHandle(forWritingTo: url)
+        defer { try? file.close() }
+        do {
+            let database = try database()
+            try database.transaction(readOnly: true) {
+                var buffer = Data()
+                _ = try exportVehicle(scope: scope, format: format, includePrivate: includePrivate) { bytes in
+                    buffer.append(bytes)
+                    if buffer.count >= 65_536 {
+                        try Task.checkCancellation()
+                        try file.write(contentsOf: buffer)
+                        buffer.removeAll(keepingCapacity: true)
+                    }
+                }
+                try Task.checkCancellation()
+                try file.write(contentsOf: buffer)
+            }
+            try file.synchronize()
+        } catch {
+            try? file.close()
+            try? FileManager.default.removeItem(at: url)
+            throw error
+        }
+    }
+
+    private func exportVehicle(scope: VehicleReportScope, format: VehicleReportFormat, includePrivate: Bool,
+                               csvSink: ((Data) throws -> Void)? = nil) throws -> Data {
         var trips: [RecordedTrip] = []
         var events: [MonitoringEvent] = []
         var sourceSurveys: [DiagnosticReport] = []
@@ -216,7 +267,8 @@ extension TelemetryArchive {
         case .trip(let selected):
             if let selected, let trip = try trip(id: selected) { trips = [trip] }
             else if selected == nil { trips = try recentTrips(limit: 1) }
-            if let trip = trips.first {
+            guard !trips.isEmpty else { throw DriveSQL.Failure(message: "Выбранная поездка отсутствует или ещё не записана.") }
+            if let trip = trips.first, format != .csv {
                 events = try tripMonitoringEvents(trip.id)
                 sourceSurveys = try tripSurveys(trip.id)
             }
@@ -255,21 +307,38 @@ extension TelemetryArchive {
             reportScope = "servicing"
         }
 
-        var samples: [ArchivedReading] = []
-        var gaps: [ArchivedGap] = []
-        var timeline: [HistoryMarker] = []
-        for trip in trips {
-            samples += try archivedReadings(trip: trip.id, range: readingRange)
-            gaps += try archivedGaps(trip: trip.id)
-            timeline += try historyMarkers(trip: trip.id, includePrivate: includePrivate)
-        }
         if format == .csv {
-            if reportScope == "survey", let survey = sourceSurveys.first { return Data(survey.csv().utf8) }
+            if reportScope == "survey", let survey = sourceSurveys.first {
+                let data = Data(survey.csv(includeRaw: includePrivate).utf8)
+                if let csvSink { try csvSink(data); return Data() }
+                return data
+            }
             if scope == .diagnostics || scope == .servicing {
                 throw DriveSQL.Failure(message: "CSV телеметрии доступен для поездки, проблемы или обследования.")
             }
-            return Self.telemetryCSV(samples)
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            var data = Data()
+            func append(_ line: String) throws {
+                let bytes = Data(line.utf8)
+                if let csvSink { try csvSink(bytes) }
+                else {
+                    guard data.count <= 64 * 1024 * 1024 - bytes.count else {
+                        throw DriveSQL.Failure(message: "Телеметрия слишком велика для памяти. Сохраните отчёт в файл.")
+                    }
+                    data.append(bytes)
+                }
+            }
+            try append(Self.telemetryCSVHeader)
+            for trip in trips {
+                try withArchivedReadings(trip: trip.id, range: readingRange, includePrivate: includePrivate) {
+                    try append(Self.telemetryCSVLine($0, formatter: formatter))
+                }
+            }
+            return data
         }
+        var gaps: [ArchivedGap] = []
+        for trip in trips { gaps += try archivedGaps(trip: trip.id) }
         if format == .txt {
             let stamp = Date.now.ISO8601Format()
             var lines = [
@@ -302,6 +371,17 @@ extension TelemetryArchive {
             return Data((lines.joined(separator: "\n") + "\n").utf8)
         }
 
+        var samples: [ArchivedReading] = []
+        var timeline: [HistoryMarker] = []
+        for trip in trips {
+            try withArchivedReadings(trip: trip.id, range: readingRange, includePrivate: includePrivate) { row in
+                guard samples.count < 250_000 else {
+                    throw DriveSQL.Failure(message: "Для полной выгрузки телеметрии используйте CSV или резервную копию.")
+                }
+                samples.append(row)
+            }
+            timeline += try historyMarkers(trip: trip.id, includePrivate: includePrivate)
+        }
         let ruleIDs = Set(events.map(\.ruleID))
         let rules = MonitoringProfile.g4fc.rules.filter { scope == .diagnostics || ruleIDs.contains($0.id) }
         let envelope = VehicleReportEnvelope(includesPrivateText: includePrivate, scope: reportScope,
