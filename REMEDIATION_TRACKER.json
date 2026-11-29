@@ -1,2160 +1,1641 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "baseline": "672bc424f1ab08081e963b7c71d46d1feeb26330",
-  "review_authority": "Independent auditor",
-  "status_counts": {
-    "FIXED_PENDING_REVIEW": 50,
-    "BLOCKED_HARDWARE": 3,
-    "DEFERRED_WITH_REASON": 1
-  },
+  "independently_audited": "ca534355b37869838dd4875fe1514947f69fede8",
   "candidate": {
-    "commit": "ca534355b37869838dd4875fe1514947f69fede8",
-    "workflow": "https://github.com/KralaBotik/CarGauge/actions/runs/46249540447",
-    "ipa_artifact": "https://github.com/KralaBotik/CarGauge/actions/runs/46249540447/artifacts/15306493360",
-    "ipa_sha256": "5fa8aad00f47bc8f37f65d3d66eca14634a87ad302153ac453937f3637c732c9"
+    "commit": "07d007136bebe19fa38c8b3ec794014b64f1c272",
+    "workflow": "https://github.com/KralaBotik/CarGauge/actions/runs/46283675440"
+  },
+  "counts": {
+    "BLOCKED_HARDWARE": 3,
+    "DEFERRED_WITH_REASON": 1,
+    "FIXED_PENDING_REVIEW": 31,
+    "OPEN": 3,
+    "VERIFIED": 28
   },
   "findings": [
     {
       "id": "CG-ARCH-01",
       "severity": "HIGH",
-      "root_cause": "Связь tripID и правила сведена в одну последовательную ветку do; при ошибке archive.record управление перескакивает за evaluate.",
-      "original_audit_status": "CODE-CONFIRMED",
-      "original_reproduction": "Проследить нормальную обработку кадра при отказе записи/блокировке SQLite. Использовать fault-injection на тестовом хранилище.",
-      "reproduction": "Подтверждено просмотром исходного пути. При ошибке записи новый кадр не поступает в VehicleHealthMonitor. Отдельная индикация температуры имеет собственный путь.",
-      "fix_commit": "364d9979f72462dbc975bffcc3dad839c439667d",
-      "changed_files": [
-        "App/DashboardModel.swift",
-        "App/DashboardView.swift",
-        "App/DiagnosticLocalStore.swift",
-        "App/DriveMonitor.swift",
-        "App/DriveViews.swift",
-        "App/GaugeDiagnosticSurveyView.swift",
-        "App/GaugeSecondaryViews.swift",
-        "App/VehicleHealthMonitor.swift",
-        "App/VehicleHealthViews.swift",
-        "Sources/CarGaugeCore/DiagnosticReport.swift",
-        "Sources/CarGaugeCore/DiagnosticSurvey.swift",
-        "Sources/CarGaugeCore/DriveSignal.swift",
-        "Sources/CarGaugeCore/ELM327Client.swift",
-        "Sources/CarGaugeCore/MonitoringEngine.swift",
-        "Sources/CarGaugeCore/MonitoringEvaluation.swift",
-        "Sources/CarGaugeCore/VehicleData.swift",
-        "Sources/CarGaugeCore/VehicleHealthArchive.swift",
-        "Tests/CarGaugeCoreTests/DiagnosticSurveyTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleDataTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleHealthArchiveTests.swift"
-      ],
-      "regression_tests": [
-        "criticalDetectionSurvivesLockedSQLiteAndIncompleteReplySequence"
-      ],
-      "evidence": [
-        {
-          "source": "Порядок вызовов и общий catch в DriveMonitor.capture().",
-          "kind": "original_audit"
-        }
-      ],
-      "remaining_limits": [
-        "APFS и длительный отказ проверяются отдельно."
-      ],
-      "status": "FIXED_PENDING_REVIEW",
-      "remediation": "ОЖ анализируется до дополнительных операций. Архив получает ограниченную очередь и отмечает потерю истории."
+      "independent_093": {
+        "id": "CG-ARCH-01",
+        "severity": "HIGH",
+        "status": "VERIFIED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CODE-CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Вычисление состояния журнальной диагностики находится после блокирующей операции записи кадра.",
+        "original_root_cause": "Связь tripID и правила сведена в одну последовательную ветку do; при ошибке archive.record управление перескакивает за evaluate.",
+        "locations": [
+          "App/DashboardModel.swift:615-652",
+          "App/DriveMonitor.swift:255-264,275-335",
+          "App/VehicleHealthMonitor.swift:107-163"
+        ],
+        "evidence": "Белый ящик по iOS entry point и отдельный Swift fault test criticalDetectionSurvivesLockedSQLiteAndIncompleteReplySequence",
+        "result": "observeCoolant вызывается непосредственно после 0105. evaluate вызывается перед постановкой кадра в очередь и не ждёт SQLite. Это закрывает исходную зависимость. Согласование сохранённого checkpoint с уже запущенным оценщиком остаётся отдельным дефектом 093-ARCH-01."
+      },
+      "status": "VERIFIED"
     },
     {
       "id": "CG-BLE-01",
       "severity": "HIGH",
-      "root_cause": "0103 при возрасте от 2 с получает постоянный балл 20, любой впервые запрашиваемый обычный PID получает 3, приоритетный — 8. 010F вытесняет 0103 баллом 30 раз примерно в 18 с, но первый запрос остальных каналов не получает повышения приоритета со временем.",
-      "original_audit_status": "CONFIRMED",
-      "original_reproduction": "Запустить repro/run-ble-audit.sh. Виртуальный транспорт применяет фиксированные задержки, реальные VehiclePollPlan.next и карты автомобиля. Сценарии FG 280 ms и BG 120 ms демонстрируют конкуренцию за слот.",
-      "reproduction": "Исходный аудитор подтвердил исполнением. В трёх сценариях с длинным циклом 011F и 0144 за 600 с не запрошены ни разу. В этих сценариях максимальный разрыв между валидными 0103 составляет 5.080–5.370 с при пороге свежести топливной модели 5 с.",
-      "fix_commit": "364d9979f72462dbc975bffcc3dad839c439667d",
-      "changed_files": [
-        "App/DashboardModel.swift",
-        "App/DashboardView.swift",
-        "App/DiagnosticLocalStore.swift",
-        "App/DriveMonitor.swift",
-        "App/DriveViews.swift",
-        "App/GaugeDiagnosticSurveyView.swift",
-        "App/GaugeSecondaryViews.swift",
-        "App/VehicleHealthMonitor.swift",
-        "App/VehicleHealthViews.swift",
-        "Sources/CarGaugeCore/DiagnosticReport.swift",
-        "Sources/CarGaugeCore/DiagnosticSurvey.swift",
-        "Sources/CarGaugeCore/DriveSignal.swift",
-        "Sources/CarGaugeCore/ELM327Client.swift",
-        "Sources/CarGaugeCore/MonitoringEngine.swift",
-        "Sources/CarGaugeCore/MonitoringEvaluation.swift",
-        "Sources/CarGaugeCore/VehicleData.swift",
-        "Sources/CarGaugeCore/VehicleHealthArchive.swift",
-        "Tests/CarGaugeCoreTests/DiagnosticSurveyTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleDataTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleHealthArchiveTests.swift"
-      ],
-      "regression_tests": [
-        "deadlinesServeRuntimeAndLambdaOrReportInsufficientWireBudget"
-      ],
-      "evidence": [
-        {
-          "source": "evidence/ble-audit.log, секции FG 280 ms и BG 120 ms. Синтетический планировщик, без CoreBluetooth и iOS.",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-ble.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "На Vgate измерить устойчивую каденцию и деградацию."
-      ],
+      "independent_093": {
+        "id": "CG-BLE-01",
+        "severity": "HIGH",
+        "status": "PARTIALLY_FIXED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "При достаточно длинном цикле приоритет статуса топлива блокирует первое чтение большинства дополнительных каналов.",
+        "original_root_cause": "0103 при возрасте от 2 с получает постоянный балл 20, любой впервые запрашиваемый обычный PID получает 3, приоритетный — 8. 010F вытесняет 0103 баллом 30 раз примерно в 18 с, но первый запрос остальных каналов не получает повышения приоритета со временем.",
+        "locations": [
+          "Sources/CarGaugeCore/DriveSignal.swift:202-264",
+          "App/DriveMonitor.swift:209-228"
+        ],
+        "evidence": "evidence/ble-reaudit.log; evidence/core-reaudit-expanded.log",
+        "result": "Свободное расписание теперь обслуживает 011F/0144. В 300 двухслотовых циклах с бюджетом 0,46 с 010B/010D опрошены по 300 раз, остальные четыре канала ни разу. Overdue теперь виден, гарантии прогресса нет. 093-BLE-01."
+      },
       "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Сроки, измеренная стоимость и ограничение слотов; повторная проверка перед каждой командой в 9e519fa."
+      "stage": "A",
+      "changes_094": "Очередь по абсолютному сроку. При одном, двух и трёх слотах шесть обязательных вторичных каналов получают конечное время ожидания.",
+      "fix_commits": [
+        "4d30821"
+      ],
+      "regression_test": "requiredChannelsProgressWithinFiniteWireBudget"
     },
     {
       "id": "CG-BLE-02",
       "severity": "HIGH",
-      "root_cause": "Один последовательный цикл связывает период 0105 с RPM, напряжением, запросами маски и каналов, архивом и автоматическим либо ручным обследованием. Пауза добавляется после них; после каждого ответа BLE удерживает 60 мс.",
-      "original_audit_status": "CODE-CONFIRMED",
-      "original_reproduction": "На разрешённом тестовом воспроизведении назначить ответы через 110–480 мс и включить ручное обследование. Сопоставить фактические интервалы 0105 в симуляции с номиналом 1 с. Анализ границы применим к нескольким ответам непосредственно перед отдельными тайм-аутами.",
-      "reproduction": "Подтверждено просмотром исходного пути. Скорость обновления 0105 зависит от второстепенных операций. В штатной конфигурации ожидание нескольких допустимых медленных ответов может вывести значение за пределы 5 с свежести до следующей попытки 0105. Тайм-аут диагностики способен оборвать весь сеанс.",
-      "fix_commit": "4b31c0b6aaa61fae87026a55f7fb28195b384aba",
-      "changed_files": [
-        "App/DashboardModel.swift",
-        "Sources/CarGaugeCore/ELM327Client.swift",
-        "Sources/CarGaugeCore/VehicleReport.swift",
-        "Tests/CarGaugeCoreTests/CoreTests.swift"
-      ],
-      "regression_tests": [
-        "expiredCoolantSlotDefersVoltageButKeepsRPM"
-      ],
-      "evidence": [
-        {
-          "source": "evidence/ble-audit.log, частота 0105; Reading.isFresh по умолчанию требует возраст <5 с в Sources/CarGaugeCore/Telemetry.swift:76.",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-ble.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Необратимо начатый обмен ждёт ответа или тайм-аута."
-      ],
+      "independent_093": {
+        "id": "CG-BLE-02",
+        "severity": "HIGH",
+        "status": "PARTIALLY_FIXED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CODE-CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "ОЖ публикуется первой внутри цикла, однако следующее чтение ждёт все дополнительные операции и задержку в конце цикла.",
+        "original_root_cause": "Один последовательный цикл связывает период 0105 с RPM, напряжением, запросами маски и каналов, архивом и автоматическим либо ручным обследованием. Пауза добавляется после них; после каждого ответа BLE удерживает 60 мс.",
+        "locations": [
+          "App/DashboardModel.swift:615-673,709-732",
+          "Sources/CarGaugeCore/ELM327Client.swift:127-171,204-208"
+        ],
+        "evidence": "evidence/core-reaudit-expanded.log",
+        "result": "Следующий срок считается от начала цикла и SQLite убрана с пути ОЖ. Ответ 0142 за 400 мс при оставшихся 280 мс всё равно пересекает дедлайн на ~121 мс. Транспорт последователен, полная защита дедлайна отсутствует."
+      },
       "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Дедлайн отсчитывается от начала цикла. Второстепенные каналы и ATRV откладываются, опрос не ожидает SQLite."
+      "stage": "A",
+      "changes_094": "Допуск 0142/ATRV учитывает буфер и задержку предыдущих ответов. Живой 0105 обрабатывается до необязательных команд. Уже начатый непредсказуемый обмен может пересечь срок.",
+      "fix_commits": [
+        "4d30821"
+      ],
+      "regression_test": "expiredCoolantSlotDefersVoltageButKeepsRPM"
     },
     {
       "id": "CG-BLE-04",
       "severity": "HIGH",
-      "root_cause": "Выбранный UUID устройства, свойства GATT и строка ELM327 служат проверками совместимости. Приложение отключает заголовки, не проверяет происхождение каждой пробы и принимает три маски как достаточный признак G4FC для расчёта. Правильный формат PID преобразуется в текущее показание без оценки качества источника.",
-      "original_audit_status": "CODE-CONFIRMED",
-      "original_reproduction": "Статически проследить путь от выбранного CBPeripheral через handshake к картам, числовому декодеру и режиму предупреждения. Аппаратная аутентификация выбранного Vgate отдельно не подтверждена.",
-      "reproduction": "Подтверждено просмотром исходного пути. Валидное по кодировке и ошибочное значение может получить время приёма как свежий замер. Анонимные равные ответы показываются на главной панели, хотя архив считает их неоднозначными. Иная конфигурация ЭБУ с теми же картами активирует модель 1591 см³.",
-      "fix_commit": "9e519fa84ff8ac55fc049031162aa8129286f7be",
-      "changed_files": [
-        "App/DashboardModel.swift",
-        "App/DriveMonitor.swift",
-        "Sources/CarGaugeCore/DiagnosticReport.swift",
-        "Sources/CarGaugeCore/DiagnosticSurvey.swift",
-        "Sources/CarGaugeCore/DriveSignal.swift",
-        "Sources/CarGaugeCore/TelemetryArchive.swift",
-        "Sources/CarGaugeCore/VehicleData.swift",
-        "Sources/CarGaugeCore/VehicleReport.swift"
-      ],
-      "regression_tests": [
-        "vehicleRegistryDistinguishesCapabilityFromAvailability, anonymousMultiResponderFindingSurvivesTwoSingleEmptyReplies"
-      ],
-      "evidence": [
-        {
-          "source": "Указанный путь из исходников и результат обычных повторных ответов в evidence/ble-audit.log, строка ordinary repeated coolant. Практическое влияние степени шифрования GATT требует iPhone и конкретной прошивки Vgate.",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-ble.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Заголовки и принадлежность ответа конкретному ЭБУ остаются аппаратной проверкой."
-      ],
+      "independent_093": {
+        "id": "CG-BLE-04",
+        "severity": "HIGH",
+        "status": "PARTIALLY_FIXED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CODE-CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Результат чтения GATT и карты функций используются как доверие к адаптеру и профилю автомобиля, хотя они не удостоверяют источник данных.",
+        "original_root_cause": "Выбранный UUID устройства, свойства GATT и строка ELM327 служат проверками совместимости. Приложение отключает заголовки, не проверяет происхождение каждой пробы и принимает три маски как достаточный признак G4FC для расчёта. Правильный формат PID преобразуется в текущее показание без оценки качества источника.",
+        "locations": [
+          "App/DriveMonitor.swift:28-30,105-108",
+          "App/DashboardModel.swift:623-647",
+          "Sources/CarGaugeCore/ELM327Client.swift:242-256"
+        ],
+        "evidence": "Статический diff и независимый DTC/ELM реплей evidence/ble-reaudit.log",
+        "result": "Добавлены явное подтверждение профиля и маркировка анонимности. Подтверждение — глобальный UserDefaults профиля, оно не привязано к машине или смене адаптера. Тождество карт по-прежнему допускает модель на другом источнике с теми же масками."
+      },
       "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Профиль подтверждает владелец. Маски ограничивают применимость модели. Анонимность ответа и происхождение сохраняются."
+      "stage": "A",
+      "changes_094": "Подтверждение владельца сравнивается с конкретным BLE UUID адаптера, известным протоколом и точными картами. Совпадение этой комбинации подтверждает совместимость. При анонимных ответах перенесённый между машинами тот же адаптер не доказывает идентичность машины.",
+      "fix_commits": [
+        "4d30821"
+      ],
+      "regression_test": "sameMasksDoNotCarryConfirmationToAnotherAdapterOrProtocol"
     },
     {
       "id": "CG-DB-01",
       "severity": "HIGH",
-      "root_cause": "Код предоставляет VACUUM INTO и ShareLink. Настройки, идентификатор адаптера и отдельный JSON ручного обследования находятся вне History.sqlite3.",
-      "original_audit_status": "CODE-CONFIRMED",
-      "original_reproduction": "После экспорта SQLite открыть чистую установку и проверить наличие штатного выбора и восстановления файла.",
-      "reproduction": "Подтверждено просмотром исходного пути. Пути импорта и восстановления через интерфейс нет. Отдельные настройки и исходный JSON не входят в копию.",
-      "fix_commit": "fefac4b9be037cc367d3efb63e729fa1c7f3d878",
-      "changed_files": [
-        "App/VehicleBackupView.swift",
-        "Sources/CarGaugeCore/TelemetryArchive.swift",
-        "Sources/CarGaugeCore/VehicleBackupDatabase.swift",
-        "Tests/CarGaugeCoreTests/VehicleBackupTests.swift",
-        "docs/BACKUP_RESTORE.md"
-      ],
-      "regression_tests": [
-        "VehicleBackupTests.swift"
-      ],
-      "evidence": [
-        {
-          "source": "Тест в evidence/database-audit.log открывает снимок отдельно и проверяет SQLite-данные, включая вложение. Отсутствие восстановления подтверждено исходниками.",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-db.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Повреждённую живую БД сохраняем, если согласованную точку возврата создать невозможно. APFS и провайдеры требуют приёмки."
-      ],
+      "independent_093": {
+        "id": "CG-DB-01",
+        "severity": "HIGH",
+        "status": "PARTIALLY_FIXED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CODE-CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Пользователь может сохранить согласованный снимок SQLite, но релиз не предоставляет восстановления. Снимок не охватывает всё состояние приложения.",
+        "original_root_cause": "Код предоставляет VACUUM INTO и ShareLink. Настройки, идентификатор адаптера и отдельный JSON ручного обследования находятся вне History.sqlite3.",
+        "locations": [
+          "Sources/CarGaugeCore/TelemetryArchive.swift:94-155",
+          "App/VehicleBackupView.swift:121-137,173-187",
+          "App/DashboardModel.swift:252-274"
+        ],
+        "evidence": "evidence/core-reaudit-expanded.log; evidence/tests-debug.log",
+        "result": "Состояние SQLite, вложения и поддержанные настройки восстановлены, временный конфликт записи историю сохранил, точка отката читается. Единственный несовместимый старый JSON может заблокировать создание копии и восстановление через UI, а само сохранение исходника не включает его в архив. 093-DB-01."
+      },
       "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Архив с манифестом, SHA и строгой схемой, восстановление с откатом и перезапуском. Интерфейс добавлен в c1c45a1."
+      "stage": "C",
+      "changes_094": "Путь создания бэкапа, используемый приложением, сверяет журнал и кладёт несовместимые документы в карантин. Круговой тест сравнивает исходные байты после восстановления.",
+      "fix_commits": [
+        "d11dd25"
+      ],
+      "regression_test": "backupIncludesHealthyAndQuarantinedLegacyReportsAfterRepeatedReconciliation"
     },
     {
       "id": "CG-FUEL-01",
       "severity": "HIGH",
-      "root_cause": "Если срок предыдущей оценки истёк до текущего кадра, весь интервал отвергается. При пяти последовательных запросах часть срока уже потрачена до публикации оценки.",
-      "original_audit_status": "CONFIRMED",
-      "original_reproduction": "Повторить slowOptional с успешными, но неодинаково задержанными ответами.",
-      "reproduction": "Исходный аудитор подтвердил исполнением. У 0.9.2 расход доступен в 293 из 300 циклов, но покрытие интегрирования 27,90%, записано 0,204299 л против синтетических 0,742580 л. Полная пропускная способность BLE не измерена.",
-      "fix_commit": "0cf32b8124e11ba68c33d87ffbae99c93c850621",
-      "changed_files": [
-        "App/DriveViews.swift",
-        "App/MaintenanceEditors.swift",
-        "App/MaintenanceView.swift",
-        "App/VehicleServicePortal.swift",
-        "Sources/CarGaugeCore/FuelDiagnostics.swift",
-        "Sources/CarGaugeCore/FuelEvidenceArchive.swift",
-        "Sources/CarGaugeCore/FuelModel.swift",
-        "Sources/CarGaugeCore/FuelPurchase.swift",
-        "Sources/CarGaugeCore/MaintenanceArchive.swift",
-        "Sources/CarGaugeCore/MaintenanceLedger.swift",
-        "Sources/CarGaugeCore/MaintenanceModels.swift",
-        "Sources/CarGaugeCore/MaintenanceStatistics.swift",
-        "Sources/CarGaugeCore/TelemetryArchive.swift",
-        "Sources/CarGaugeCore/TripRecording.swift",
-        "Sources/CarGaugeCore/VehicleComparison.swift",
-        "Tests/CarGaugeCoreTests/FoundationFuelTests.swift",
-        "Tests/CarGaugeCoreTests/FuelAndHistoryTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleComparisonRealityTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleHealthArchiveTests.swift"
-      ],
-      "regression_tests": [
-        "FoundationFuelTests.swift, replay"
-      ],
-      "evidence": [
-        {
-          "source": "repro/fuel/AuditProbe.swift, evidence/fuel/replay-verified.log",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-fuel.log",
-          "kind": "local_replay_bundle"
-        },
-        {
-          "kind": "candidate_replay",
-          "source": "fuel-final/replay.log"
-        }
-      ],
-      "remaining_limits": [
-        "Покрытие Vgate требует приёмки."
-      ],
+      "independent_093": {
+        "id": "CG-FUEL-01",
+        "severity": "HIGH",
+        "status": "PARTIALLY_FIXED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "В последовательных циклах наличие двух допустимых оценок не гарантирует их попадание в интеграл.",
+        "original_root_cause": "Если срок предыдущей оценки истёк до текущего кадра, весь интервал отвергается. При пяти последовательных запросах часть срока уже потрачена до публикации оценки.",
+        "locations": [
+          "Sources/CarGaugeCore/TripRecording.swift:41-105"
+        ],
+        "evidence": "evidence/old-fuel-replay.log; evidence/fuel-replay.log; evidence/core-reaudit-expanded.log",
+        "result": "Новое частичное интегрирование воспроизводит 52,34% вместо 27,90%. Единичный nil на любой границе убирает весь интервал, в том числе обоснованную раннюю часть. 42,253 с потеряно при двух пригодных оценках из-за clipping. Отдельно смешиваются знаменатели покрытия."
+      },
       "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Учитывается только пригодная часть монотонных интервалов, пробелы сохраняются."
+      "stage": "B",
+      "changes_094": "Состояние режима переживает кадр, интеграл использует валидные окна и ограниченный начальный отрезок при истечении кэша. При NO DATA, обрыве или движении между поколениями интервал остаётся неизвестным.",
+      "fix_commits": [
+        "7b965fa"
+      ],
+      "regression_test": "loopTransitionRejectsOldInputsOverSeveralFrames"
     },
     {
       "id": "CG-FUEL-03",
       "severity": "HIGH",
-      "root_cause": "Числитель содержит всё заправленное топливо, знаменатель только покрытые интервалы. Допускается 90% покрытия.",
-      "original_audit_status": "CONFIRMED",
-      "original_reproduction": "100 с постоянного расхода, 90 с пригодной модели, 1 л заправки, 0,9 л базового интеграла и достаточный пробег.",
-      "reproduction": "Исходный аудитор подтвердил исполнением. Принят коэффициент 1,111111… при точной модели с коэффициентом 1.",
-      "fix_commit": "0cf32b8124e11ba68c33d87ffbae99c93c850621",
-      "changed_files": [
-        "App/DriveViews.swift",
-        "App/MaintenanceEditors.swift",
-        "App/MaintenanceView.swift",
-        "App/VehicleServicePortal.swift",
-        "Sources/CarGaugeCore/FuelDiagnostics.swift",
-        "Sources/CarGaugeCore/FuelEvidenceArchive.swift",
-        "Sources/CarGaugeCore/FuelModel.swift",
-        "Sources/CarGaugeCore/FuelPurchase.swift",
-        "Sources/CarGaugeCore/MaintenanceArchive.swift",
-        "Sources/CarGaugeCore/MaintenanceLedger.swift",
-        "Sources/CarGaugeCore/MaintenanceModels.swift",
-        "Sources/CarGaugeCore/MaintenanceStatistics.swift",
-        "Sources/CarGaugeCore/TelemetryArchive.swift",
-        "Sources/CarGaugeCore/TripRecording.swift",
-        "Sources/CarGaugeCore/VehicleComparison.swift",
-        "Tests/CarGaugeCoreTests/FoundationFuelTests.swift",
-        "Tests/CarGaugeCoreTests/FuelAndHistoryTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleComparisonRealityTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleHealthArchiveTests.swift"
-      ],
-      "regression_tests": [
-        "FoundationFuelTests.swift, replay"
-      ],
-      "evidence": [
-        {
-          "source": "repro/fuel/AuditProbe.swift, evidence/fuel/replay-verified.log",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-fuel.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Неполный расход остаётся неизвестным."
-      ],
+      "independent_093": {
+        "id": "CG-FUEL-03",
+        "severity": "HIGH",
+        "status": "REGRESSION",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Калибровка переносит расход пропущенных интервалов в коэффициент будущих покрытых интервалов.",
+        "original_root_cause": "Числитель содержит всё заправленное топливо, знаменатель только покрытые интервалы. Допускается 90% покрытия.",
+        "locations": [
+          "Sources/CarGaugeCore/TelemetryArchive.swift:201-222,588-609",
+          "Sources/CarGaugeCore/TripRecording.swift:41-52"
+        ],
+        "evidence": "evidence/core-reaudit-expanded.log; evidence/dev-mutations.tsv",
+        "result": "Подмена неполного покрытия коэффициентом устранена. Реальная ветка штатной записи с двумя нулевыми RPM считает первое нулевое закрытие, но не интегрирует хвост. При полном покрытии всех наблюдаемых работающих пар калибровка получает 10/11 и отклоняет. Прямой end() проходит. 093-FUEL-01."
+      },
       "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Неполное покрытие не применяет коэффициент. Требуется подтверждение."
+      "stage": "B",
+      "changes_094": "Штатная остановка отделяет подтверждённую работу, остановку и неопределённую границу. Интервал с неизвестным хвостом отклоняется с отдельной причиной. Неполное покрытие по-прежнему не масштабирует коэффициент.",
+      "fix_commits": [
+        "7b965fa"
+      ],
+      "regression_test": "stoppedTripReportsUnobservedBoundaryAndExplainsCalibrationRejection"
     },
     {
       "id": "CG-FUEL-04",
       "severity": "HIGH",
-      "root_cause": "Таблица fill хранит снимок чисел без ID и версии заправок. Сброс меняет порог id, а UI заново перебирает старые доступные интервалы.",
-      "original_audit_status": "CONFIRMED",
-      "original_reproduction": "Калибровать по двум бакам, изменить объём конца, удалить конец, сбросить, вернуть конец и повторить расчёт.",
-      "reproduction": "Исходный аудитор подтвердил исполнением. Коэффициент 1,515151… оставался после исправления и удаления. После сброса до 1 старый интервал снова принят с фактором 1,212121….",
-      "fix_commit": "1d1bed87e10fbb6522db9de428bcc0c870504624",
-      "changed_files": [
-        "Sources/CarGaugeCore/DriveSQL.swift",
-        "Sources/CarGaugeCore/TelemetryArchive.swift",
-        "Sources/CarGaugeCore/VehicleHealthArchive.swift",
-        "Tests/CarGaugeCoreTests/FoundationArchivePipelineTests.swift"
-      ],
-      "regression_tests": [
-        "FoundationFuelTests.swift, importedIntegerKeyAtSQLiteLimitDoesNotTrapDuringCalibrationReset"
-      ],
-      "evidence": [
-        {
-          "source": "repro/fuel/AuditProbe.swift, evidence/fuel/replay-verified.log",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-fuel.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Старые коэффициенты доступны в истории."
-      ],
-      "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Калибровка зависит от ревизий заправок. Изменение, удаление и сброс инвалидируют вклад. Ключи читаются как Int64."
+      "independent_093": {
+        "id": "CG-FUEL-04",
+        "severity": "HIGH",
+        "status": "VERIFIED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Редактирование и удаление учтённой заправки не корректируют коэффициент. Сброшенный вклад снова допускается из того же исторического интервала.",
+        "original_root_cause": "Таблица fill хранит снимок чисел без ID и версии заправок. Сброс меняет порог id, а UI заново перебирает старые доступные интервалы.",
+        "locations": [
+          "Sources/CarGaugeCore/FuelEvidenceArchive.swift:34-58",
+          "Sources/CarGaugeCore/TelemetryArchive.swift:433-475,518-559",
+          "App/VehicleServicePortal.swift:31-52"
+        ],
+        "evidence": "evidence/core-reaudit-expanded.log; evidence/tests-debug.log",
+        "result": "Новая ревизия заправки инвалидировала вклад. Сброс не переписывает исторические кадры. Старый интервал отклонён после сброса без явного разрешения. Удаление использует тот же SQL инвалидатор. Риск по границе калибровки указан в CG-FUEL-03."
+      },
+      "status": "VERIFIED"
     },
     {
       "id": "CG-MAINT-01",
       "severity": "HIGH",
-      "root_cause": "Плановый якорь выбирается по componentID и операции без учёта позиции работы.",
-      "original_audit_status": "CONFIRMED",
-      "original_reproduction": "Записать интервал 12 месяцев для передних колодок, замену обеих сторон 400 дней назад и замену только слева 5 дней назад.",
-      "reproduction": "Исходный аудитор подтвердил исполнением. Статус всего компонента меняется с overdue на notNeeded.",
-      "fix_commit": "1069b53e9a218dddba00b2cb81ad338968e8079f",
-      "changed_files": [
-        "App/MaintenanceRecordEditor.swift",
-        "App/MaintenanceView.swift",
-        "Sources/CarGaugeCore/MaintenanceModels.swift",
-        "Sources/CarGaugeCore/MaintenancePlanning.swift",
-        "Tests/CarGaugeCoreTests/MaintenanceTests.swift"
-      ],
-      "regression_tests": [
-        "MaintenanceTests.swift"
-      ],
-      "evidence": [
-        {
-          "source": "repro/DatabaseAudit.swift, verifyPlanner и evidence/database-audit.log.",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-db.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Интервалы владельца сохранены."
-      ],
-      "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Замена одной стороны не сбрасывает всю ось."
+      "independent_093": {
+        "id": "CG-MAINT-01",
+        "severity": "HIGH",
+        "status": "VERIFIED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Частичная замена сбрасывает срок всего компонента.",
+        "original_root_cause": "Плановый якорь выбирается по componentID и операции без учёта позиции работы.",
+        "locations": [
+          "Sources/CarGaugeCore/MaintenancePlanning.swift:101-123,245-249",
+          "Sources/CarGaugeCore/MaintenanceModels.swift:258-283"
+        ],
+        "evidence": "evidence/core-reaudit-expanded.log; evidence/mutation-results.tsv",
+        "result": "На исходных записях замена слева теперь оставляет правую сторону просроченной. Наследуемая позиция из inspection применяется к старым записям."
+      },
+      "status": "VERIFIED"
     },
     {
       "id": "CG-MAINT-02",
       "severity": "HIGH",
-      "root_cause": "Неизвестную дату работы заменяет дата внесения, после чего satisfactory перекрывает предыдущее заключение.",
-      "original_audit_status": "CONFIRMED",
-      "original_reproduction": "Записать датированный осмотр передних колодок с рекомендацией замены, затем добавить старый недатированный осмотр той же позиции с отметкой satisfactory.",
-      "reproduction": "Исходный аудитор подтвердил исполнением. Рекомендация о замене пропадает из ближайшего обслуживания.",
-      "fix_commit": "0913cb05b41bf357c2533944c9d3113dc347b1fc",
-      "changed_files": [
-        "Sources/CarGaugeCore/MaintenancePlanning.swift",
-        "docs/BACKUP_RESTORE.md"
-      ],
-      "regression_tests": [
-        "MaintenanceTests.swift"
-      ],
-      "evidence": [
-        {
-          "source": "repro/DatabaseAudit.swift, verifyPlanner и evidence/database-audit.log.",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-db.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Дату старой работы может уточнить владелец."
-      ],
-      "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Неизвестный порядок осмотров не снимает подтверждённую рекомендацию."
+      "independent_093": {
+        "id": "CG-MAINT-02",
+        "severity": "HIGH",
+        "status": "VERIFIED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Позднее внесённый осмотр с неизвестной датой скрывает датированную рекомендацию замены.",
+        "original_root_cause": "Неизвестную дату работы заменяет дата внесения, после чего satisfactory перекрывает предыдущее заключение.",
+        "locations": [
+          "Sources/CarGaugeCore/MaintenancePlanning.swift:194-241"
+        ],
+        "evidence": "evidence/core-reaudit-expanded.log",
+        "result": "Недатированный удовлетворительный осмотр больше не закрывает рекомендацию с известной датой. Строгое сравнение дат и позиции подтверждено на исходном сценарии."
+      },
+      "status": "VERIFIED"
     },
     {
       "id": "CG-ARCH-02",
       "severity": "MEDIUM",
-      "root_cause": "Загрузка PhotosPicker приостанавливается. Кнопка сохранения блокируется только собственным флагом saving.",
-      "original_audit_status": "CODE-CONFIRMED",
-      "original_reproduction": "При выборе фотографии с ненулевой задержкой загрузки сохранить запись до появления вложения.",
-      "reproduction": "Подтверждено просмотром исходного пути. В архив уходит текущий draft без фото. При закрытии SwiftUI может отменить загрузку. Сообщение о недобавленном вложении отсутствует.",
-      "fix_commit": "65872e7d5b562f68de3e7b00ec34fcdcf21e7a66",
-      "changed_files": [
-        "App/CarGaugeApp.swift",
-        "App/ExportShareController.swift",
-        "App/MaintenanceAttachmentImporter.swift",
-        "App/MaintenanceEditors.swift",
-        "App/MaintenanceRecordEditor.swift",
-        "App/VehicleReportViews.swift",
-        "Sources/CarGaugeCore/TemporaryExportStore.swift",
-        "Tests/CarGaugeCoreTests/TemporaryExportStoreTests.swift",
-        "UITests/AttachmentImportUITests.swift",
-        "docs/ATTACHMENT_AND_EXPORT_PRIVACY.md",
-        "scripts/validate_project.py"
-      ],
-      "regression_tests": [
-        "AttachmentImportUITests"
-      ],
-      "evidence": [
-        {
-          "source": "Раздельное состояние task(id: photo) и saving; до await отсутствует блокировка сохранения.",
-          "kind": "original_audit"
-        },
-        {
-          "kind": "xctest",
-          "source": "https://github.com/KralaBotik/CarGauge/actions/runs/46249559923"
-        }
-      ],
-      "remaining_limits": [
-        "Физические Files и Photos требуют приёмки."
-      ],
-      "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Сохранение ждёт импорта или явной отмены. Ранее добавленные вложения остаются."
+      "independent_093": {
+        "id": "CG-ARCH-02",
+        "severity": "MEDIUM",
+        "status": "VERIFIED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CODE-CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Сохранение работы может завершиться раньше добавления выбранного фото.",
+        "original_root_cause": "Загрузка PhotosPicker приостанавливается. Кнопка сохранения блокируется только собственным флагом saving.",
+        "locations": [
+          "App/MaintenanceRecordEditor.swift:113-159,179-196",
+          "App/MaintenanceEditors.swift:50-73",
+          "UITests/AttachmentImportUITests.swift"
+        ],
+        "evidence": "evidence/job-141304941317.log; статический путь сохранения",
+        "result": "Состояние pending блокирует Save до завершения/явной отмены. Управляемый тест на точном CI подтвердил сохранение с завершённым импортом. Поведение внешнего Files/Photos провайдера на физическом устройстве отдельно открыто."
+      },
+      "status": "VERIFIED"
     },
     {
       "id": "CG-ARCH-03",
       "severity": "MEDIUM",
-      "root_cause": "Файловый стор вызывается из init и publishSurvey. Для каждого шага обследования кодируется полный нарастающий отчёт. Декодирование фото и ресайз выполняются в редакторе.",
-      "original_audit_status": "CODE-CONFIRMED",
-      "original_reproduction": "Проследить вызовы из @MainActor, отдельно профилировать старт с накопленными отчётами и импорт разрешённого крупного фото.",
-      "reproduction": "Подтверждено просмотром исходного пути. Время цифровой обработки и диска оплачивается в очереди UI и событий CoreBluetooth. Сортировка при запуске растёт с числом файлов.",
-      "fix_commit": "65872e7d5b562f68de3e7b00ec34fcdcf21e7a66",
-      "changed_files": [
-        "App/CarGaugeApp.swift",
-        "App/ExportShareController.swift",
-        "App/MaintenanceAttachmentImporter.swift",
-        "App/MaintenanceEditors.swift",
-        "App/MaintenanceRecordEditor.swift",
-        "App/VehicleReportViews.swift",
-        "Sources/CarGaugeCore/TemporaryExportStore.swift",
-        "Tests/CarGaugeCoreTests/TemporaryExportStoreTests.swift",
-        "UITests/AttachmentImportUITests.swift",
-        "docs/ATTACHMENT_AND_EXPORT_PRIVACY.md",
-        "scripts/validate_project.py"
-      ],
-      "regression_tests": [
-        "TemporaryExportStoreTests, AttachmentImportUITests"
-      ],
-      "evidence": [
-        {
-          "source": "Реализация синхронных Data, JSONEncoder, Files, UIImage и UIGraphics в названных функциях.",
-          "kind": "original_audit"
-        }
-      ],
-      "remaining_limits": [
-        "Замеры холодного запуска на iPhone не проводились."
-      ],
-      "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Декодирование медиа и запись опросов выполняются вне MainActor. Журнал опросов обновляется ограниченными контрольными точками (364d997)."
+      "independent_093": {
+        "id": "CG-ARCH-03",
+        "severity": "MEDIUM",
+        "status": "PARTIALLY_FIXED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CODE-CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Старт, публикация диагностики и обработка изображений содержат синхронный ввод-вывод/кодирование на главном акторе.",
+        "original_root_cause": "Файловый стор вызывается из init и publishSurvey. Для каждого шага обследования кодируется полный нарастающий отчёт. Декодирование фото и ресайз выполняются в редакторе.",
+        "locations": [
+          "App/DiagnosticLocalStore.swift:5-24,30-55",
+          "App/MaintenanceAttachmentImporter.swift:12-90",
+          "App/CarGaugeApp.swift:13-35"
+        ],
+        "evidence": "Статический проход стартовых и импортных точек",
+        "result": "Фото и диагностика вынесены в отдельные изоляции, checkpoint не пишется на каждый запрос. В App.init остаётся синхронная SQLite и чтение/применение pending preferences, потенциальная задержка старта."
+      },
+      "status": "OPEN",
+      "remaining": "Чтение pending preferences перед инициализацией SwiftUI остаётся синхронным. Нужно отдельно проверить объём работы и перестроить порядок запуска с защитой от прерванного restore."
     },
     {
       "id": "CG-BLE-03",
       "severity": "MEDIUM",
-      "root_cause": "После тайм-аута ссылка пересоздаётся, plan очищается, а cooldown остаётся у того же владельца. Очередь должна начинаться с 0100; если эта команда отложена, план остаётся пустым. При NO DATA или неопределённой странице nextPage сбрасывается до следующего соединения.",
-      "original_audit_status": "CODE-CONFIRMED",
-      "original_reproduction": "Подать единичный тестовый тайм-аут при 0100 либо штатный ответ NO DATA, затем дать исправные ответы на чтения основной панели.",
-      "reproduction": "Подтверждено просмотром исходного пути. Тайм-аут 0100 не даёт дополнительных запросов до истечения 60 с после сбоя даже при успешном восстановлении BLE. При NO DATA открытый линк больше не перепроверяет 0100, дополнительные сигналы и расчёт могут отсутствовать до реконнекта.",
-      "fix_commit": "364d9979f72462dbc975bffcc3dad839c439667d",
-      "changed_files": [
-        "App/DashboardModel.swift",
-        "App/DashboardView.swift",
-        "App/DiagnosticLocalStore.swift",
-        "App/DriveMonitor.swift",
-        "App/DriveViews.swift",
-        "App/GaugeDiagnosticSurveyView.swift",
-        "App/GaugeSecondaryViews.swift",
-        "App/VehicleHealthMonitor.swift",
-        "App/VehicleHealthViews.swift",
-        "Sources/CarGaugeCore/DiagnosticReport.swift",
-        "Sources/CarGaugeCore/DiagnosticSurvey.swift",
-        "Sources/CarGaugeCore/DriveSignal.swift",
-        "Sources/CarGaugeCore/ELM327Client.swift",
-        "Sources/CarGaugeCore/MonitoringEngine.swift",
-        "Sources/CarGaugeCore/MonitoringEvaluation.swift",
-        "Sources/CarGaugeCore/VehicleData.swift",
-        "Sources/CarGaugeCore/VehicleHealthArchive.swift",
-        "Tests/CarGaugeCoreTests/DiagnosticSurveyTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleDataTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleHealthArchiveTests.swift"
-      ],
-      "regression_tests": [
-        "discoveryRetriesWithBackoffAndRetainsLimitsAcrossLinkReset"
-      ],
-      "evidence": [
-        {
-          "source": "Переходы nextPage, plan и cooldown в указанных функциях, без BLE-испытания.",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-ble.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Физический реконнект проверить на Vgate."
-      ],
+      "independent_093": {
+        "id": "CG-BLE-03",
+        "severity": "MEDIUM",
+        "status": "PARTIALLY_FIXED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CODE-CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Единственный сбой страницы поддержки блокирует последующие страницы и все зависящие от них сигналы.",
+        "original_root_cause": "После тайм-аута ссылка пересоздаётся, plan очищается, а cooldown остаётся у того же владельца. Очередь должна начинаться с 0100; если эта команда отложена, план остаётся пустым. При NO DATA или неопределённой странице nextPage сбрасывается до следующего соединения.",
+        "locations": [
+          "Sources/CarGaugeCore/DriveSignal.swift:294-325",
+          "App/DriveMonitor.swift:118-129,187-208"
+        ],
+        "evidence": "evidence/core-reaudit-expanded.log",
+        "result": "После одного отказа страница теперь повторяется, NO DATA не сбрасывает карту. После трёх отказов она не становится due даже после resetLink в том же owner. Следующие страницы могут остаться недоступными до нового сеанса."
+      },
       "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Ограниченные повторы карт сохраняются при пересоздании транспорта. NO DATA не объявляет неподдержку."
+      "stage": "A",
+      "changes_094": "После исчерпания попыток новый линк повторяет чтение после предыдущего backoff.",
+      "fix_commits": [
+        "4d30821"
+      ],
+      "regression_test": "exhaustedDiscoveryCanResumeOnNewLinkAfterCooldown"
     },
     {
       "id": "CG-BLE-05",
       "severity": "MEDIUM",
-      "root_cause": "CBCentralManager без идентификатора восстановления и без willRestoreState; первый запуск сеанса и повторная попытка связи требуют активной сцены. Пауза Task.sleep не гарантирует повторного пробуждения системы.",
-      "original_audit_status": "CODE-CONFIRMED",
-      "original_reproduction": "Статически проверить инициализацию менеджера и блоки запуска и retry. Затем на физическом iPhone проверить блокировку, системное завершение, ручное завершение и разрыв связи отдельно.",
-      "reproduction": "Подтверждено просмотром исходного пути. Пока приложение исполняется и подключено, объявлен bluetooth-central. Для потерянного в фоне линка повтор отключён, при холодном фоновом запуске приложение ждёт active. Максимум 30 мин является программным лимитом, без гарантии доступного времени iOS.",
-      "fix_commit": null,
-      "changed_files": [],
-      "regression_tests": [],
-      "evidence": [
-        {
-          "source": "Исходники и Apple TN3115, https://developer.apple.com/documentation/technotes/tn3115-bluetooth-state-restoration-app-relaunch-rules.",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-ble.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Системное восстановление после выгрузки не включено. Нужна проверка политики pending CoreBluetooth событий и идентичности выбранного адаптера. Действуют бюджет фона и восстановление при активации."
-      ],
-      "status": "BLOCKED_HARDWARE",
-      "remediation": "Системное восстановление после выгрузки не включено. Нужна проверка политики pending CoreBluetooth событий и идентичности выбранного адаптера. Действуют бюджет фона и восстановление при активации."
+      "independent_093": {
+        "id": "CG-BLE-05",
+        "severity": "MEDIUM",
+        "status": "BLOCKED_HARDWARE",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CODE-CONFIRMED",
+        "developer_status": "BLOCKED_HARDWARE",
+        "original_issue": "Фоновая запись зависит от работающего процесса и не восстанавливает BLE после завершения системой или разрыва в фоне.",
+        "original_root_cause": "CBCentralManager без идентификатора восстановления и без willRestoreState; первый запуск сеанса и повторная попытка связи требуют активной сцены. Пауза Task.sleep не гарантирует повторного пробуждения системы.",
+        "locations": [
+          "App/Bluetooth/BLETransport.swift:260-267",
+          "App/DashboardModel.swift:611-614,761-792"
+        ],
+        "evidence": "Статический обзор CoreBluetooth и Apple TN3115",
+        "result": "Добавлены бюджет и видимая остановка. Код не использует restoration identifier и willRestoreState. Непрерывность после suspension или системной выгрузки не подтверждается, для проверки возможностей нужна целевая iOS и Vgate."
+      },
+      "status": "BLOCKED_HARDWARE"
     },
     {
       "id": "CG-BLE-06",
       "severity": "MEDIUM",
-      "root_cause": "Очередь удаляет запросы Mode 03, 07 и 0A, если framing неизвестен, без результата для каждого запроса. У состояния отчёта есть только факт завершения очереди, а UI выводит «Обследование завершено». Для известного не-CAN формата Mode 0A тоже исчезает без отметки неприменимости.",
-      "original_audit_status": "CONFIRMED",
-      "original_reproduction": "Запустить независимый synthetic DiagnosticFixture с обычным ответом NO DATA на ATDPN. Отдельно проверить журнал при известном legacy-протоколе.",
-      "reproduction": "Исходный аудитор подтвердил исполнением. Для codesOnly выполнен один ATDPN, групп нет, состояние completed. Раздел кодов сообщает отсутствие достоверного результата, но не объясняет, почему ни одна группа не проверялась.",
-      "fix_commit": "364d9979f72462dbc975bffcc3dad839c439667d",
-      "changed_files": [
-        "App/DashboardModel.swift",
-        "App/DashboardView.swift",
-        "App/DiagnosticLocalStore.swift",
-        "App/DriveMonitor.swift",
-        "App/DriveViews.swift",
-        "App/GaugeDiagnosticSurveyView.swift",
-        "App/GaugeSecondaryViews.swift",
-        "App/VehicleHealthMonitor.swift",
-        "App/VehicleHealthViews.swift",
-        "Sources/CarGaugeCore/DiagnosticReport.swift",
-        "Sources/CarGaugeCore/DiagnosticSurvey.swift",
-        "Sources/CarGaugeCore/DriveSignal.swift",
-        "Sources/CarGaugeCore/ELM327Client.swift",
-        "Sources/CarGaugeCore/MonitoringEngine.swift",
-        "Sources/CarGaugeCore/MonitoringEvaluation.swift",
-        "Sources/CarGaugeCore/VehicleData.swift",
-        "Sources/CarGaugeCore/VehicleHealthArchive.swift",
-        "Tests/CarGaugeCoreTests/DiagnosticSurveyTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleDataTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleHealthArchiveTests.swift"
-      ],
-      "regression_tests": [
-        "surveyDoesNotGuessTransportOrFreezeAvailability"
-      ],
-      "evidence": [
-        {
-          "source": "evidence/ble-audit.log, строка DTC missing protocol; App/GaugeDiagnosticSurveyView.swift:193-198 различает unknown и пустой ответ.",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-ble.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "NO DATA в Mode 0A сохраняет неопределённость."
-      ],
-      "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Пропущенные режимы записываются отдельно, неизвестные 03/07 дают неполный отчёт."
+      "independent_093": {
+        "id": "CG-BLE-06",
+        "severity": "MEDIUM",
+        "status": "VERIFIED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Когда ATDPN не даёт протокола, статусы DTC пропускаются без записей о пропуске, а обследование может стать completed.",
+        "original_root_cause": "Очередь удаляет запросы Mode 03, 07 и 0A, если framing неизвестен, без результата для каждого запроса. У состояния отчёта есть только факт завершения очереди, а UI выводит «Обследование завершено». Для известного не-CAN формата Mode 0A тоже исчезает без отметки неприменимости.",
+        "locations": [
+          "Sources/CarGaugeCore/DiagnosticSurvey.swift:71-84,132-138"
+        ],
+        "evidence": "evidence/ble-reaudit.log",
+        "result": "При одном ATDPN без протокола отчёт partial, отсутствующие 03/07 отражены как недоступные. Независимый присланный штатный P0133 и пустой ответ pending остаются различны."
+      },
+      "status": "VERIFIED"
     },
     {
       "id": "CG-BLE-07",
       "severity": "MEDIUM",
-      "root_cause": "Проверка парковки идёт до шага обследования и применяет 45 с для KOEO без предыдущего вращения, 15 с после наблюдавшейся работы. Ручное обследование выполняет один запрос на цикл и не имеет отдельного серийного режима.",
-      "original_audit_status": "CODE-CONFIRMED",
-      "original_reproduction": "Запустить мониторинг с включённым зажиганием и нулевыми RPM. Начать полное обследование близко к сроку автоматической парковки либо после остановки двигателя. На нейтральном тестовом транспорте наращивать длительность до 45 или 15 с.",
-      "reproduction": "Подтверждено просмотром исходного пути. Сеанс завершается с сообщением об остановке двигателя, оставшаяся очередь отменяется, а кнопка обследования недоступна вне streaming.",
-      "fix_commit": "364d9979f72462dbc975bffcc3dad839c439667d",
-      "changed_files": [
-        "App/DashboardModel.swift",
-        "App/DashboardView.swift",
-        "App/DiagnosticLocalStore.swift",
-        "App/DriveMonitor.swift",
-        "App/DriveViews.swift",
-        "App/GaugeDiagnosticSurveyView.swift",
-        "App/GaugeSecondaryViews.swift",
-        "App/VehicleHealthMonitor.swift",
-        "App/VehicleHealthViews.swift",
-        "Sources/CarGaugeCore/DiagnosticReport.swift",
-        "Sources/CarGaugeCore/DiagnosticSurvey.swift",
-        "Sources/CarGaugeCore/DriveSignal.swift",
-        "Sources/CarGaugeCore/ELM327Client.swift",
-        "Sources/CarGaugeCore/MonitoringEngine.swift",
-        "Sources/CarGaugeCore/MonitoringEvaluation.swift",
-        "Sources/CarGaugeCore/VehicleData.swift",
-        "Sources/CarGaugeCore/VehicleHealthArchive.swift",
-        "Tests/CarGaugeCoreTests/DiagnosticSurveyTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleDataTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleHealthArchiveTests.swift"
-      ],
-      "regression_tests": [
-        "DashboardUITests, EngineIdleMonitor"
-      ],
-      "evidence": [
-        {
-          "source": "Сопоставлены ветви UI, parked и performNext. Физический сценарий KOEO не выполнялся.",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-ble.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Длительное KOEO испытать на автомобиле."
-      ],
-      "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Ручной опрос при нулевых RPM имеет отдельный предел 180 секунд и останавливается при известном движении."
+      "independent_093": {
+        "id": "CG-BLE-07",
+        "severity": "MEDIUM",
+        "status": "VERIFIED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CODE-CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Автоостановка по нулевым RPM прерывает ручное обследование при разрешённом пользовательским сценарием включённом зажигании.",
+        "original_root_cause": "Проверка парковки идёт до шага обследования и применяет 45 с для KOEO без предыдущего вращения, 15 с после наблюдавшейся работы. Ручное обследование выполняет один запрос на цикл и не имеет отдельного серийного режима.",
+        "locations": [
+          "App/DashboardModel.swift:229-241,696-727"
+        ],
+        "evidence": "Статический проход штатного цикла KOEO",
+        "result": "Ручное обследование не обрывается немедленно из-за shouldPark. Лимит 180 с и проверка известных движений отделены. Степень завершения при реальной скорости Vgate не проверена."
+      },
+      "status": "VERIFIED"
     },
     {
       "id": "CG-BUILD-01",
       "severity": "MEDIUM",
-      "root_cause": "Используются подвижные теги, rolling образ и brew install, а версия генератора объявлена нижней границей.",
-      "original_audit_status": "CODE-CONFIRMED",
-      "original_reproduction": "Сопоставить YAML с SHA образа и фактическими версиями инструментов из журналов указанного запуска.",
-      "reproduction": "Подтверждено просмотром исходного пути. Actions привязаны к полным SHA. Версии гостевых инструментов при повторе могут отличаться, несмотря на одинаковый Git SHA.",
-      "fix_commit": "4f57cf906220fb19f2ba59972509fe7274007cec",
-      "changed_files": [
-        ".github/workflows/ci.yml",
-        "project.yml",
-        "scripts/ci-ios.sh",
-        "scripts/ci-upgrade.sh",
-        "scripts/record_build.py"
-      ],
-      "regression_tests": [
-        "ci.yml, record_build.py"
-      ],
-      "evidence": [
-        {
-          "source": "evidence/job-141228719887.log; evidence/job-141229016618.log; actionlint.",
-          "kind": "original_audit"
-        },
-        {
-          "kind": "release_workflow",
-          "source": "https://github.com/KralaBotik/CarGauge/actions/runs/46249540447/job/141304941317"
-        }
-      ],
-      "remaining_limits": [
-        "Хост macOS и пакеты безопасности apt обновляются."
-      ],
-      "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Фиксированы digest Swift, версия и SHA XcodeGen, Xcode и действия CI; версии зависимостей записываются."
+      "independent_093": {
+        "id": "CG-BUILD-01",
+        "severity": "MEDIUM",
+        "status": "PARTIALLY_FIXED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CODE-CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Базовый контейнер, apt-пакет, образ hosted runner и версия XcodeGen разрешаются при сборке.",
+        "original_root_cause": "Используются подвижные теги, rolling образ и brew install, а версия генератора объявлена нижней границей.",
+        "locations": [
+          ".github/workflows/ci.yml:20-32,56-83",
+          "scripts/record_build.py"
+        ],
+        "evidence": "evidence/job-141304625024.log; evidence/job-141304941317.log",
+        "result": "OCI зафиксирован digest, скачивание XcodeGen закреплено версией и SHA, Actions pin. apt и hosted macos-26 остаются подвижными. Фиксация версии в manifest улучшает трассируемость."
+      },
+      "status": "OPEN",
+      "remaining": "Xcode проверяется фиксированным путём, образ Linux и Actions закреплены. apt и hosted runner остаются изменяемыми зависимостями. CI фиксирует версии и SHA."
     },
     {
       "id": "CG-BUILD-02",
       "severity": "MEDIUM",
-      "root_cause": "Device IPA выпускается unsigned. Группа задана в источниках, а доступ к ней зависит от итоговой подписи и provisioning обеих целей.",
-      "original_audit_status": "CONFIRMED",
-      "original_reproduction": "Проверить load commands обоих Mach-O и содержимое ZIP. Сопоставить симуляторный update с публикуемым устройственным артефактом.",
-      "reproduction": "Исходный аудитор подтвердил исполнением. Два ARM64 Mach-O без LC_CODE_SIGNATURE. Info.plist хранит строку App Group, конечные signed entitlements отсутствуют.",
-      "fix_commit": null,
-      "changed_files": [],
-      "regression_tests": [],
-      "evidence": [
-        {
-          "source": "evidence/ipa-inspection.json; job 141229016618; Apple App Groups.",
-          "kind": "original_audit"
-        }
-      ],
-      "remaining_limits": [
-        "Структура неподписанного IPA проверяется в CI. Общий контейнер требует живой установки с подписью и профилями владельца."
-      ],
-      "status": "BLOCKED_HARDWARE",
-      "remediation": "Структура неподписанного IPA проверяется в CI. Общий контейнер требует живой установки с подписью и профилями владельца."
+      "independent_093": {
+        "id": "CG-BUILD-02",
+        "severity": "MEDIUM",
+        "status": "BLOCKED_HARDWARE",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CONFIRMED",
+        "developer_status": "BLOCKED_HARDWARE",
+        "original_issue": "Отдельная стадия проверки App Groups после переподписания отсутствует в выпускном процессе.",
+        "original_root_cause": "Device IPA выпускается unsigned. Группа задана в источниках, а доступ к ней зависит от итоговой подписи и provisioning обеих целей.",
+        "locations": [
+          ".github/workflows/ci.yml:85-125",
+          "project.yml",
+          "Shared/CarGaugePresentation.swift:29-42"
+        ],
+        "evidence": "evidence/ipa.json",
+        "result": "Архив по-прежнему unsigned, App Groups зависит от переподписания. Ни provisioning пользователя, ни установка на iPhone не использовались."
+      },
+      "status": "BLOCKED_HARDWARE"
     },
     {
       "id": "CG-DB-02",
       "severity": "MEDIUM",
-      "root_cause": "SQLite пропускает синхронизацию при каждой транзакции WAL. После сбоя ОС или отключения питания может откатиться уже подтверждённый COMMIT.",
-      "original_audit_status": "CODE-CONFIRMED",
-      "original_reproduction": "Сопоставить PRAGMA с документированным режимом SQLite. Аппаратный опыт не выполнялся.",
-      "reproduction": "Подтверждено просмотром исходного пути. Документированное поведение допускает потерю последних подтверждённых записей при системном сбое.",
-      "fix_commit": "22c193721c5aba2fba45272e7e7ffb7a7262ef4e",
-      "changed_files": [
-        "App/DriveViews.swift",
-        "App/MaintenanceView.swift",
-        "App/VehicleBackupView.swift",
-        "App/VehicleServicePortal.swift",
-        "Sources/CarGaugeCore/MaintenanceArchive.swift",
-        "Sources/CarGaugeCore/MaintenanceLedger.swift",
-        "Sources/CarGaugeCore/MaintenanceReminderQueue.swift",
-        "Sources/CarGaugeCore/RecoveryArchive.swift",
-        "Sources/CarGaugeCore/TelemetryArchive.swift",
-        "Sources/CarGaugeCore/TripHistoryPages.swift",
-        "Tests/CarGaugeCoreTests/ArchiveRecoveryTests.swift",
-        "Tests/CarGaugeCoreTests/MaintenanceTests.swift"
-      ],
-      "regression_tests": [
-        "ArchiveRecoveryTests.swift"
-      ],
-      "evidence": [
-        {
-          "source": "https://www.sqlite.org/pragma.html#pragma_synchronous и evidence/database-audit.log.",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-db.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Гарантии при физическом отказе питания не проверены."
-      ],
-      "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Критичные записи обслуживания используют более строгую долговечность, телеметрия остаётся отдельно."
+      "independent_093": {
+        "id": "CG-DB-02",
+        "severity": "MEDIUM",
+        "status": "VERIFIED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CODE-CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Единый WAL с synchronous=NORMAL ослабляет долговечность записей обслуживания.",
+        "original_root_cause": "SQLite пропускает синхронизацию при каждой транзакции WAL. После сбоя ОС или отключения питания может откатиться уже подтверждённый COMMIT.",
+        "locations": [
+          "Sources/CarGaugeCore/DriveSQL.swift:65-73",
+          "Sources/CarGaugeCore/MaintenanceArchive.swift:33-85"
+        ],
+        "evidence": "Статическая проверка PRAGMA и исходный SQLite fault replay evidence/old-db-replay.log",
+        "result": "Критичные изменения журнала используют synchronous=FULL до начала транзакции. NORMAL сохраняется для массовой телеметрии. Физический power-loss вне среды."
+      },
+      "status": "VERIFIED"
     },
     {
       "id": "CG-DB-03",
       "severity": "MEDIUM",
-      "root_cause": "SQLite receipt сохраняется в отдельной Task. JSON каждого шага пишется параллельно и при запуске используется только для последнего отчёта.",
-      "original_audit_status": "CODE-CONFIRMED",
-      "original_reproduction": "На стенде вернуть ошибку финальной SQLite-записи при успешном сохранении JSON либо завершить приложение до SQLite COMMIT.",
-      "reproduction": "Подтверждено просмотром исходного пути. Последний отчёт отображается из файла, но может отсутствовать в истории, статистике DTC и копии SQLite.",
-      "fix_commit": "a1dd1501791ee78af28ec4a79790be8603032113",
-      "changed_files": [
-        "App/DashboardModel.swift",
-        "App/DiagnosticLocalStore.swift",
-        "App/DriveMonitor.swift",
-        "Sources/CarGaugeCore/DriveSignal.swift"
-      ],
-      "regression_tests": [
-        "VehicleBackupTests.swift, VehicleHealthArchiveTests.swift"
-      ],
-      "evidence": [
-        {
-          "source": "Трассировка publishSurvey и init. Отдельная Task и чтение DiagnosticLocalStore.latest.",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-db.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Одновременный отказ SQLite и файлового хранилища остаётся видимым операционным отказом."
-      ],
+      "independent_093": {
+        "id": "CG-DB-03",
+        "severity": "MEDIUM",
+        "status": "PARTIALLY_FIXED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CODE-CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Ручное обследование и диагностическая история сохраняются разными путями без последующей сверки.",
+        "original_root_cause": "SQLite receipt сохраняется в отдельной Task. JSON каждого шага пишется параллельно и при запуске используется только для последнего отчёта.",
+        "locations": [
+          "App/DashboardModel.swift:252-315",
+          "App/DiagnosticLocalStore.swift:20-59"
+        ],
+        "evidence": "Статический маршрут нормальной и несовместимой миграции",
+        "result": "Импорт поддержанного JSON идемпотентен по UUID и сохраняет отметку. Нет завершённого пути для несовместимого файла, а успешно завершившаяся one-time Task может не включить отчёт, записанный позднее при сбое SQLite в том же запуске."
+      },
       "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Сохранённые ручные обследования импортируются идемпотентно по UUID. Метки импорта не дают старым файлам повторно попасть в восстановленную базу."
+      "stage": "C",
+      "changes_094": "Каждая сверка проверяет новые документы. Совместимые receipts идемпотентны по UUID, карантин по UUID и SHA-256. Для файлов свыше 8 МиБ и нештатных объектов остаётся ссылка на исходник.",
+      "fix_commits": [
+        "d11dd25"
+      ],
+      "regression_test": "backupIncludesHealthyAndQuarantinedLegacyReportsAfterRepeatedReconciliation"
     },
     {
       "id": "CG-DB-04",
       "severity": "MEDIUM",
-      "root_cause": "try? при декодировании молча пропускает нераспознанный envelope, затем миграция обновляет user_version.",
-      "original_audit_status": "CONFIRMED",
-      "original_reproduction": "Открыть тестовую v1 с архивом, содержащим один отчёт несовместимой формы.",
-      "reproduction": "Исходный аудитор подтвердил исполнением. Запись остаётся в event, но не появляется в diagnostic_receipt и обычном экспорте. Повторное открытие не повторяет миграцию.",
-      "fix_commit": "22c193721c5aba2fba45272e7e7ffb7a7262ef4e",
-      "changed_files": [
-        "App/DriveViews.swift",
-        "App/MaintenanceView.swift",
-        "App/VehicleBackupView.swift",
-        "App/VehicleServicePortal.swift",
-        "Sources/CarGaugeCore/MaintenanceArchive.swift",
-        "Sources/CarGaugeCore/MaintenanceLedger.swift",
-        "Sources/CarGaugeCore/MaintenanceReminderQueue.swift",
-        "Sources/CarGaugeCore/RecoveryArchive.swift",
-        "Sources/CarGaugeCore/TelemetryArchive.swift",
-        "Sources/CarGaugeCore/TripHistoryPages.swift",
-        "Tests/CarGaugeCoreTests/ArchiveRecoveryTests.swift",
-        "Tests/CarGaugeCoreTests/MaintenanceTests.swift"
-      ],
-      "regression_tests": [
-        "ArchiveRecoveryTests.swift"
-      ],
-      "evidence": [
-        {
-          "source": "evidence/database-audit-expanded.log, строка migration old format. Отдельный тест DDL проверил rollback.",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-db.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Ручное восстановление отдельных прежних данных может потребоваться."
-      ],
-      "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Несовместимый исходный отчёт сохранён и отмечен для извлечения."
+      "independent_093": {
+        "id": "CG-DB-04",
+        "severity": "MEDIUM",
+        "status": "VERIFIED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "При v1 → v2 часть устаревших отчётов может не попасть в новую историю без уведомления.",
+        "original_root_cause": "try? при декодировании молча пропускает нераспознанный envelope, затем миграция обновляет user_version.",
+        "locations": [
+          "Sources/CarGaugeCore/RecoveryArchive.swift:11-67",
+          "Sources/CarGaugeCore/VehicleHealthArchive.swift"
+        ],
+        "evidence": "evidence/tests-debug.log; перепроверен DDL и путь сохранения",
+        "result": "Старый неподдержанный payload остаётся в event и добавляется в recovery issues. Backup UI показывает количество. Автоматическое декодирование есть только для поддержанных версий."
+      },
+      "status": "VERIFIED"
     },
     {
       "id": "CG-DB-05",
       "severity": "MEDIUM",
-      "root_cause": "Исключение декодирования одного JSON payload прерывает общую выборку. Любое изменение сначала вызывает эту выборку.",
-      "original_audit_status": "CONFIRMED",
-      "original_reproduction": "Использовать тестовую копию со старым payload, в котором отсутствует одно обязательное поле.",
-      "reproduction": "Исходный аудитор подтвердил исполнением. Даже несвязанную запись нельзя открыть или изменить. Ошибка видна, штатное извлечение отсутствует.",
-      "fix_commit": "751fac25d3b5e72dbb4eb4de975f551204647d21",
-      "changed_files": [
-        "Sources/CarGaugeCore/MaintenanceArchive.swift",
-        "Sources/CarGaugeCore/VehicleBackupPreferences.swift",
-        "Tests/CarGaugeCoreTests/ArchiveRecoveryTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleBackupTests.swift",
-        "docs/BACKUP_RESTORE.md"
-      ],
-      "regression_tests": [
-        "incompatibleAttachmentCannotBeOverwrittenByWorkEditor"
-      ],
-      "evidence": [
-        {
-          "source": "evidence/database-audit-expanded.log, строка compatibility. Синтетический несовместимый объект, Swift использует производственную реализацию.",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-db.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Исходное вложение сохранено для извлечения."
-      ],
-      "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Здоровый журнал остаётся доступным. Редактор прекращает замену несовместимого вложения. Async-вызов исправлен в 5778865."
+      "independent_093": {
+        "id": "CG-DB-05",
+        "severity": "MEDIUM",
+        "status": "VERIFIED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Одна несовместимая запись обслуживания блокирует чтение и изменение всего журнала.",
+        "original_root_cause": "Исключение декодирования одного JSON payload прерывает общую выборку. Любое изменение сначала вызывает эту выборку.",
+        "locations": [
+          "Sources/CarGaugeCore/MaintenanceArchive.swift:21-45,97-146"
+        ],
+        "evidence": "evidence/tests-debug.log; статический контроль обхода ошибок декодирования",
+        "result": "Здоровая запись видна и редактируется, несовместимые строки не мешают применению своей транзакции. Несовместимое вложение не затирается через редактор."
+      },
+      "status": "VERIFIED"
     },
     {
       "id": "CG-DB-06",
       "severity": "MEDIUM",
-      "root_cause": "При сдвиге границ страницы старый список безусловно обрезают на позиции 25.",
-      "original_audit_status": "CODE-CONFIRMED",
-      "original_reproduction": "Пусть загружены поездки с ID 50…21. Записать поездку 51 и дождаться обновления.",
-      "reproduction": "Подтверждено просмотром исходного пути. ID 26 исчезает. Следующая пагинация идёт ниже 21 и не вернёт её.",
-      "fix_commit": "22c193721c5aba2fba45272e7e7ffb7a7262ef4e",
-      "changed_files": [
-        "App/DriveViews.swift",
-        "App/MaintenanceView.swift",
-        "App/VehicleBackupView.swift",
-        "App/VehicleServicePortal.swift",
-        "Sources/CarGaugeCore/MaintenanceArchive.swift",
-        "Sources/CarGaugeCore/MaintenanceLedger.swift",
-        "Sources/CarGaugeCore/MaintenanceReminderQueue.swift",
-        "Sources/CarGaugeCore/RecoveryArchive.swift",
-        "Sources/CarGaugeCore/TelemetryArchive.swift",
-        "Sources/CarGaugeCore/TripHistoryPages.swift",
-        "Tests/CarGaugeCoreTests/ArchiveRecoveryTests.swift",
-        "Tests/CarGaugeCoreTests/MaintenanceTests.swift"
-      ],
-      "regression_tests": [
-        "TripHistoryPages, ArchiveRecoveryTests.swift"
-      ],
-      "evidence": [
-        {
-          "source": "Вычисление page + trips.dropFirst(25): [51…27] + [25…21].",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-db.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Длинная история на iPhone требует приёмки."
-      ],
-      "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Обновление списка сохраняет загруженные ID и границу страницы."
+      "independent_093": {
+        "id": "CG-DB-06",
+        "severity": "MEDIUM",
+        "status": "VERIFIED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CODE-CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Периодическое обновление первой страницы может сделать ранее загруженную поездку недоступной через список.",
+        "original_root_cause": "При сдвиге границ страницы старый список безусловно обрезают на позиции 25.",
+        "locations": [
+          "App/DriveViews.swift:142-165",
+          "Sources/CarGaugeCore/TripHistoryPages.swift:3-9"
+        ],
+        "evidence": "evidence/tests-debug.log; статическое сравнение пагинации",
+        "result": "Список сливает элементы по id и догоняет ранее видимую границу. Прежнее выпадение записи при добавлении нового верхнего элемента отсутствует."
+      },
+      "status": "VERIFIED"
     },
     {
       "id": "CG-DIAG-01",
       "severity": "MEDIUM",
-      "root_cause": "Экран принимает свежий замер перед прочими командами. Журнал вызывается на конце цикла и ждёт 5 с для warning и 15 с для восстановления.",
-      "original_audit_status": "CONFIRMED",
-      "original_reproduction": "Подать 119 °C, затем 110 °C через секунду. Отдельно проверить одиночный критический замер перед прерыванием RPM/напряжения.",
-      "reproduction": "Исходный аудитор подтвердил исполнением. Экран вышел из critical на 110 °C, журнал сохранил critical. При прерывании до capture вспомогательный путь сохраняет только кадр по коду.",
-      "fix_commit": "364d9979f72462dbc975bffcc3dad839c439667d",
-      "changed_files": [
-        "App/DashboardModel.swift",
-        "App/DashboardView.swift",
-        "App/DiagnosticLocalStore.swift",
-        "App/DriveMonitor.swift",
-        "App/DriveViews.swift",
-        "App/GaugeDiagnosticSurveyView.swift",
-        "App/GaugeSecondaryViews.swift",
-        "App/VehicleHealthMonitor.swift",
-        "App/VehicleHealthViews.swift",
-        "Sources/CarGaugeCore/DiagnosticReport.swift",
-        "Sources/CarGaugeCore/DiagnosticSurvey.swift",
-        "Sources/CarGaugeCore/DriveSignal.swift",
-        "Sources/CarGaugeCore/ELM327Client.swift",
-        "Sources/CarGaugeCore/MonitoringEngine.swift",
-        "Sources/CarGaugeCore/MonitoringEvaluation.swift",
-        "Sources/CarGaugeCore/VehicleData.swift",
-        "Sources/CarGaugeCore/VehicleHealthArchive.swift",
-        "Tests/CarGaugeCoreTests/DiagnosticSurveyTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleDataTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleHealthArchiveTests.swift"
-      ],
-      "regression_tests": [
-        "criticalDetectionSurvivesLockedSQLiteAndIncompleteReplySequence"
-      ],
-      "evidence": [
-        {
-          "source": "repro/fuel/AuditProbe.swift, evidence/fuel/replay-verified.log; статический путь supplementary failure",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-fuel.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Пороги определяет пользователь."
-      ],
+      "independent_093": {
+        "id": "CG-DIAG-01",
+        "severity": "MEDIUM",
+        "status": "PARTIALLY_FIXED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Живая сигнализация и журнал температуры применяют разные окна и разные точки получения данных.",
+        "original_root_cause": "Экран принимает свежий замер перед прочими командами. Журнал вызывается на конце цикла и ждёт 5 с для warning и 15 с для восстановления.",
+        "locations": [
+          "App/DashboardModel.swift:646-652,815-835",
+          "App/VehicleHealthMonitor.swift:107-165",
+          "Sources/CarGaugeCore/MonitoringEngine.swift:85-145"
+        ],
+        "evidence": "Статический walkthrough с исходной короткой трассой и Swift test criticalDetectionSurvivesLockedSQLiteAndIncompleteReplySequence",
+        "result": "Критический сигнал журнала появляется сразу при валидном 0105. Dashboard OverheatMonitor и журнальный движок остаются независимыми конечными автоматами с отличающейся политикой восстановления. Публикации не атомарны."
+      },
       "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Критический 0105 обрабатывается сразу. Восстановление требует свежих данных и гистерезиса."
+      "stage": "D",
+      "changes_094": "В диагностику добавлено пояснение о мгновенном статусе приборов и выдержке журнала. Позднее сохранённое состояние сверяется с доказанным восстановлением.",
+      "fix_commits": [
+        "628d427"
+      ],
+      "regression_test": "initialCoolEvidenceProtectsNewDiagnosticStateFromSlowStoredCheckpoint"
     },
     {
       "id": "CG-DIAG-02",
       "severity": "MEDIUM",
-      "root_cause": "Идентификатор ответчика недоступен. Хранимая сопоставимость задаётся форматом и числом групп.",
-      "original_audit_status": "CONFIRMED",
-      "original_reproduction": "Сохранить положительный одиночный ответ с кодом, затем отсутствие ответа, затем пустой положительный одиночный ответ.",
-      "reproduction": "Исходный аудитор подтвердил исполнением. Молчание сохранило открытый код. Анонимный пустой ответ записал not_reported без данных о сопоставимости источников.",
-      "fix_commit": "364d9979f72462dbc975bffcc3dad839c439667d",
-      "changed_files": [
-        "App/DashboardModel.swift",
-        "App/DashboardView.swift",
-        "App/DiagnosticLocalStore.swift",
-        "App/DriveMonitor.swift",
-        "App/DriveViews.swift",
-        "App/GaugeDiagnosticSurveyView.swift",
-        "App/GaugeSecondaryViews.swift",
-        "App/VehicleHealthMonitor.swift",
-        "App/VehicleHealthViews.swift",
-        "Sources/CarGaugeCore/DiagnosticReport.swift",
-        "Sources/CarGaugeCore/DiagnosticSurvey.swift",
-        "Sources/CarGaugeCore/DriveSignal.swift",
-        "Sources/CarGaugeCore/ELM327Client.swift",
-        "Sources/CarGaugeCore/MonitoringEngine.swift",
-        "Sources/CarGaugeCore/MonitoringEvaluation.swift",
-        "Sources/CarGaugeCore/VehicleData.swift",
-        "Sources/CarGaugeCore/VehicleHealthArchive.swift",
-        "Tests/CarGaugeCoreTests/DiagnosticSurveyTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleDataTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleHealthArchiveTests.swift"
-      ],
-      "regression_tests": [
-        "diagnosticJournalDeduplicatesAndDoesNotClearOnSilenceOrAmbiguousCoverage"
-      ],
-      "evidence": [
-        {
-          "source": "repro/fuel/AuditProbe.swift, evidence/fuel/replay-verified.log",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-fuel.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Подтверждение ухода требует идентифицированного ответчика."
-      ],
-      "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Анонимное молчание больше не закрывает историю DTC. Старые события отмечаются как неатрибутированные."
+      "independent_093": {
+        "id": "CG-DIAG-02",
+        "severity": "MEDIUM",
+        "status": "VERIFIED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Код помечается отсутствующим в «сопоставимом ответе» при совпадении протокола и количества анонимных ответов.",
+        "original_root_cause": "Идентификатор ответчика недоступен. Хранимая сопоставимость задаётся форматом и числом групп.",
+        "locations": [
+          "Sources/CarGaugeCore/VehicleHealthArchive.swift",
+          "Sources/CarGaugeCore/DiagnosticReport.swift"
+        ],
+        "evidence": "evidence/tests-debug.log; evidence/ble-reaudit.log и статический поиск ветки notReportedAt",
+        "result": "Отсутствующий анонимный код не закрывается по совпадению количества ответов. Старые отметки помечаются ограничением происхождения."
+      },
+      "status": "VERIFIED"
     },
     {
       "id": "CG-DIAG-03",
       "severity": "MEDIUM",
-      "root_cause": "Обучение допускает выборку, когда нет открытых проблем и кодов. Для оборотов нет независимого критерия отбора исправного режима.",
-      "original_audit_status": "CONFIRMED",
-      "original_reproduction": "Записать пять сопоставимых синтетических поездок с 1450 RPM на тёплом холостом ходу и пустым кодовым покрытием. Потом включить idle.relative и подать 800 RPM.",
-      "reproduction": "Исходный аудитор подтвердил исполнением. Медиана 1450 RPM. 800 RPM стало относительным отклонением. Правило выключено по умолчанию и не открывает проблему.",
-      "fix_commit": "364d9979f72462dbc975bffcc3dad839c439667d",
-      "changed_files": [
-        "App/DashboardModel.swift",
-        "App/DashboardView.swift",
-        "App/DiagnosticLocalStore.swift",
-        "App/DriveMonitor.swift",
-        "App/DriveViews.swift",
-        "App/GaugeDiagnosticSurveyView.swift",
-        "App/GaugeSecondaryViews.swift",
-        "App/VehicleHealthMonitor.swift",
-        "App/VehicleHealthViews.swift",
-        "Sources/CarGaugeCore/DiagnosticReport.swift",
-        "Sources/CarGaugeCore/DiagnosticSurvey.swift",
-        "Sources/CarGaugeCore/DriveSignal.swift",
-        "Sources/CarGaugeCore/ELM327Client.swift",
-        "Sources/CarGaugeCore/MonitoringEngine.swift",
-        "Sources/CarGaugeCore/MonitoringEvaluation.swift",
-        "Sources/CarGaugeCore/VehicleData.swift",
-        "Sources/CarGaugeCore/VehicleHealthArchive.swift",
-        "Tests/CarGaugeCoreTests/DiagnosticSurveyTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleDataTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleHealthArchiveTests.swift"
-      ],
-      "regression_tests": [
-        "monitoringBaselineNeedsReliableCoverageMultipleTripsAndRejectsFaultyTraining"
-      ],
-      "evidence": [
-        {
-          "source": "repro/fuel/AuditProbe.swift, evidence/fuel/replay-verified.log",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-fuel.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Для обучения на автомобиле требуется отдельный критерий допуска."
-      ],
-      "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Живой тракт не обучает норму только по непроверенному анонимному скану."
+      "independent_093": {
+        "id": "CG-DIAG-03",
+        "severity": "MEDIUM",
+        "status": "VERIFIED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Устойчивое отклонение без зарегистрированного DTC может стать индивидуальной нормой.",
+        "original_root_cause": "Обучение допускает выборку, когда нет открытых проблем и кодов. Для оборотов нет независимого критерия отбора исправного режима.",
+        "locations": [
+          "App/VehicleHealthMonitor.swift:125-134",
+          "Sources/CarGaugeCore/MonitoringEngine.swift:147-159"
+        ],
+        "evidence": "Статический анализ production frame и тест baseline",
+        "result": "Анонимный скан больше не подаёт positive dtcCoverageKnown. Опасное самообучение через отсутствие анонимных DTC отключено на реальном пути. Автоматическое обучение с атрибутированным здоровьем пока не реализовано."
+      },
+      "status": "VERIFIED"
     },
     {
       "id": "CG-FUEL-02",
       "severity": "MEDIUM",
-      "root_cause": "Интервалы 2 и 25 с проверяют возраст, но пропускают переход режима внутри окна.",
-      "original_audit_status": "CONFIRMED",
-      "original_reproduction": "Взять MAP до сброса нагрузки и RPM после. Нового MAP в цикле нет, расхождение ровно 2 с.",
-      "reproduction": "Исходный аудитор подтвердил исполнением. 88 против 28 кПа при прочих равных дали коэффициент 3,1428 к синхронному эталону.",
-      "fix_commit": "fb34f9fdde014c961b60c0fac7ff2119c7e73db6",
-      "changed_files": [
-        "App/DriveViews.swift",
-        "Sources/CarGaugeCore/FuelModel.swift",
-        "Tests/CarGaugeCoreTests/FoundationFuelTests.swift"
-      ],
-      "regression_tests": [
-        "FoundationFuelTests.swift, replay"
-      ],
-      "evidence": [
-        {
-          "source": "repro/fuel/AuditProbe.swift, evidence/fuel/replay-verified.log",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-fuel.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Полевые переходы нагрузки нужно измерить."
-      ],
+      "independent_093": {
+        "id": "CG-FUEL-02",
+        "severity": "MEDIUM",
+        "status": "PARTIALLY_FIXED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "В переходном режиме оценка может смешивать MAP, RPM и температуру разных режимов.",
+        "original_root_cause": "Интервалы 2 и 25 с проверяют возраст, но пропускают переход режима внутри окна.",
+        "locations": [
+          "Sources/CarGaugeCore/FuelModel.swift:100-137"
+        ],
+        "evidence": "evidence/core-reaudit-expanded.log",
+        "result": "Первый кадр после перехода закрывается, следующий принимает старый MAP до смены режима. В тесте 8,5806 против 2,9252 л/ч. Проверка смены режима не запоминает границу. 093-FUEL-02."
+      },
       "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Проверяется согласованность входов и переход режима; л/ч отделён от надёжного л/100 км."
+      "stage": "B",
+      "changes_094": "Все обязательные входы после перехода не старше границы поколения. Окно открывается последним обязательным наблюдением.",
+      "fix_commits": [
+        "7b965fa"
+      ],
+      "regression_test": "loopTransitionRejectsOldInputsOverSeveralFrames; newFuelWindowBeginsAfterEveryRequiredObservation"
     },
     {
       "id": "CG-FUEL-05",
       "severity": "MEDIUM",
-      "root_cause": "Все три значения сохраняются. Если все переданы, модель принимает даже несогласованную комбинацию.",
-      "original_audit_status": "CONFIRMED",
-      "original_reproduction": "40 л по 60 ₽/л, сумма досчитана. При повторном сохранении поменять только объём 40→50.",
-      "reproduction": "Исходный аудитор подтвердил исполнением. Ядро оставляет 2 400 ₽ при 50 л и 60 ₽/л. Экран и агрегат используют те же поля. UI проверен статически.",
-      "fix_commit": "0cf32b8124e11ba68c33d87ffbae99c93c850621",
-      "changed_files": [
-        "App/DriveViews.swift",
-        "App/MaintenanceEditors.swift",
-        "App/MaintenanceView.swift",
-        "App/VehicleServicePortal.swift",
-        "Sources/CarGaugeCore/FuelDiagnostics.swift",
-        "Sources/CarGaugeCore/FuelEvidenceArchive.swift",
-        "Sources/CarGaugeCore/FuelModel.swift",
-        "Sources/CarGaugeCore/FuelPurchase.swift",
-        "Sources/CarGaugeCore/MaintenanceArchive.swift",
-        "Sources/CarGaugeCore/MaintenanceLedger.swift",
-        "Sources/CarGaugeCore/MaintenanceModels.swift",
-        "Sources/CarGaugeCore/MaintenanceStatistics.swift",
-        "Sources/CarGaugeCore/TelemetryArchive.swift",
-        "Sources/CarGaugeCore/TripRecording.swift",
-        "Sources/CarGaugeCore/VehicleComparison.swift",
-        "Tests/CarGaugeCoreTests/FoundationFuelTests.swift",
-        "Tests/CarGaugeCoreTests/FuelAndHistoryTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleComparisonRealityTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleHealthArchiveTests.swift"
-      ],
-      "regression_tests": [
-        "FoundationFuelTests.swift"
-      ],
-      "evidence": [
-        {
-          "source": "repro/fuel/AuditProbe.swift, evidence/fuel/replay-verified.log",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-fuel.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Прежние неоднозначности требуют сверки."
-      ],
-      "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Три поля заправки согласованы, расчётные поля отделены от введённых."
+      "independent_093": {
+        "id": "CG-FUEL-05",
+        "severity": "MEDIUM",
+        "status": "VERIFIED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Вычисленная полная цена становится неотличима от введённой вручную и остаётся прежней при правке объёма.",
+        "original_root_cause": "Все три значения сохраняются. Если все переданы, модель принимает даже несогласованную комбинацию.",
+        "locations": [
+          "Sources/CarGaugeCore/FuelPurchase.swift",
+          "App/MaintenanceEditors.swift",
+          "Sources/CarGaugeCore/MaintenanceModels.swift"
+        ],
+        "evidence": "evidence/tests-debug.log; diff UI и модели",
+        "result": "Три введённых значения требуют согласованности. Источник вычисляемых полей учитывается при правке. Узкий тест старой цены больше не принимает противоречивую комбинацию."
+      },
+      "status": "VERIFIED"
     },
     {
       "id": "CG-FUEL-06",
       "severity": "MEDIUM",
-      "root_cause": "Дедупликация объёма отсутствует. Полное совпадение даты лишь отключает расчёт затронутых интервалов.",
-      "original_audit_status": "CONFIRMED",
-      "original_reproduction": "Записать промежуточные 20 л дважды с одним пробегом и разницей даты 0,01 с, затем залить 30 л до полного.",
-      "reproduction": "Исходный аудитор подтвердил исполнением. 70 л вместо 50 л и на 40% выше расход в этом сценарии.",
-      "fix_commit": "0cf32b8124e11ba68c33d87ffbae99c93c850621",
-      "changed_files": [
-        "App/DriveViews.swift",
-        "App/MaintenanceEditors.swift",
-        "App/MaintenanceView.swift",
-        "App/VehicleServicePortal.swift",
-        "Sources/CarGaugeCore/FuelDiagnostics.swift",
-        "Sources/CarGaugeCore/FuelEvidenceArchive.swift",
-        "Sources/CarGaugeCore/FuelModel.swift",
-        "Sources/CarGaugeCore/FuelPurchase.swift",
-        "Sources/CarGaugeCore/MaintenanceArchive.swift",
-        "Sources/CarGaugeCore/MaintenanceLedger.swift",
-        "Sources/CarGaugeCore/MaintenanceModels.swift",
-        "Sources/CarGaugeCore/MaintenanceStatistics.swift",
-        "Sources/CarGaugeCore/TelemetryArchive.swift",
-        "Sources/CarGaugeCore/TripRecording.swift",
-        "Sources/CarGaugeCore/VehicleComparison.swift",
-        "Tests/CarGaugeCoreTests/FoundationFuelTests.swift",
-        "Tests/CarGaugeCoreTests/FuelAndHistoryTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleComparisonRealityTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleHealthArchiveTests.swift"
-      ],
-      "regression_tests": [
-        "FoundationFuelTests.swift"
-      ],
-      "evidence": [
-        {
-          "source": "repro/fuel/AuditProbe.swift, evidence/fuel/replay-verified.log",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-fuel.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Остаются нетипичные случаи для ручной сверки."
-      ],
+      "independent_093": {
+        "id": "CG-FUEL-06",
+        "severity": "MEDIUM",
+        "status": "PARTIALLY_FIXED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Повторное создание промежуточной заправки с другим временем учитывает её второй раз.",
+        "original_root_cause": "Дедупликация объёма отсутствует. Полное совпадение даты лишь отключает расчёт затронутых интервалов.",
+        "locations": [
+          "Sources/CarGaugeCore/MaintenanceStatistics.swift:22-93",
+          "Sources/CarGaugeCore/MaintenanceLedger.swift"
+        ],
+        "evidence": "Статическая сверка правил близости и тест fuelPurchasesRejectStalePriceAndKeepExplicitlyConfirmedSeparatePayments",
+        "result": "Подозрение на повтор делает интервал неоднозначным и не уничтожает записи. Детектор эвристический, не устанавливает личность заправки за пределами порога и не устраняет ручное двойное добавление с иными параметрами."
+      },
       "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Вероятные дубликаты исключены из неоднозначных интервалов, записи сохранены."
+      "stage": "E",
+      "changes_094": "Повторное сохранение идентичного UUID и полей не меняет ревизию и калибровку. Разные UUID сохраняют эвристическое предупреждение и право явно подтвердить отдельный платёж.",
+      "fix_commits": [
+        "ba5ce61"
+      ],
+      "regression_test": "calibrationRejectsNinetyAndNinetyFivePercentAndInvalidatesSavedRevisions"
     },
     {
       "id": "CG-FUEL-07",
       "severity": "MEDIUM",
-      "root_cause": "Расход требует двух пригодных концов, среднее использует пересечение, UI показывает скорости покрытия в секундах. Сравнение проверяет два независимых порога 90%.",
-      "original_audit_status": "CONFIRMED",
-      "original_reproduction": "Прогон openLoopWarmup со стартовым прогревом и богатой фазой. Сопоставить интегралы со всеми интервалами.",
-      "reproduction": "Исходный аудитор подтвердил исполнением. 0,278686 л против синтетических 0,427381 л, на 34,79% ниже. Приложение не выдаёт парный процент покрытия.",
-      "fix_commit": "0cf32b8124e11ba68c33d87ffbae99c93c850621",
-      "changed_files": [
-        "App/DriveViews.swift",
-        "App/MaintenanceEditors.swift",
-        "App/MaintenanceView.swift",
-        "App/VehicleServicePortal.swift",
-        "Sources/CarGaugeCore/FuelDiagnostics.swift",
-        "Sources/CarGaugeCore/FuelEvidenceArchive.swift",
-        "Sources/CarGaugeCore/FuelModel.swift",
-        "Sources/CarGaugeCore/FuelPurchase.swift",
-        "Sources/CarGaugeCore/MaintenanceArchive.swift",
-        "Sources/CarGaugeCore/MaintenanceLedger.swift",
-        "Sources/CarGaugeCore/MaintenanceModels.swift",
-        "Sources/CarGaugeCore/MaintenanceStatistics.swift",
-        "Sources/CarGaugeCore/TelemetryArchive.swift",
-        "Sources/CarGaugeCore/TripRecording.swift",
-        "Sources/CarGaugeCore/VehicleComparison.swift",
-        "Tests/CarGaugeCoreTests/FoundationFuelTests.swift",
-        "Tests/CarGaugeCoreTests/FuelAndHistoryTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleComparisonRealityTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleHealthArchiveTests.swift"
-      ],
-      "regression_tests": [
-        "FoundationFuelTests.swift, replay"
-      ],
-      "evidence": [
-        {
-          "source": "repro/fuel/AuditProbe.swift, evidence/fuel/replay-verified.log",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-fuel.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Open loop и расход без телефона остаются неопределёнными."
-      ],
+      "independent_093": {
+        "id": "CG-FUEL-07",
+        "severity": "MEDIUM",
+        "status": "PARTIALLY_FIXED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Статистика исключает open loop и показывает объём и парное среднее без процента пригодной части.",
+        "original_root_cause": "Расход требует двух пригодных концов, среднее использует пересечение, UI показывает скорости покрытия в секундах. Сравнение проверяет два независимых порога 90%.",
+        "locations": [
+          "Sources/CarGaugeCore/TripRecording.swift:144-151",
+          "App/DriveViews.swift:238-265,477-480"
+        ],
+        "evidence": "evidence/core-reaudit-expanded.log; evidence/fuel-replay.log",
+        "result": "Появились литры оценки, парное покрытие и неизвестное время внутри observedEngineSeconds. Длительный пропуск исключается из знаменателя, поэтому в сценарии с 1 из 20 с экран может показать 100% без численного объяснения 19 с."
+      },
       "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Журнал и экран показывают наблюдавшийся объём и его покрытие. Стоимость учитывает доступность данных."
+      "stage": "B",
+      "changes_094": "Отдельное покрытие всей записи, известной работы двигателя и парного расстояния. При 1 с из 20 общий знаменатель показывает 5%.",
+      "fix_commits": [
+        "7b965fa"
+      ],
+      "regression_test": "fullRecordCoverageCountsUnobservedTimeOutsideTheEngineDenominator"
     },
     {
       "id": "CG-FUEL-08",
       "severity": "MEDIUM",
-      "root_cause": "0144 игнорируется после 12 с, а closed loop и номинальный AFR замещают сведения о последней обогащённой смеси.",
-      "original_audit_status": "CONFIRMED",
-      "original_reproduction": "Оставить свежими RPM/MAP/IAT/0103, при последнем 0144=0,85 в t=0 проверить 11,99 и 12,01 с.",
-      "reproduction": "Исходный аудитор подтвердил исполнением. Отказ nonStoichiometric сменяется положительным расходом без нового 0144.",
-      "fix_commit": "0cf32b8124e11ba68c33d87ffbae99c93c850621",
-      "changed_files": [
-        "App/DriveViews.swift",
-        "App/MaintenanceEditors.swift",
-        "App/MaintenanceView.swift",
-        "App/VehicleServicePortal.swift",
-        "Sources/CarGaugeCore/FuelDiagnostics.swift",
-        "Sources/CarGaugeCore/FuelEvidenceArchive.swift",
-        "Sources/CarGaugeCore/FuelModel.swift",
-        "Sources/CarGaugeCore/FuelPurchase.swift",
-        "Sources/CarGaugeCore/MaintenanceArchive.swift",
-        "Sources/CarGaugeCore/MaintenanceLedger.swift",
-        "Sources/CarGaugeCore/MaintenanceModels.swift",
-        "Sources/CarGaugeCore/MaintenanceStatistics.swift",
-        "Sources/CarGaugeCore/TelemetryArchive.swift",
-        "Sources/CarGaugeCore/TripRecording.swift",
-        "Sources/CarGaugeCore/VehicleComparison.swift",
-        "Tests/CarGaugeCoreTests/FoundationFuelTests.swift",
-        "Tests/CarGaugeCoreTests/FuelAndHistoryTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleComparisonRealityTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleHealthArchiveTests.swift"
-      ],
-      "regression_tests": [
-        "FoundationFuelTests.swift, новая мутация 0144"
-      ],
-      "evidence": [
-        {
-          "source": "repro/fuel/AuditProbe.swift, evidence/fuel/replay-verified.log",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-fuel.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Доступность 0144 на Vgate требует проверки."
-      ],
-      "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Поддержанный, но просроченный 0144 не разрешает формульный расчёт."
+      "independent_093": {
+        "id": "CG-FUEL-08",
+        "severity": "MEDIUM",
+        "status": "VERIFIED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Устаревание единственного показания заданной смеси меняет отказ на положительную оценку.",
+        "original_root_cause": "0144 игнорируется после 12 с, а closed loop и номинальный AFR замещают сведения о последней обогащённой смеси.",
+        "locations": [
+          "Sources/CarGaugeCore/FuelModel.swift:111-129",
+          "App/DriveMonitor.swift:245-249"
+        ],
+        "evidence": "evidence/dev-mutations.tsv; evidence/tests-debug.log",
+        "result": "Объявленный 0144 требуется свежим. Возраст 12 с нельзя обойти, заменив просрочку на lambda=1. Установка после onboard mask остаётся ограничением планировщика."
+      },
+      "status": "VERIFIED"
     },
     {
       "id": "CG-MAINT-03",
       "severity": "MEDIUM",
-      "root_cause": "Срок сравнивают с последним вручную подтверждённым числом. Телеметрия отображается отдельно и не влияет даже на статус необходимости сверки.",
-      "original_audit_status": "CODE-CONFIRMED",
-      "original_reproduction": "Задать замену при 100000 км, 5000 км интервал и ручной одометр 101000 км. Записать ещё 5000 км без ручного обновления.",
-      "reproduction": "Подтверждено просмотром исходного пути. Срок остаётся notNeeded, хотя отображаемая отдельно оценка пересекла предел.",
-      "fix_commit": "1069b53e9a218dddba00b2cb81ad338968e8079f",
-      "changed_files": [
-        "App/MaintenanceRecordEditor.swift",
-        "App/MaintenanceView.swift",
-        "Sources/CarGaugeCore/MaintenanceModels.swift",
-        "Sources/CarGaugeCore/MaintenancePlanning.swift",
-        "Tests/CarGaugeCoreTests/MaintenanceTests.swift"
-      ],
-      "regression_tests": [
-        "MaintenanceTests.swift"
-      ],
-      "evidence": [
-        {
-          "source": "Сознательное использование ручного ввода описано в docs/MAINTENANCE_STORAGE.md:21. Статус актуальности рядом с регламентом отсутствует.",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-db.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Поездки без наблюдения остаются неизвестными."
-      ],
+      "independent_093": {
+        "id": "CG-MAINT-03",
+        "severity": "MEDIUM",
+        "status": "PARTIALLY_FIXED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CODE-CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Устаревший ручной одометр используется для вывода о сроке без оценки его актуальности.",
+        "original_root_cause": "Срок сравнивают с последним вручную подтверждённым числом. Телеметрия отображается отдельно и не влияет даже на статус необходимости сверки.",
+        "locations": [
+          "Sources/CarGaugeCore/MaintenancePlanning.swift:23-38,161-183"
+        ],
+        "evidence": "Статический разбор состояний с подтверждённым и неизвестным пробегом",
+        "result": "Измеренный расчётный переход порога даёт «Сверить одометр». Если поездок нет или они пропущены, старое точное показание без временного срока свежести может продолжить давать «срок не наступил»."
+      },
       "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Расчётное пересечение срока требует сверки одометра."
+      "stage": "D",
+      "changes_094": "При устаревшей или будущей дате показания одометра отображается просьба сверить показание. Достоверно просроченный лимит остаётся просроченным.",
+      "fix_commits": [
+        "628d427"
+      ],
+      "regression_test": "observedMileageCallsForConfirmationInsteadOfExtendingInterval"
     },
     {
       "id": "CG-MAINT-04",
       "severity": "MEDIUM",
-      "root_cause": "Из допустимых будущих событий выбирают только первые 24. Последующие получают очередь после нового refresh.",
-      "original_audit_status": "CODE-CONFIRMED",
-      "original_reproduction": "Задать девять будущих сроков с тремя этапами и не открывать приложение до окончания горизонта.",
-      "reproduction": "Подтверждено просмотром исходного пути. События после первых 24 не запланированы; доставка iOS отдельно не проверялась.",
-      "fix_commit": "22c193721c5aba2fba45272e7e7ffb7a7262ef4e",
-      "changed_files": [
-        "App/DriveViews.swift",
-        "App/MaintenanceView.swift",
-        "App/VehicleBackupView.swift",
-        "App/VehicleServicePortal.swift",
-        "Sources/CarGaugeCore/MaintenanceArchive.swift",
-        "Sources/CarGaugeCore/MaintenanceLedger.swift",
-        "Sources/CarGaugeCore/MaintenanceReminderQueue.swift",
-        "Sources/CarGaugeCore/RecoveryArchive.swift",
-        "Sources/CarGaugeCore/TelemetryArchive.swift",
-        "Sources/CarGaugeCore/TripHistoryPages.swift",
-        "Tests/CarGaugeCoreTests/ArchiveRecoveryTests.swift",
-        "Tests/CarGaugeCoreTests/MaintenanceTests.swift"
-      ],
-      "regression_tests": [
-        "MaintenanceReminderQueue, MaintenanceTests.swift"
-      ],
-      "evidence": [
-        {
-          "source": "Выражение future.sorted(...).prefix(24) и точки вызова refresh.",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-db.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Доставка уведомлений зависит от iOS."
-      ],
-      "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Приоритет ближайшего напоминания для каждой работы и явный остаток очереди."
+      "independent_093": {
+        "id": "CG-MAINT-04",
+        "severity": "MEDIUM",
+        "status": "PARTIALLY_FIXED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CODE-CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Часть календарных напоминаний не ставится в очередь надолго.",
+        "original_root_cause": "Из допустимых будущих событий выбирают только первые 24. Последующие получают очередь после нового refresh.",
+        "locations": [
+          "Sources/CarGaugeCore/MaintenanceReminderQueue.swift:19-36",
+          "App/VehicleServicePortal.swift:81-149"
+        ],
+        "evidence": "Статический разбор очереди и Swift test в evidence/tests-debug.log",
+        "result": "Ближайший слот для каждой работы получает приоритет, оставшийся backlog виден. После лимита нет гарантированного обновления без активации/новой записи. Доставка UNUserNotifications требует устройства."
+      },
+      "status": "OPEN",
+      "remaining": "Ближайшее напоминание имеет приоритет. Продвижение очереди после исчерпания горизонта и доставка при закрытом приложении требуют отдельной приёмки."
     },
     {
       "id": "CG-PERF-01",
       "severity": "MEDIUM",
-      "root_cause": "Лимит касается сырых строк одной поездки; второй запрос добавляет расчётные строки без общего лимита. TXT формируется после загрузки телеметрии.",
-      "original_audit_status": "CONFIRMED",
-      "original_reproduction": "На синтетической базе создать 18000 и 30000 кадров по девять PID, запросить три формата.",
-      "reproduction": "Исходный аудитор подтвердил исполнением. 18000 кадров дали 301348 КиБ пикового RSS процесса. 30000 кадров привели к отказу CSV, JSON и TXT из-за лимита телеметрии.",
-      "fix_commit": "65d44fc755174c9697c2c58c75baf6458f03b1c5",
-      "changed_files": [
-        "App/DriveMonitor.swift",
-        "App/DriveViews.swift",
-        "Sources/CarGaugeCore/DiagnosticReport.swift",
-        "Sources/CarGaugeCore/TelemetryArchive.swift",
-        "Sources/CarGaugeCore/TripPlotReduction.swift",
-        "Sources/CarGaugeCore/VehicleReport.swift"
-      ],
-      "regression_tests": [
-        "chartAndReportSnapshotsKeepLiveTripAndBoundPoints, baseline-db.log"
-      ],
-      "evidence": [
-        {
-          "source": "evidence/database-audit.log и закодированная последовательность archivedReadings → экспорт.",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-db.log",
-          "kind": "local_replay_bundle"
-        },
-        {
-          "kind": "comparative_benchmark",
-          "source": "docs/FOUNDATION_PERFORMANCE.md"
-        }
-      ],
-      "remaining_limits": [
-        "Для полной выгрузки используют CSV и архив; ограниченный JSON формируется в памяти."
-      ],
-      "status": "FIXED_PENDING_REVIEW",
-      "remediation": "CSV пишется буфером через отдельный читатель. TXT минует массив сырой телеметрии. JSON ограничен целиком."
+      "independent_093": {
+        "id": "CG-PERF-01",
+        "severity": "MEDIUM",
+        "status": "VERIFIED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Полная материализация отчётов занимает общий актор и тормозит даже простую сводку TXT.",
+        "original_root_cause": "Лимит касается сырых строк одной поездки; второй запрос добавляет расчётные строки без общего лимита. TXT формируется после загрузки телеметрии.",
+        "locations": [
+          "Sources/CarGaugeCore/VehicleReport.swift:215-266",
+          "App/VehicleReportViews.swift:132-145"
+        ],
+        "evidence": "evidence/database-benchmark.log; статический маршрут streaming CSV",
+        "result": "Штатный UI использует отдельный reader, потоковый CSV и TXT без сырых выборок. Data-returning API остаётся у тестов. Длительный читатель WAL и disk-pressure требуют отдельного измерения."
+      },
+      "status": "VERIFIED"
     },
     {
       "id": "CG-PERF-02",
       "severity": "MEDIUM",
-      "root_cause": "Запрос перечисляет все чтения поездки и фильтрует каналы в Swift. SwiftUI повторяет уменьшение и линейный поиск ближайшей точки.",
-      "original_audit_status": "CONFIRMED",
-      "original_reproduction": "Открыть в стенде 30000 кадров по девять параметров.",
-      "reproduction": "Исходный аудитор подтвердил исполнением. Core загрузил 270000 точек за 0,234 с на Linux. Цикл MainActor обработки виден в исходнике, его iOS длительность не измерена.",
-      "fix_commit": "65d44fc755174c9697c2c58c75baf6458f03b1c5",
-      "changed_files": [
-        "App/DriveMonitor.swift",
-        "App/DriveViews.swift",
-        "Sources/CarGaugeCore/DiagnosticReport.swift",
-        "Sources/CarGaugeCore/TelemetryArchive.swift",
-        "Sources/CarGaugeCore/TripPlotReduction.swift",
-        "Sources/CarGaugeCore/VehicleReport.swift"
-      ],
-      "regression_tests": [
-        "chartAndReportSnapshotsKeepLiveTripAndBoundPoints"
-      ],
-      "evidence": [
-        {
-          "source": "evidence/database-audit.log, TelemetryArchive.plot и DriveTripDetail.reducedPlot.",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-db.log",
-          "kind": "local_replay_bundle"
-        },
-        {
-          "kind": "comparative_benchmark",
-          "source": "docs/FOUNDATION_PERFORMANCE.md"
-        }
-      ],
-      "remaining_limits": [
-        "Короткие сегменты могут теряться при очень частых пропусках."
-      ],
-      "status": "FIXED_PENDING_REVIEW",
-      "remediation": "SQL фильтрует каналы, слой данных ограничивает точки с сохранением экстремумов и сегментов."
+      "independent_093": {
+        "id": "CG-PERF-02",
+        "severity": "MEDIUM",
+        "status": "VERIFIED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Графики строятся на полном наборе кадров и уменьшаются уже в UI.",
+        "original_root_cause": "Запрос перечисляет все чтения поездки и фильтрует каналы в Swift. SwiftUI повторяет уменьшение и линейный поиск ближайшей точки.",
+        "locations": [
+          "Sources/CarGaugeCore/TelemetryArchive.swift:325-329,362-420",
+          "Sources/CarGaugeCore/TripPlotReduction.swift:14-38"
+        ],
+        "evidence": "evidence/database-benchmark.log; evidence/tests-debug.log",
+        "result": "На каждый запрошенный график хранится ограниченное количество исходных экстремумов. SQL читает поток с фильтром каналов. Выполняется полный проход кадров на reader, границы сегментов сохраняются для удержанных точек."
+      },
+      "status": "VERIFIED"
     },
     {
       "id": "CG-PERF-03",
       "severity": "MEDIUM",
-      "root_cause": "BEGIN IMMEDIATE включает чтение всех payload и BLOB, даже если меняется одометр или интервал.",
-      "original_audit_status": "CONFIRMED",
-      "original_reproduction": "Набрать тысячи работ и вложения до допустимых 32 МиБ. Изменить настройки или одометр.",
-      "reproduction": "Исходный аудитор подтвердил исполнением. Чтение журнала и сохранение одометра при 3000 записях заняли 97 и 92 мс без вложений, 223 и 218 мс с 32 МиБ BLOB. Это Linux.",
-      "fix_commit": "22c193721c5aba2fba45272e7e7ffb7a7262ef4e",
-      "changed_files": [
-        "App/DriveViews.swift",
-        "App/MaintenanceView.swift",
-        "App/VehicleBackupView.swift",
-        "App/VehicleServicePortal.swift",
-        "Sources/CarGaugeCore/MaintenanceArchive.swift",
-        "Sources/CarGaugeCore/MaintenanceLedger.swift",
-        "Sources/CarGaugeCore/MaintenanceReminderQueue.swift",
-        "Sources/CarGaugeCore/RecoveryArchive.swift",
-        "Sources/CarGaugeCore/TelemetryArchive.swift",
-        "Sources/CarGaugeCore/TripHistoryPages.swift",
-        "Tests/CarGaugeCoreTests/ArchiveRecoveryTests.swift",
-        "Tests/CarGaugeCoreTests/MaintenanceTests.swift"
-      ],
-      "regression_tests": [
-        "DatabaseAudit bench-service, ArchiveRecoveryTests.swift"
-      ],
-      "evidence": [
-        {
-          "source": "evidence/database-audit-expanded.log, строки bench service; полный путь applyMaintenance → readLedger → DriveSQL.data.",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-db.log",
-          "kind": "local_replay_bundle"
-        },
-        {
-          "kind": "comparative_benchmark",
-          "source": "docs/FOUNDATION_PERFORMANCE.md"
-        }
-      ],
-      "remaining_limits": [
-        "Полное чтение архива содержит вложения намеренно."
-      ],
-      "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Списки и запись одометра обходятся без всех BLOB, редактор загружает вложения только выбранной записи."
+      "independent_093": {
+        "id": "CG-PERF-03",
+        "severity": "MEDIUM",
+        "status": "VERIFIED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Любое изменение обслуживания загружает весь журнал с двоичными вложениями.",
+        "original_root_cause": "BEGIN IMMEDIATE включает чтение всех payload и BLOB, даже если меняется одометр или интервал.",
+        "locations": [
+          "Sources/CarGaugeCore/MaintenanceArchive.swift:17-33,97-159",
+          "App/MaintenanceView.swift"
+        ],
+        "evidence": "evidence/database-benchmark.log; evidence/tests-debug.log",
+        "result": "Обычные изменения не декодируют все BLOB, выбранная запись загружает свои вложения. Старые, повреждённые и крупные вложения остаются в свойственных им путях."
+      },
+      "status": "VERIFIED"
     },
     {
       "id": "CG-SEC-01",
       "severity": "MEDIUM",
-      "root_cause": "DiagnosticLocalStore сортирует диагностику по contentModificationDateKey. Валидатор требует список ровно из одного элемента UserDefaults.",
-      "original_audit_status": "CODE-CONFIRMED",
-      "original_reproduction": "Распаковать IPA и сопоставить список категорий с обращением к resourceValues и документацией Apple.",
-      "reproduction": "Подтверждено просмотром исходного пути. Причина CA92.1 покрывает стандартные UserDefaults. NSPrivacyAccessedAPICategoryFileTimestamp отсутствует.",
-      "fix_commit": "68a82580d01199678c94265626fa63209c618854",
-      "changed_files": [
-        "App/DriveMonitor.swift",
-        "App/PrivacyInfo.xcprivacy",
-        "Tests/CarGaugeCoreTests/FoundationArchivePipelineTests.swift",
-        "scripts/validate_project.py"
-      ],
-      "regression_tests": [
-        "validate_project.py, IPA payload validation"
-      ],
-      "evidence": [
-        {
-          "source": "evidence/ipa-inspection.json; Apple Required Reason APIs.",
-          "kind": "original_audit"
-        }
-      ],
-      "remaining_limits": [
-        "Отдельной проверки App Store не было."
-      ],
-      "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Удалён ненужный доступ к датам файлов. Декларированы CA92.1 и E174.1, проверяется манифест."
+      "independent_093": {
+        "id": "CG-SEC-01",
+        "severity": "MEDIUM",
+        "status": "VERIFIED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CODE-CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "В поставляемом манифесте отсутствует основание для доступа к временны́м меткам файлов.",
+        "original_root_cause": "DiagnosticLocalStore сортирует диагностику по contentModificationDateKey. Валидатор требует список ровно из одного элемента UserDefaults.",
+        "locations": [
+          "App/PrivacyInfo.xcprivacy:11-27",
+          "App/DiagnosticLocalStore.swift:30-48"
+        ],
+        "evidence": "evidence/ipa.json; validate_project.py; статический поиск contentModificationDateKey",
+        "result": "Удалено чтение mtime на штатном пути. Добавлены E174.1 для дискового пространства и сохранился CA92.1. Встроенный манифест совпадает с исходным."
+      },
+      "status": "VERIFIED"
     },
     {
       "id": "CG-SEC-02",
       "severity": "MEDIUM",
-      "root_cause": "Каждая операция создаёт уникальный каталог. При смене параметров очищается URL интерфейса. Владельца жизненного цикла файлов нет.",
-      "original_audit_status": "CODE-CONFIRMED",
-      "original_reproduction": "Изучить создание, сброс ссылки, закрытие листа и пути ошибки. На устройстве использовать отчёты с синтетическими данными.",
-      "reproduction": "Подтверждено просмотром исходного пути. Каталог может остаться после закрытия листа, повторной подготовки, ошибки или снятия опции включения приватных полей. Очистка зависит от ОС.",
-      "fix_commit": "7ac22e4d4c34c1cb7e019cfdf7198b77864df0a5",
-      "changed_files": [
-        "App/VehicleBackupView.swift",
-        "Sources/CarGaugeCore/TelemetryArchive.swift",
-        "Sources/CarGaugeCore/VehicleBackupFile.swift"
-      ],
-      "regression_tests": [
-        "TemporaryExportStoreTests.swift"
-      ],
-      "evidence": [
-        {
-          "source": "Прямой вызов createDirectory и отсутствие симметричного удаления на пути публикации.",
-          "kind": "original_audit"
-        }
-      ],
-      "remaining_limits": [
-        "Переданная владельцем копия управляется получателем."
-      ],
+      "independent_093": {
+        "id": "CG-SEC-02",
+        "severity": "MEDIUM",
+        "status": "PARTIALLY_FIXED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CODE-CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Экспорт оставляет локальные копии отчётов и полных SQLite-бэкапов.",
+        "original_root_cause": "Каждая операция создаёт уникальный каталог. При смене параметров очищается URL интерфейса. Владельца жизненного цикла файлов нет.",
+        "locations": [
+          "Sources/CarGaugeCore/TemporaryExportStore.swift:31-101",
+          "App/VehicleReportViews.swift:74-90,120-170",
+          "App/VehicleBackupView.swift:75-81,121-155"
+        ],
+        "evidence": "evidence/tests-debug.log и lifecycle по коду",
+        "result": "В новом пути есть release, TTL, полная защита и очистка. Каталоги предыдущего CarGauge-share-* не управляются новой схемой, restore points/стейджи требуют отдельного удержания и уборки."
+      },
       "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Отчёты и переносимые копии управляются временным хранилищем. Точка возврата хранится отдельно."
+      "stage": "C",
+      "changes_094": "Ротация только восстановительных файлов приложения после новой пригодной точки. Очистка старого staging привязана к формату имени и возрасту. Путь прежних каталогов экспорта существовал в 0.9.3.",
+      "fix_commits": [
+        "d11dd25"
+      ],
+      "regression_test": "backupRestoreRejectsCorruptionAndPreservesDestinationIfInterruptedBeforeCommit"
     },
     {
       "id": "CG-SEC-03",
       "severity": "MEDIUM",
-      "root_cause": "Импорт файла проверяет размер и MIME по расширению. Полная SQLite-копия включает оригинальный BLOB.",
-      "original_audit_status": "CODE-CONFIRMED",
-      "original_reproduction": "Сопоставить Files-импорт и SQLite-бэкап. Для контроля использовать собственную фотографию с известным нейтральным EXIF и синтетический чек.",
-      "reproduction": "Подтверждено просмотром исходного пути. Метаданные оригинала могут уйти при ручном экспорте полной копии. PhotosPicker использует отдельный путь JPEG-перекодирования.",
-      "fix_commit": "65872e7d5b562f68de3e7b00ec34fcdcf21e7a66",
-      "changed_files": [
-        "App/CarGaugeApp.swift",
-        "App/ExportShareController.swift",
-        "App/MaintenanceAttachmentImporter.swift",
-        "App/MaintenanceEditors.swift",
-        "App/MaintenanceRecordEditor.swift",
-        "App/VehicleReportViews.swift",
-        "Sources/CarGaugeCore/TemporaryExportStore.swift",
-        "Tests/CarGaugeCoreTests/TemporaryExportStoreTests.swift",
-        "UITests/AttachmentImportUITests.swift",
-        "docs/ATTACHMENT_AND_EXPORT_PRIVACY.md",
-        "scripts/validate_project.py"
-      ],
-      "regression_tests": [
-        "AttachmentImportUITests, ATTACHMENT_AND_EXPORT_PRIVACY.md"
-      ],
-      "evidence": [
-        {
-          "source": "Поток FileHandle.read → MaintenanceAttachment.data → база и VACUUM INTO.",
-          "kind": "original_audit"
-        }
-      ],
-      "remaining_limits": [
-        "Оригинал PDF может содержать метаданные; полная копия сохраняет оригиналы."
-      ],
-      "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Photos перекодируется без исходного EXIF. Владелец может сохранить оригинал через Files с явным пояснением."
+      "independent_093": {
+        "id": "CG-SEC-03",
+        "severity": "MEDIUM",
+        "status": "VERIFIED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CODE-CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Документ из Files сохраняется в исходных байтах вместе со всеми метаданными.",
+        "original_root_cause": "Импорт файла проверяет размер и MIME по расширению. Полная SQLite-копия включает оригинальный BLOB.",
+        "locations": [
+          "App/MaintenanceAttachmentImporter.swift:12-90",
+          "App/MaintenanceRecordEditor.swift:97-113",
+          "App/VehicleBackupView.swift:61-65"
+        ],
+        "evidence": "Статическое различие нормализованной фотографии и оригинала из Files; evidence/job-141304941317.log",
+        "result": "Фото проходит ImageIO без исходных EXIF, для Files прямо объясняется сохранение оригинала и метаданных. Физическое поведение Photos provider не измерялось."
+      },
+      "status": "VERIFIED"
     },
     {
       "id": "CG-SEC-04",
       "severity": "MEDIUM",
-      "root_cause": "Для архива и WAL/SHM отсутствуют явный класс и назначение backup exclusion. Диагностические JSON имеют отдельную политику полной защиты.",
-      "original_audit_status": "CODE-CONFIRMED",
-      "original_reproduction": "Сопоставить пути Application Support, атрибуты создания, настройки и entitlements IPA. Фактическая доступность требует iPhone.",
-      "reproduction": "Подтверждено просмотром исходного пути. База использует системные значения, JSON защищён completeFileProtection. Характер работы при блокировке различается по хранилищам.",
-      "fix_commit": "7ac22e4d4c34c1cb7e019cfdf7198b77864df0a5",
-      "changed_files": [
-        "App/VehicleBackupView.swift",
-        "Sources/CarGaugeCore/TelemetryArchive.swift",
-        "Sources/CarGaugeCore/VehicleBackupFile.swift"
-      ],
-      "regression_tests": [
-        "VehicleBackupTests.swift, атрибуты SQLite/WAL/SHM"
-      ],
-      "evidence": [
-        {
-          "source": "Статический обзор создания каталогов, базы, SQLite sidecars и опций записи.",
-          "kind": "original_audit"
-        }
-      ],
-      "remaining_limits": [
-        "Блокировка физического iPhone и системный backup требуют приёмки."
-      ],
+      "independent_093": {
+        "id": "CG-SEC-04",
+        "severity": "MEDIUM",
+        "status": "PARTIALLY_FIXED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CODE-CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Данные поездок, вложений и диагностики опираются на политику резервирования и защиты контейнера по умолчанию.",
+        "original_root_cause": "Для архива и WAL/SHM отсутствуют явный класс и назначение backup exclusion. Диагностические JSON имеют отдельную политику полной защиты.",
+        "locations": [
+          "Sources/CarGaugeCore/VehicleBackupFile.swift:158-185",
+          "Sources/CarGaugeCore/TemporaryExportStore.swift:34-49",
+          "App/DiagnosticLocalStore.swift:11-23"
+        ],
+        "evidence": "Статическая карта Data Protection",
+        "result": "Live DB и sidecars получили After First Unlock. Временные выгрузки используют более строгий класс и exclusion. Эксплуатационная БД, отдельный JSON и RestorePoints остаются без явной системной политики backup. Фактический iOS класс не измерялся."
+      },
       "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Явная защита первого разблокирования для БД, отдельная защита временных копий."
+      "stage": "C",
+      "changes_094": "Точки возврата исключены из системного backup. Политика живой базы и ведомого журнала описана отдельно. Фактическая защита на iPhone требует проверки.",
+      "fix_commits": [
+        "d11dd25"
+      ],
+      "regression_test": "Полевой чеклист"
     },
     {
       "id": "CG-TEST-01",
       "severity": "MEDIUM",
-      "root_cause": "Скрипт накатывает схему и записывает PRAGMA user_version=2 заранее. Swift-пакет отдельно проверяет часть миграции.",
-      "original_audit_status": "CODE-CONFIRMED",
-      "original_reproduction": "Проверить команды подготовки, ожидаемую версию и проверяемые таблицы в журнале CI.",
-      "reproduction": "Подтверждено просмотром исходного пути. При штатной установке с v2 подтверждаются одна поездка, одно чтение, одна калибровка, один одометр и настройки.",
-      "fix_commit": "4f57cf906220fb19f2ba59972509fe7274007cec",
-      "changed_files": [
-        ".github/workflows/ci.yml",
-        "project.yml",
-        "scripts/ci-ios.sh",
-        "scripts/ci-upgrade.sh",
-        "scripts/record_build.py"
-      ],
-      "regression_tests": [
-        "ci-upgrade.sh, migrationFromActualV1SchemaPreservesTripsReadingsAndCalibrationAndBacksUpWAL"
-      ],
-      "evidence": [
-        {
-          "source": "evidence/job-141229016618.log, RELEASE Upgrade; scripts/ci-upgrade.sh.",
-          "kind": "original_audit"
-        },
-        {
-          "kind": "release_upgrade",
-          "source": "https://github.com/KralaBotik/CarGauge/actions/runs/46248343150"
-        },
-        {
-          "kind": "release_upgrade",
-          "source": "https://github.com/KralaBotik/CarGauge/actions/runs/46249540447/job/141304941317"
-        }
-      ],
-      "remaining_limits": [
-        "Реальный подписанный контейнер владельца требует приёмки."
-      ],
+      "independent_093": {
+        "id": "CG-TEST-01",
+        "severity": "MEDIUM",
+        "status": "PARTIALLY_FIXED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CODE-CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Сценарий обновления использует искусственно созданный SQLite v2 и не покрывает переход схемы V1 → V2 при обновлении.",
+        "original_root_cause": "Скрипт накатывает схему и записывает PRAGMA user_version=2 заранее. Swift-пакет отдельно проверяет часть миграции.",
+        "locations": [
+          "scripts/ci-upgrade.sh:11-75,104-140",
+          "Tests/CarGaugeCoreTests/ArchiveRecoveryTests.swift"
+        ],
+        "evidence": "evidence/job-141304941317.log и diff fixture",
+        "result": "Старая 0.9.2 действительно запускается и создаёт базу, затем наполняется несколькими SQL-записями. Проверка V1 проводится в Swift. iOS update с широким историческим собственным набором, legacy JSON/вложениями и конечной подписью остаётся открытым."
+      },
       "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Старый Release создаёт реальную БД; туда добавляются известные тестовые записи и затем устанавливается обновление. V1 проверяется отдельно."
+      "stage": "E",
+      "changes_094": "CI обновляет приложение поверх реально запущенного Release 0.9.3. База и контрольные строки проверяются после обновления. Полный подписанный контейнер требует реального iPhone.",
+      "fix_commits": [
+        "ba5ce61"
+      ],
+      "regression_test": "testReleaseUpgradeRetainsPreferences"
     },
     {
       "id": "CG-TEST-02",
       "severity": "MEDIUM",
-      "root_cause": "CLI в основном выводит телеметрию. Тест выбора компонента проверяет исчезновение формы и существование показания до/после. Отчёт GUI проверяется на fixture.",
-      "original_audit_status": "CODE-CONFIRMED",
-      "original_reproduction": "Читать exit-коды CLI и утверждения XCTest, сопоставить с реальными записями и зависимостями.",
-      "reproduction": "Подтверждено просмотром исходного пути. Тест компонента не открывает сохранённую запись повторно и не проверяет счётчик кадров под открытой формой. Симулятор транспорта не выполняет CoreBluetooth.",
-      "fix_commit": "68a82580d01199678c94265626fa63209c618854",
-      "changed_files": [
-        "App/DriveMonitor.swift",
-        "App/PrivacyInfo.xcprivacy",
-        "Tests/CarGaugeCoreTests/FoundationArchivePipelineTests.swift",
-        "scripts/validate_project.py"
-      ],
-      "regression_tests": [
-        "FoundationArchivePipelineTests.swift, AttachmentImportUITests"
-      ],
-      "evidence": [
-        {
-          "source": "Точный CI log и строки тестов. В 0.9.2 заявленный проход конкретного сценария подтверждён.",
-          "kind": "original_audit"
-        },
-        {
-          "kind": "xctest",
-          "source": "https://github.com/KralaBotik/CarGauge/actions/runs/46249559923"
-        },
-        {
-          "kind": "final_xctest",
-          "source": "https://github.com/KralaBotik/CarGauge/actions/runs/46249540447/artifacts/15306617564"
-        }
-      ],
-      "remaining_limits": [
-        "Системная выгрузка приложения и провайдер Photos требуют устройства."
-      ],
+      "independent_093": {
+        "id": "CG-TEST-02",
+        "severity": "MEDIUM",
+        "status": "PARTIALLY_FIXED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CODE-CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "CLI и два важных UI-сценария проверяют ограниченные наблюдаемые признаки.",
+        "original_root_cause": "CLI в основном выводит телеметрию. Тест выбора компонента проверяет исчезновение формы и существование показания до/после. Отчёт GUI проверяется на fixture.",
+        "locations": [
+          "Sources/CarGaugeSimulator/CarGaugeSimulator.swift:6-44",
+          "UITests/DashboardUITests.swift:142-205",
+          "UITests/AttachmentImportUITests.swift"
+        ],
+        "evidence": "evidence/cli-status.tsv; evidence/job-141304941317.log",
+        "result": "Новый тест улучшает проверку сохранённого вложения при потоке. Исходный picker по-прежнему не проверяет счётчик кадров внутри формы и перечитывание того же комментария. CLI по-прежнему слабо проверяет факт наступления ожидаемой ошибки."
+      },
       "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Тест SQLite-блокировки, тесты графика и экспорта, управляемый асинхронный импорт.",
-      "final_refinement": "ca534355b37869838dd4875fe1514947f69fede8"
+      "stage": "E",
+      "changes_094": "CLI требует наблюдения заданной ошибки. XCTest перечитывает комментарий после сохранения в форме. Отдельное измерение частоты кадров непосредственно внутри каждой формы ещё нужно.",
+      "fix_commits": [
+        "ba5ce61"
+      ],
+      "regression_test": "testComponentPickerPreservesAnEditingDraftDuringTelemetry; nine CLI scenarios"
     },
     {
       "id": "CG-TEST-03",
       "severity": "MEDIUM",
-      "root_cause": "У методов нет исполнения в Linux test coverage. Утверждения UI не проверяют сравнение на полном комплекте данных.",
-      "original_audit_status": "CONFIRMED",
-      "original_reproduction": "Запустить две изолированные мутации независимо: допустить одну выборку в сравнении обслуживания и разрешить разные коэффициенты в сравнении расхода.",
-      "reproduction": "Исходный аудитор подтвердил исполнением. Обе мутации пережили полный штатный Linux suite с exit 0. VehicleComparison.swift имеет 0/109 покрытых строк.",
-      "fix_commit": "0cf32b8124e11ba68c33d87ffbae99c93c850621",
-      "changed_files": [
-        "App/DriveViews.swift",
-        "App/MaintenanceEditors.swift",
-        "App/MaintenanceView.swift",
-        "App/VehicleServicePortal.swift",
-        "Sources/CarGaugeCore/FuelDiagnostics.swift",
-        "Sources/CarGaugeCore/FuelEvidenceArchive.swift",
-        "Sources/CarGaugeCore/FuelModel.swift",
-        "Sources/CarGaugeCore/FuelPurchase.swift",
-        "Sources/CarGaugeCore/MaintenanceArchive.swift",
-        "Sources/CarGaugeCore/MaintenanceLedger.swift",
-        "Sources/CarGaugeCore/MaintenanceModels.swift",
-        "Sources/CarGaugeCore/MaintenanceStatistics.swift",
-        "Sources/CarGaugeCore/TelemetryArchive.swift",
-        "Sources/CarGaugeCore/TripRecording.swift",
-        "Sources/CarGaugeCore/VehicleComparison.swift",
-        "Tests/CarGaugeCoreTests/FoundationFuelTests.swift",
-        "Tests/CarGaugeCoreTests/FuelAndHistoryTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleComparisonRealityTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleHealthArchiveTests.swift"
-      ],
-      "regression_tests": [
-        "VehicleComparisonRealityTests.swift, 9 исходных и 3 новых мутации"
-      ],
-      "evidence": [
-        {
-          "source": "evidence/mutation-coverage-results.tsv; evidence/mutations-coverage/; evidence/core-coverage.tsv.",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-mutations.tsv",
-          "kind": "local_replay_bundle"
-        },
-        {
-          "kind": "candidate_mutations",
-          "source": "exact-9e555ec-audit-mutations.tsv"
-        }
-      ],
-      "remaining_limits": [
-        "Проверены выбранные опасные нарушения."
-      ],
-      "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Добавлены проверки выборок до/после работ и сопоставимости расхода. Обе прежние пропущенные мутации обнаруживаются."
+      "independent_093": {
+        "id": "CG-TEST-03",
+        "severity": "MEDIUM",
+        "status": "VERIFIED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Сравнение до/после обслуживания и сопоставимость расхода не защищены от существенных регрессий.",
+        "original_root_cause": "У методов нет исполнения в Linux test coverage. Утверждения UI не проверяют сравнение на полном комплекте данных.",
+        "locations": [
+          "Tests/CarGaugeCoreTests/VehicleComparisonRealityTests.swift",
+          "Sources/CarGaugeCore/VehicleComparison.swift:25-98"
+        ],
+        "evidence": "evidence/mutation-results.tsv",
+        "result": "Обе мутации, выжившие в 0.9.2, теперь дают воспроизводимый провал утверждений на 0.9.3."
+      },
+      "status": "VERIFIED"
     },
     {
       "id": "CG-TRIP-01",
       "severity": "MEDIUM",
-      "root_cause": "Проверка rpm != 0 выполняется для nil, если в кадре есть coolant.",
-      "original_audit_status": "CONFIRMED",
-      "original_reproduction": "Через настоящий объект SQLite сохранить кадр coolant=88 и rpm=nil.",
-      "reproduction": "Исходный аудитор подтвердил исполнением. Текущая поездка с 0 с работы двигателя. Обрыв сохраняет отдельную строку истории.",
-      "fix_commit": "0cf32b8124e11ba68c33d87ffbae99c93c850621",
-      "changed_files": [
-        "App/DriveViews.swift",
-        "App/MaintenanceEditors.swift",
-        "App/MaintenanceView.swift",
-        "App/VehicleServicePortal.swift",
-        "Sources/CarGaugeCore/FuelDiagnostics.swift",
-        "Sources/CarGaugeCore/FuelEvidenceArchive.swift",
-        "Sources/CarGaugeCore/FuelModel.swift",
-        "Sources/CarGaugeCore/FuelPurchase.swift",
-        "Sources/CarGaugeCore/MaintenanceArchive.swift",
-        "Sources/CarGaugeCore/MaintenanceLedger.swift",
-        "Sources/CarGaugeCore/MaintenanceModels.swift",
-        "Sources/CarGaugeCore/MaintenanceStatistics.swift",
-        "Sources/CarGaugeCore/TelemetryArchive.swift",
-        "Sources/CarGaugeCore/TripRecording.swift",
-        "Sources/CarGaugeCore/VehicleComparison.swift",
-        "Tests/CarGaugeCoreTests/FoundationFuelTests.swift",
-        "Tests/CarGaugeCoreTests/FuelAndHistoryTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleComparisonRealityTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleHealthArchiveTests.swift"
-      ],
-      "regression_tests": [
-        "FoundationFuelTests.swift, replay"
-      ],
-      "evidence": [
-        {
-          "source": "repro/fuel/AuditProbe.swift, evidence/fuel/replay-verified.log",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-fuel.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Неизвестная работа двигателя остаётся отделена."
-      ],
-      "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Поездка начинается при положительных свежих RPM."
+      "independent_093": {
+        "id": "CG-TRIP-01",
+        "severity": "MEDIUM",
+        "status": "VERIFIED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Единичная температура создаёт текущую поездку без подтверждения работы двигателя.",
+        "original_root_cause": "Проверка rpm != 0 выполняется для nil, если в кадре есть coolant.",
+        "locations": [
+          "Sources/CarGaugeCore/TelemetryArchive.swift:193-257",
+          "App/DriveMonitor.swift:238-272"
+        ],
+        "evidence": "evidence/core-reaudit-expanded.log",
+        "result": "Кадр ОЖ при неизвестных RPM возвращает nil tripID и сохраняется вне поездки. Для старта требуются положительные RPM."
+      },
+      "status": "VERIFIED"
     },
     {
       "id": "CG-TRIP-02",
       "severity": "MEDIUM",
-      "root_cause": "Монотонные итоги и календарные метки пишутся независимо. wall_clock_change исключает весь trip из агрегата обслуживания.",
-      "original_audit_status": "CONFIRMED",
-      "original_reproduction": "Два кадра t=10/12 с и UTC +10/+5 с при постоянных положительных RPM и скорости.",
-      "reproduction": "Исходный аудитор подтвердил исполнением. В истории 2 с работы и перевёрнутые даты, в обслуживании наблюдаемое время неизвестно.",
-      "fix_commit": "0cf32b8124e11ba68c33d87ffbae99c93c850621",
-      "changed_files": [
-        "App/DriveViews.swift",
-        "App/MaintenanceEditors.swift",
-        "App/MaintenanceView.swift",
-        "App/VehicleServicePortal.swift",
-        "Sources/CarGaugeCore/FuelDiagnostics.swift",
-        "Sources/CarGaugeCore/FuelEvidenceArchive.swift",
-        "Sources/CarGaugeCore/FuelModel.swift",
-        "Sources/CarGaugeCore/FuelPurchase.swift",
-        "Sources/CarGaugeCore/MaintenanceArchive.swift",
-        "Sources/CarGaugeCore/MaintenanceLedger.swift",
-        "Sources/CarGaugeCore/MaintenanceModels.swift",
-        "Sources/CarGaugeCore/MaintenanceStatistics.swift",
-        "Sources/CarGaugeCore/TelemetryArchive.swift",
-        "Sources/CarGaugeCore/TripRecording.swift",
-        "Sources/CarGaugeCore/VehicleComparison.swift",
-        "Tests/CarGaugeCoreTests/FoundationFuelTests.swift",
-        "Tests/CarGaugeCoreTests/FuelAndHistoryTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleComparisonRealityTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleHealthArchiveTests.swift"
-      ],
-      "regression_tests": [
-        "FoundationFuelTests.swift, replay"
-      ],
-      "evidence": [
-        {
-          "source": "repro/fuel/AuditProbe.swift, evidence/fuel/replay-verified.log",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-fuel.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Для привязки к обслуживанию требуется корректная дата."
-      ],
+      "independent_093": {
+        "id": "CG-TRIP-02",
+        "severity": "MEDIUM",
+        "status": "PARTIALLY_FIXED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Перевод часов назад даёт конец поездки раньше начала, а обслуживание исключает поездку из пробега и моточасов.",
+        "original_root_cause": "Монотонные итоги и календарные метки пишутся независимо. wall_clock_change исключает весь trip из агрегата обслуживания.",
+        "locations": [
+          "Sources/CarGaugeCore/TelemetryArchive.swift:205-222,331-357",
+          "Sources/CarGaugeCore/MaintenanceArchive.swift:182-238"
+        ],
+        "evidence": "evidence/core-reaudit-expanded.log",
+        "result": "Монотонные счётчики сохраняются отдельно, 2 с после перевода отмечены как без даты. В записанной поездке lastObservation по-прежнему раньше startedAt. Не все внешние форматы и хронологические поля получают причину."
+      },
       "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Монотонные итоги при сбое часов хранятся отдельно от календарных."
+      "stage": "D",
+      "changes_094": "Контроль календаря фиксирует последнюю доверенную дату и не переносит дату окончания за дату начала при скачке часов.",
+      "fix_commits": [
+        "628d427"
+      ],
+      "regression_test": "monotonic usage and calendar discontinuity tests"
     },
     {
       "id": "CG-BLE-08",
       "severity": "LOW",
-      "root_cause": "Перевод status объединяет open loop из-за неисправности и closed loop с неисправностью кислородного датчика в одну ветку. Оценка топлива отдельно отбрасывает оба состояния.",
-      "original_audit_status": "CODE-CONFIRMED",
-      "original_reproduction": "Сверить видимые подписи для штатных кадров со статусами 08 и 10 с таблицей B3 SAE J1979.",
-      "reproduction": "Подтверждено просмотром исходного пути. Пользователь не видит вид контура и факт неисправности в подписи состояния. Другие статусы, например 04, имеют собственную подпись.",
-      "fix_commit": "364d9979f72462dbc975bffcc3dad839c439667d",
-      "changed_files": [
-        "App/DashboardModel.swift",
-        "App/DashboardView.swift",
-        "App/DiagnosticLocalStore.swift",
-        "App/DriveMonitor.swift",
-        "App/DriveViews.swift",
-        "App/GaugeDiagnosticSurveyView.swift",
-        "App/GaugeSecondaryViews.swift",
-        "App/VehicleHealthMonitor.swift",
-        "App/VehicleHealthViews.swift",
-        "Sources/CarGaugeCore/DiagnosticReport.swift",
-        "Sources/CarGaugeCore/DiagnosticSurvey.swift",
-        "Sources/CarGaugeCore/DriveSignal.swift",
-        "Sources/CarGaugeCore/ELM327Client.swift",
-        "Sources/CarGaugeCore/MonitoringEngine.swift",
-        "Sources/CarGaugeCore/MonitoringEvaluation.swift",
-        "Sources/CarGaugeCore/VehicleData.swift",
-        "Sources/CarGaugeCore/VehicleHealthArchive.swift",
-        "Tests/CarGaugeCoreTests/DiagnosticSurveyTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleDataTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleHealthArchiveTests.swift"
-      ],
-      "regression_tests": [
-        "Сверка ветвей fuelSystemStatus"
-      ],
-      "evidence": [
-        {
-          "source": "App/DriveViews.swift:54 и SAE J1979:2002, таблица B3, https://law.resource.org/pub/us/cfr/ibr/005/sae.j1979.2002.pdf.",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-ble.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Отдельная UI-проверка двух топливных систем не проводилась."
-      ],
-      "status": "FIXED_PENDING_REVIEW",
-      "remediation": "08 и 10 получили разные подписи неисправности."
+      "independent_093": {
+        "id": "CG-BLE-08",
+        "severity": "LOW",
+        "status": "VERIFIED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CODE-CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Два разных состояния неисправности топливного регулирования 08 и 10 отображаются одним текстом «Ограниченный режим».",
+        "original_root_cause": "Перевод status объединяет open loop из-за неисправности и closed loop с неисправностью кислородного датчика в одну ветку. Оценка топлива отдельно отбрасывает оба состояния.",
+        "locations": [
+          "App/DriveViews.swift:43-62"
+        ],
+        "evidence": "Сверка веток switch и исходной проблемы",
+        "result": "Два кода отображаются разными понятными текстами, а два топливных контура показываются отдельно."
+      },
+      "status": "VERIFIED"
     },
     {
       "id": "CG-BLE-09",
       "severity": "LOW",
-      "root_cause": "Ветви airFlow и maximumAirFlow безусловно возвращают nil. По SAE J1979-DA масштаб 0110 по умолчанию 0,01 г/с на отсчёт применим при отсутствии поддержки 0150 у того же ЭБУ или нулевом A PID 0150. При ненулевом A действительно требуется связать ответы от одного ЭБУ.",
-      "original_audit_status": "CONFIRMED",
-      "original_reproduction": "Запустить repro/run-ble-audit.sh. Полезная нагрузка 03 E8 на 0110 представляет 10 г/с при стандартном масштабе. По отдельности проверить сценарий с неподдерживаемым 0150 и с ответом 0150, у которого A равен нулю.",
-      "reproduction": "Исходный аудитор подтвердил исполнением. Диагностическое измерение сохраняет байты с nil вместо 10 г/с, UI показывает «Масштаб не подтверждён». Указанные карты целевого автомобиля не объявляют этот PID.",
-      "fix_commit": null,
-      "changed_files": [],
-      "regression_tests": [],
-      "evidence": [
-        {
-          "source": "evidence/ble-audit.log, строка diagnostic MAF; SAE J1979-DA:2011, определения PID 10 и PID 50, https://saemobilus.sae.org/standards/j1979da_201110-j1979-da-digital-annex-e-e-diagnostic-test-modes.",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-ble.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "0110 не заявлен целевым ЭБУ. Масштаб 0110/0150 требует привязки к одному доказанному ответчику; безопасный профиль оставляет значение неизвестным."
-      ],
-      "status": "BLOCKED_HARDWARE",
-      "remediation": "0110 не заявлен целевым ЭБУ. Масштаб 0110/0150 требует привязки к одному доказанному ответчику; безопасный профиль оставляет значение неизвестным."
+      "independent_093": {
+        "id": "CG-BLE-09",
+        "severity": "LOW",
+        "status": "BLOCKED_HARDWARE",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CONFIRMED",
+        "developer_status": "BLOCKED_HARDWARE",
+        "original_issue": "Значение стандартного MAF из 0110 остаётся недекодированным при получении валидного ответа.",
+        "original_root_cause": "Ветви airFlow и maximumAirFlow безусловно возвращают nil. По SAE J1979-DA масштаб 0110 по умолчанию 0,01 г/с на отсчёт применим при отсутствии поддержки 0150 у того же ЭБУ или нулевом A PID 0150. При ненулевом A действительно требуется связать ответы от одного ЭБУ.",
+        "locations": [
+          "Sources/CarGaugeCore/DiagnosticReport.swift:22-73",
+          "docs/SCANNER_CAPABILITIES.md"
+        ],
+        "evidence": "evidence/ble-reaudit.log",
+        "result": "MAF у целевой карты не заявлен. Даже одиночный лабораторный 0110 остаётся сырыми байтами. Надёжная связь масштаба 0110/0150 и ответчика требует оборудования и документации."
+      },
+      "status": "BLOCKED_HARDWARE"
     },
     {
       "id": "CG-BUILD-03",
       "severity": "LOW",
-      "root_cause": "Публикуются IPA и простой checksum. В манифесте сборки нет commit SHA и независимой подписи происхождения.",
-      "original_audit_status": "CODE-CONFIRMED",
-      "original_reproduction": "Сверить метаданные Run/Artifact, SHA в checkout и публикуемые файлы.",
-      "reproduction": "Подтверждено просмотром исходного пути. Внутри GitHub цепочка идентифицирована. При пересылке одного IPA связь с SHA пропадает, а срок выдачи 14 дней.",
-      "fix_commit": "4f57cf906220fb19f2ba59972509fe7274007cec",
-      "changed_files": [
-        ".github/workflows/ci.yml",
-        "project.yml",
-        "scripts/ci-ios.sh",
-        "scripts/ci-upgrade.sh",
-        "scripts/record_build.py"
-      ],
-      "regression_tests": [
-        "record_build.py, gh attestation verify"
-      ],
-      "evidence": [
-        {
-          "source": "evidence/github-run.json; evidence/github-artifact.json; evidence/ipa-inspection.json; workflow; запрос artifact attestation вернул HTTP 404.",
-          "kind": "original_audit"
-        },
-        {
-          "kind": "verified_github_attestations",
-          "source": "https://github.com/KralaBotik/CarGauge/attestations"
-        }
-      ],
-      "remaining_limits": [
-        "Происхождение и подпись установки проверяются отдельно."
-      ],
-      "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Манифест SHA и аттестация происхождения для IPA."
+      "independent_093": {
+        "id": "CG-BUILD-03",
+        "severity": "LOW",
+        "status": "VERIFIED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CODE-CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Артефакт не сопровождается проверяемым утверждением о происхождении вне GitHub Actions.",
+        "original_root_cause": "Публикуются IPA и простой checksum. В манифесте сборки нет commit SHA и независимой подписи происхождения.",
+        "locations": [
+          ".github/workflows/ci.yml:109-128",
+          "scripts/record_build.py"
+        ],
+        "evidence": "evidence/attestation-verified.json; evidence/published/ios.Xo5P4A/CarGauge-build.json",
+        "result": "Верификатор GitHub проверил Sigstore-аттестацию для скачанного IPA и репозитория. Hash и checkout согласованы."
+      },
+      "status": "VERIFIED"
     },
     {
       "id": "CG-DB-07",
       "severity": "LOW",
-      "root_cause": "Связь по record поддерживается кодом без внешнего ключа. Текущие команды записи и удаления используют транзакцию.",
-      "original_audit_status": "CODE-CONFIRMED",
-      "original_reproduction": "В тестовой копии смоделировать миграцию, перенёсшую вложение без родителя.",
-      "reproduction": "Подтверждено просмотром исходного пути. BLOB остаётся скрыт, а проверка внешних ключей такую запись не замечает.",
-      "fix_commit": "22c193721c5aba2fba45272e7e7ffb7a7262ef4e",
-      "changed_files": [
-        "App/DriveViews.swift",
-        "App/MaintenanceView.swift",
-        "App/VehicleBackupView.swift",
-        "App/VehicleServicePortal.swift",
-        "Sources/CarGaugeCore/MaintenanceArchive.swift",
-        "Sources/CarGaugeCore/MaintenanceLedger.swift",
-        "Sources/CarGaugeCore/MaintenanceReminderQueue.swift",
-        "Sources/CarGaugeCore/RecoveryArchive.swift",
-        "Sources/CarGaugeCore/TelemetryArchive.swift",
-        "Sources/CarGaugeCore/TripHistoryPages.swift",
-        "Tests/CarGaugeCoreTests/ArchiveRecoveryTests.swift",
-        "Tests/CarGaugeCoreTests/MaintenanceTests.swift"
-      ],
-      "regression_tests": [
-        "ArchiveRecoveryTests.swift"
-      ],
-      "evidence": [
-        {
-          "source": "DDL maintenance_attachment и присоединение BLOB по известному ID в readLedger.",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-db.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Старые сироты могут требовать ручного извлечения."
-      ],
-      "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Родитель вложения контролируется составным FK, старые сироты сохраняются в восстановительном разделе."
+      "independent_093": {
+        "id": "CG-DB-07",
+        "severity": "LOW",
+        "status": "VERIFIED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CODE-CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "SQLite не контролирует существование родительской записи обслуживания для вложения.",
+        "original_root_cause": "Связь по record поддерживается кодом без внешнего ключа. Текущие команды записи и удаления используют транзакцию.",
+        "locations": [
+          "Sources/CarGaugeCore/RecoveryArchive.swift:11-39",
+          "Sources/CarGaugeCore/MaintenanceArchive.swift:33-85"
+        ],
+        "evidence": "evidence/tests-debug.log; статическая проверка FK таблицы вложений",
+        "result": "Составной FK ограничивает родителя kind/id, сироты из legacy перенесены в recovery. При включённом foreign_keys новые сироты отклоняются."
+      },
+      "status": "VERIFIED"
     },
     {
       "id": "CG-DB-08",
       "severity": "LOW",
-      "root_cause": "Отсутствующий trip ID и пустая выборка latest не проверяются до кодирования.",
-      "original_audit_status": "CODE-CONFIRMED",
-      "original_reproduction": "Подготовить последнюю поездку на новой базе или запросить несуществующий ID.",
-      "reproduction": "Подтверждено просмотром исходного пути. CSV содержит заголовок без строк, JSON содержит scope trip и пустые массивы. Файлом можно поделиться.",
-      "fix_commit": "4b31c0b6aaa61fae87026a55f7fb28195b384aba",
-      "changed_files": [
-        "App/DashboardModel.swift",
-        "Sources/CarGaugeCore/ELM327Client.swift",
-        "Sources/CarGaugeCore/VehicleReport.swift",
-        "Tests/CarGaugeCoreTests/CoreTests.swift"
-      ],
-      "regression_tests": [
-        "chartAndReportSnapshotsKeepLiveTripAndBoundPoints"
-      ],
-      "evidence": [
-        {
-          "source": "Ветка .trip(nil) и отсутствие guard перед возвратом форматов.",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-db.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Проверено через Core API."
-      ],
-      "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Запрос экспорта отсутствующей поездки возвращает ошибку."
+      "independent_093": {
+        "id": "CG-DB-08",
+        "severity": "LOW",
+        "status": "VERIFIED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CODE-CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Экспорт поездки на пустой базе успешно формирует пустой документ.",
+        "original_root_cause": "Отсутствующий trip ID и пустая выборка latest не проверяются до кодирования.",
+        "locations": [
+          "Sources/CarGaugeCore/VehicleReport.swift"
+        ],
+        "evidence": "evidence/tests-debug.log; ветка выборки trip scope",
+        "result": "Пустой либо отсутствующий trip экспорт возвращает ошибку до публикации. Swift проверяет штатный путь."
+      },
+      "status": "VERIFIED"
     },
     {
       "id": "CG-DIAG-04",
       "severity": "LOW",
-      "root_cause": "Контекст замораживает 011F и ambient на первом положительном RPM. Флаг explicitStart существует на границе одного кадра.",
-      "original_audit_status": "CODE-CONFIRMED",
-      "original_reproduction": "Наблюдать нулевые RPM, запуск до первого принятого 011F/0146, затем получить оба.",
-      "reproduction": "Подтверждено просмотром исходного пути. witnessed остаётся false без раннего 011F либо ambient остаётся nil до следующего запуска.",
-      "fix_commit": "364d9979f72462dbc975bffcc3dad839c439667d",
-      "changed_files": [
-        "App/DashboardModel.swift",
-        "App/DashboardView.swift",
-        "App/DiagnosticLocalStore.swift",
-        "App/DriveMonitor.swift",
-        "App/DriveViews.swift",
-        "App/GaugeDiagnosticSurveyView.swift",
-        "App/GaugeSecondaryViews.swift",
-        "App/VehicleHealthMonitor.swift",
-        "App/VehicleHealthViews.swift",
-        "Sources/CarGaugeCore/DiagnosticReport.swift",
-        "Sources/CarGaugeCore/DiagnosticSurvey.swift",
-        "Sources/CarGaugeCore/DriveSignal.swift",
-        "Sources/CarGaugeCore/ELM327Client.swift",
-        "Sources/CarGaugeCore/MonitoringEngine.swift",
-        "Sources/CarGaugeCore/MonitoringEvaluation.swift",
-        "Sources/CarGaugeCore/VehicleData.swift",
-        "Sources/CarGaugeCore/VehicleHealthArchive.swift",
-        "Tests/CarGaugeCoreTests/DiagnosticSurveyTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleDataTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleHealthArchiveTests.swift"
-      ],
-      "regression_tests": [
-        "monitoringDoesNotTreatALateConnectionAsObservedColdStart"
-      ],
-      "evidence": [
-        {
-          "source": "Порядок VehicleHealthMonitor.evaluate → MonitoringEngine.updateRun.",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-fuel.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Экспериментальное наблюдение прогрева требует машины."
-      ],
-      "status": "FIXED_PENDING_REVIEW",
-      "remediation": "011F и воздух допускаются в коротком окне подтверждения наблюдавшегося старта."
+      "independent_093": {
+        "id": "CG-DIAG-04",
+        "severity": "LOW",
+        "status": "VERIFIED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CODE-CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Наблюдавшийся запуск может остаться неизвестным для экспериментального правила прогрева.",
+        "original_root_cause": "Контекст замораживает 011F и ambient на первом положительном RPM. Флаг explicitStart существует на границе одного кадра.",
+        "locations": [
+          "Sources/CarGaugeCore/MonitoringEngine.swift",
+          "Sources/CarGaugeCore/MonitoringEvaluation.swift",
+          "App/VehicleHealthMonitor.swift:107-132"
+        ],
+        "evidence": "evidence/tests-debug.log; статический переход старта",
+        "result": "Окно контекста позволяет добавить 011F/воздух после подтверждённого запуска. Отсутствие подтверждённого нуля или пропуск длительного опроса сохраняют неизвестность, как и требуется."
+      },
+      "status": "VERIFIED"
     },
     {
       "id": "CG-PERF-04",
       "severity": "LOW",
-      "root_cause": "База хранит каждый записанный кадр и сырые значения, а UI сообщает только размер.",
-      "original_audit_status": "CONFIRMED",
-      "original_reproduction": "Наполнить синтетическую базу 18000 и 30000 кадрами по девять чтений.",
-      "reproduction": "Исходный аудитор подтвердил исполнением. До добавления коротких поездок файлы занимали 11,13 МБ и 15,65 МБ соответственно. Освобождение истории в интерфейсе отсутствует.",
-      "fix_commit": null,
-      "changed_files": [],
-      "regression_tests": [],
-      "evidence": [
-        {
-          "source": "evidence/database-audit.log и DriveSettingsSection.",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-db.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Есть контроль размера, preflight свободного места и границы памяти экспорта. Настраиваемая политика удержания и компрессии отложена до защиты от потери истории и измерения на реальной накопленной базе."
-      ],
+      "independent_093": {
+        "id": "CG-PERF-04",
+        "severity": "LOW",
+        "status": "DEFERRED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CONFIRMED",
+        "developer_status": "DEFERRED_WITH_REASON",
+        "original_issue": "Телеметрия накапливается без пользовательской политики удержания.",
+        "original_root_cause": "База хранит каждый записанный кадр и сырые значения, а UI сообщает только размер.",
+        "locations": [
+          "Sources/CarGaugeCore/TelemetryArchive.swift:171-190,424-431",
+          "docs/FOUNDATION_093.md"
+        ],
+        "evidence": "Анализ роста старого и нового benchmark",
+        "result": "Ограничена подготовка экспорта и показан объём. Retention пока отсутствует. Отложить удаление обоснованно до проверенного восстановления и длительного измерения, но не считать риск устранённым."
+      },
       "status": "DEFERRED_WITH_REASON",
-      "remediation": "Есть контроль размера, preflight свободного места и границы памяти экспорта. Настраиваемая политика удержания и компрессии отложена до защиты от потери истории и измерения на реальной накопленной базе."
+      "remaining": "Независимо отложено в 0.9.3 до выбора владельцем правил хранения истории."
     },
     {
       "id": "CG-SEC-05",
       "severity": "LOW",
-      "root_cause": "Флаг фильтрует пользовательские заметки, идентификацию и полный ELM-текст. Отдельные сериализаторы продолжают включать hex/байты диагностики.",
-      "original_audit_status": "CODE-CONFIRMED",
-      "original_reproduction": "Статически сравнить флаг и поля JSON/CSV по scope.",
-      "reproduction": "Подтверждено просмотром исходного пути. Скрыты adapterName, adapterIdentification и assembled rawResponse. Массивы байтов измерений и pid_bytes_hex остаются.",
-      "fix_commit": "65d44fc755174c9697c2c58c75baf6458f03b1c5",
-      "changed_files": [
-        "App/DriveMonitor.swift",
-        "App/DriveViews.swift",
-        "Sources/CarGaugeCore/DiagnosticReport.swift",
-        "Sources/CarGaugeCore/TelemetryArchive.swift",
-        "Sources/CarGaugeCore/TripPlotReduction.swift",
-        "Sources/CarGaugeCore/VehicleReport.swift"
-      ],
-      "regression_tests": [
-        "chartAndReportSnapshotsKeepLiveTripAndBoundPoints, DiagnosticSurveyTests.swift"
-      ],
-      "evidence": [
-        {
-          "source": "VehicleReport.swift и DiagnosticReport.swift, UI переключателя.",
-          "kind": "original_audit"
-        }
-      ],
-      "remaining_limits": [
-        "Отчёт содержит структурированные режимы двигателя для анализа."
-      ],
-      "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Обычный экспорт исключает исходные PID-байты и приватный текст. Топливный журнал отдельный."
+      "independent_093": {
+        "id": "CG-SEC-05",
+        "severity": "LOW",
+        "status": "VERIFIED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CODE-CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Режим без приватных полей сохраняет сырые PID-байты, а топливный журнал имеет самостоятельный набор полей.",
+        "original_root_cause": "Флаг фильтрует пользовательские заметки, идентификацию и полный ELM-текст. Отдельные сериализаторы продолжают включать hex/байты диагностики.",
+        "locations": [
+          "Sources/CarGaugeCore/VehicleReport.swift:72-102,223-266",
+          "App/VehicleReportViews.swift:132-145"
+        ],
+        "evidence": "Статическая проверка JSON/CSV и тесты evidence/tests-debug.log",
+        "result": "Обычный экспорт убирает raw PID/responses и приватный текст. Отдельный топливный журнал раскрывается отдельным действием. Полный backup принципиально иной формат с явным подтверждением."
+      },
+      "status": "VERIFIED"
     },
     {
       "id": "CG-TRIP-03",
       "severity": "LOW",
-      "root_cause": "Любое падение 011F считается reset, граничные кадры без RPM не всегда дают разделение.",
-      "original_audit_status": "CONFIRMED",
-      "original_reproduction": "65530→65535→2 с при 900 RPM и отдельно 14-секундный пропуск при двух положительных концах.",
-      "reproduction": "Исходный аудитор подтвердил исполнением. Первая последовательность — runtime reset. Вторая сохранилась в одной поездке с 5 с подтверждённой работы на протяжении 24 с.",
-      "fix_commit": "0cf32b8124e11ba68c33d87ffbae99c93c850621",
-      "changed_files": [
-        "App/DriveViews.swift",
-        "App/MaintenanceEditors.swift",
-        "App/MaintenanceView.swift",
-        "App/VehicleServicePortal.swift",
-        "Sources/CarGaugeCore/FuelDiagnostics.swift",
-        "Sources/CarGaugeCore/FuelEvidenceArchive.swift",
-        "Sources/CarGaugeCore/FuelModel.swift",
-        "Sources/CarGaugeCore/FuelPurchase.swift",
-        "Sources/CarGaugeCore/MaintenanceArchive.swift",
-        "Sources/CarGaugeCore/MaintenanceLedger.swift",
-        "Sources/CarGaugeCore/MaintenanceModels.swift",
-        "Sources/CarGaugeCore/MaintenanceStatistics.swift",
-        "Sources/CarGaugeCore/TelemetryArchive.swift",
-        "Sources/CarGaugeCore/TripRecording.swift",
-        "Sources/CarGaugeCore/VehicleComparison.swift",
-        "Tests/CarGaugeCoreTests/FoundationFuelTests.swift",
-        "Tests/CarGaugeCoreTests/FuelAndHistoryTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleComparisonRealityTests.swift",
-        "Tests/CarGaugeCoreTests/VehicleHealthArchiveTests.swift"
-      ],
-      "regression_tests": [
-        "FoundationFuelTests.swift, replay"
-      ],
-      "evidence": [
-        {
-          "source": "repro/fuel/AuditProbe.swift, evidence/fuel/replay-verified.log",
-          "kind": "original_audit"
-        },
-        {
-          "file": "baseline-fuel.log",
-          "kind": "local_replay_bundle"
-        }
-      ],
-      "remaining_limits": [
-        "Проверка на автозапуске остаётся."
-      ],
+      "independent_093": {
+        "id": "CG-TRIP-03",
+        "severity": "LOW",
+        "status": "PARTIALLY_FIXED",
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8",
+        "source_status": "CONFIRMED",
+        "developer_status": "FIXED_PENDING_REVIEW",
+        "original_issue": "Падение 011F делит поездку при положительных RPM. Разрыв без наблюдённого сброса остаётся в одной поездке.",
+        "original_root_cause": "Любое падение 011F считается reset, граничные кадры без RPM не всегда дают разделение.",
+        "locations": [
+          "Sources/CarGaugeCore/FuelModel.swift:197-246",
+          "App/DriveMonitor.swift:118-129,241-244"
+        ],
+        "evidence": "evidence/tests-debug.log; статический переход при переподключении",
+        "result": "Падение требует дополнительной последовательности, насыщение само не делит. Новый линк сбрасывает EngineStartTracker, поэтому при отсутствии наблюдений на границе перезапуска по-прежнему возможна объединенная история с разрывом."
+      },
       "status": "FIXED_PENDING_REVIEW",
-      "remediation": "Рестарт после спада 011F требует согласованного подтверждения. Насыщение не делит поездку автоматически."
+      "stage": "D",
+      "changes_094": "Тот же адаптер и владелец сеанса сохраняют предыдущий счётчик только для сравнения. Запись не подтверждает работу в пропуске. Смена адаптера обнуляет контекст.",
+      "fix_commits": [
+        "628d427"
+      ],
+      "regression_test": "EngineStartTracker scenarios"
+    },
+    {
+      "id": "093-FUEL-01",
+      "severity": "HIGH",
+      "independent_093": {
+        "id": "093-FUEL-01",
+        "severity": "HIGH",
+        "status": "CONFIRMED",
+        "description": "Калибровка отклоняет штатное завершение поездки при полном покрытии подтверждённой работы двигателя.",
+        "root_cause": "Интеграл требует положительных RPM на обоих концах. Знаменатель калибровки включает время первого нуля и требует точного равенства.",
+        "reproduction": "Записать 11 положительных кадров с пригодным расходом и два нулевых. Повторить с end() на последнем положительном кадре.",
+        "actual": "UI 100%, калибровка 10/11 с и coverage. При прямом end() коэффициент 1 применяется.",
+        "expected": "Отделить наблюдаемую работу от неразрешённого интервала двигательной остановки и согласовать знаменатели.",
+        "impact": "Обычный останов блокирует обучение даже на идеальном остальном сигнале.",
+        "evidence": "repro/CoreReaudit.swift, evidence/core-reaudit-expanded.log",
+        "remediation": "Выделить интервал неопределённой границы, объяснить решение владельцу и измерять границу с допустимым бюджетом неопределённости.",
+        "regression_test": "Тест старта, двух нулей, холодного пропуска и реальной логики заправок. Сверить UI, audit trail и решение.",
+        "locations": [
+          "Sources/CarGaugeCore/TripRecording.swift:41-52",
+          "Sources/CarGaugeCore/TelemetryArchive.swift:201-222,588-609"
+        ],
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8"
+      },
+      "status": "FIXED_PENDING_REVIEW",
+      "stage": "B",
+      "changes_094": "Остановка по двум нулевым RPM сохраняет раздельные знаменатели и причину отказа на границе.",
+      "fix_commits": [
+        "7b965fa"
+      ],
+      "regression_test": "stoppedTripReportsUnobservedBoundaryAndExplainsCalibrationRejection"
+    },
+    {
+      "id": "093-FUEL-02",
+      "severity": "HIGH",
+      "independent_093": {
+        "id": "093-FUEL-02",
+        "severity": "HIGH",
+        "status": "CONFIRMED",
+        "description": "Второй кадр после смены режима принимает MAP предыдущего режима.",
+        "root_cause": "changedMode сравнивает соседние снимки и не хранит время последнего перехода как границу для MAP/RPM.",
+        "reproduction": "Подать open loop, затем closed loop с новым RPM и старым MAP, затем ещё один кадр со старым MAP.",
+        "actual": "Первый кадр отклонён, второй даёт 8,5806 л/ч. С измеренным MAP в состоянии closed loop 2,9252 л/ч.",
+        "expected": "Ждать согласованных измерений после перехода.",
+        "impact": "Переходы после пуска, разрыва или изменения нагрузки могут давать систематически завышенную оценку.",
+        "evidence": "repro/CoreReaudit.swift, evidence/core-reaudit-expanded.log",
+        "remediation": "Хранить поколение режима. Проверять времена основных входов и lambda относительно границы.",
+        "regression_test": "Серия из нескольких кадров open→closed и closed→open с задержками и выпадением MAP.",
+        "locations": [
+          "Sources/CarGaugeCore/FuelModel.swift:95-129",
+          "App/DriveMonitor.swift:238-250"
+        ],
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8"
+      },
+      "status": "FIXED_PENDING_REVIEW",
+      "stage": "B",
+      "changes_094": "Граница перехода входит в состояние сессии и provenance топлива. Интеграл запрещён через несовпадающие поколения.",
+      "fix_commits": [
+        "7b965fa"
+      ],
+      "regression_test": "loopTransitionRejectsOldInputsOverSeveralFrames"
+    },
+    {
+      "id": "093-FUEL-03",
+      "severity": "MEDIUM",
+      "independent_093": {
+        "id": "093-FUEL-03",
+        "severity": "MEDIUM",
+        "status": "CONFIRMED",
+        "description": "100% покрытия может относиться к малой доле отображённой поездки.",
+        "root_cause": "Периоды без валидных пар RPM исключаются из observedEngineSeconds. UI считает неизвестное только внутри него.",
+        "reproduction": "Два положительных кадра за 1 с, следующий работающий кадр через 19 с без топлива.",
+        "actual": "Elapsed 20 с, покрытие топлива 1 с, UI fraction 1.0. Строка о неизвестном топливе не появляется.",
+        "expected": "Показать оба знаменателя и 19 неизвестных секунд явно.",
+        "impact": "Принятие частичного объёма и среднего за полный итог поездки.",
+        "evidence": "repro/CoreReaudit.swift, evidence/core-reaudit-expanded.log",
+        "remediation": "Ввести отдельные показатели наблюдаемой и общей длительности, обозначить незаписанную часть.",
+        "regression_test": "Сквозной тест разрыва и переходов с 1/1, 1/20 и 19 неизвестными секундами.",
+        "locations": [
+          "Sources/CarGaugeCore/TripRecording.swift:144-151",
+          "App/DriveViews.swift:238-265,477-479"
+        ],
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8"
+      },
+      "status": "FIXED_PENDING_REVIEW",
+      "stage": "B",
+      "changes_094": "Отдельно показываются 19 неизвестных секунд, 1 секунда расчёта и 5% всей записи.",
+      "fix_commits": [
+        "7b965fa"
+      ],
+      "regression_test": "fullRecordCoverageCountsUnobservedTimeOutsideTheEngineDenominator"
+    },
+    {
+      "id": "093-FUEL-04",
+      "severity": "MEDIUM",
+      "independent_093": {
+        "id": "093-FUEL-04",
+        "severity": "MEDIUM",
+        "status": "CODE-CONFIRMED",
+        "description": "Начало окна расхода использует два входа, хотя обязательные 0103 и 0144 могут быть измерены позже.",
+        "root_cause": "effectiveSampleTime равен последнему из RPM и MAP. Интеграл может использовать окно с этого момента для расчёта, разрешённого более поздним статусом.",
+        "reproduction": "Сопоставить поздний обязательный вход, вычисленный sample time и границу интегрирования.",
+        "actual": "Модель может посчитать время до наблюдения закрытого режима. В синтетических смешанных режимах измерены перекрытия с интервалами переключения.",
+        "expected": "Начинать подтверждённое окно после необходимых наблюдений, интерполяцию маркировать отдельно.",
+        "impact": "Оптимистичное покрытие и смещение литров в переходных интервалах.",
+        "evidence": "Статические времена, evidence/fuel-replay.log. Перекрытие не определяет реальный момент перехода.",
+        "remediation": "Сохранять валидность всех входов и границы режима.",
+        "regression_test": "Поздний status/λ с резким изменением нагрузки, проверить что недоказанный промежуток не включён как подтверждённый.",
+        "locations": [
+          "Sources/CarGaugeCore/TripRecording.swift:52-68,91-105",
+          "Sources/CarGaugeCore/FuelModel.swift:123-132"
+        ],
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8"
+      },
+      "status": "FIXED_PENDING_REVIEW",
+      "stage": "B",
+      "changes_094": "Время оценки не старше каждого входного наблюдения. Удерживается только обоснованное окно старой оценки без нового противоречащего ответа.",
+      "fix_commits": [
+        "7b965fa"
+      ],
+      "regression_test": "newFuelWindowBeginsAfterEveryRequiredObservation"
+    },
+    {
+      "id": "093-BLE-01",
+      "severity": "HIGH",
+      "independent_093": {
+        "id": "093-BLE-01",
+        "severity": "HIGH",
+        "status": "CONFIRMED",
+        "description": "Два жёстко приоритетных PID вытесняют остальные при длительном двухслотовом бюджете.",
+        "root_cause": "010B/010D всегда имеют приоритет 4. Остальные не достигают этого уровня независимо от возраста.",
+        "reproduction": "300 фоновых циклов по 2 с, бюджет 0,46 с, стоимость за optional 0,22 с.",
+        "actual": "010B/010D по 300, 0103/010F/011F/0144 по 0. Overdue отображается.",
+        "expected": "При доступной суммарной ёмкости дать каждому важному каналу ограниченное время ожидания.",
+        "impact": "Нет расхода, lambda и сведений о запуске в устойчиво стеснённом соединении.",
+        "evidence": "repro/CoreReaudit.swift, evidence/core-reaudit-expanded.log",
+        "remediation": "Распределять резерв слотами критичности и временем ожидания, явно обозначать недостаточный бюджет целой обязательной группы.",
+        "regression_test": "1–3 слота, jitter, асимметричные задержки и подтверждение съёма по каждому каналу.",
+        "locations": [
+          "Sources/CarGaugeCore/DriveSignal.swift:202-264",
+          "App/DriveMonitor.swift:209-229"
+        ],
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8"
+      },
+      "status": "FIXED_PENDING_REVIEW",
+      "stage": "A",
+      "changes_094": "Прогресс всех шести каналов проверен в двухслотовой модели; отчёт измеряет отказы и долю свежести.",
+      "fix_commits": [
+        "4d30821"
+      ],
+      "regression_test": "requiredChannelsProgressWithinFiniteWireBudget"
+    },
+    {
+      "id": "093-BLE-02",
+      "severity": "MEDIUM",
+      "independent_093": {
+        "id": "093-BLE-02",
+        "severity": "MEDIUM",
+        "status": "CODE-CONFIRMED",
+        "description": "Дедлайн канала может считаться выполненным до валидного ответа.",
+        "root_cause": "next заранее обновляет last, а readDriveSignal может вернуть NO DATA или заблокировать остальные запланированные позиции тайм-аутом.",
+        "reproduction": "Статически сопоставить момент обновления last/overdue и проверку качества.",
+        "actual": "Модель отвергает просроченные данные отдельно, индикатор срока уже может считать попытку обслуженным слотом.",
+        "expected": "Развести attempt, success и подтверждённый возраст.",
+        "impact": "Деградация и причины отсутствия канала становятся неоднозначными.",
+        "evidence": "Конкретный порядок next→exchange, отсутствие отметки успеха.",
+        "remediation": "Засчитывать подтверждённый дедлайн только по valid sample. Вести попытки отдельно.",
+        "regression_test": "Последовательности NO DATA и timeout посередине пакета, сверить диагноз overdue по каждому каналу.",
+        "locations": [
+          "Sources/CarGaugeCore/DriveSignal.swift:219-248",
+          "App/DriveMonitor.swift:209-228"
+        ],
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8"
+      },
+      "status": "FIXED_PENDING_REVIEW",
+      "stage": "A",
+      "changes_094": "Отдельно сохраняются план, отправка, последний ответ, неудача и оценка стоимости. Тайм-аут и NO DATA не обновляют свежесть.",
+      "fix_commits": [
+        "4d30821"
+      ],
+      "regression_test": "onlyUsableRepliesRefreshARequiredChannel"
+    },
+    {
+      "id": "093-DB-01",
+      "severity": "HIGH",
+      "independent_093": {
+        "id": "093-DB-01",
+        "severity": "HIGH",
+        "status": "CODE-CONFIRMED",
+        "description": "Один несовместимый JSON может блокировать и создание копии, и восстановление через интерфейс.",
+        "root_cause": "Сверка legacy документов после цикла бросает incompatibility. Обе операции UI требуют её завершения перед core.",
+        "reproduction": "Проследить ошибку декодирования legacy на обоих UI entry points.",
+        "actual": "Core round trip проходит, но UI с несовместимым старым отчётом прекращает операцию раньше.",
+        "expected": "Изолировать проблемный документ, сохранив доступ к бэкапу остальных данных и откату.",
+        "impact": "Владелец с повреждённым legacy файлом может остаться без штатной защиты всей истории.",
+        "evidence": "Статическая цепочка, evidence/core-reaudit-expanded.log подтверждает только core.",
+        "remediation": "Сохранять несовместимые файлы в recovery-части или предлагать осознанное сохранение отдельно и продолжение.",
+        "regression_test": "App-level test с одним здоровым и одним несовместимым legacy отчётом и исходной базой.",
+        "locations": [
+          "App/DashboardModel.swift:252-274",
+          "App/DiagnosticLocalStore.swift:30-59",
+          "App/VehicleBackupView.swift:126-138,173-187"
+        ],
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8"
+      },
+      "status": "FIXED_PENDING_REVIEW",
+      "stage": "C",
+      "changes_094": "Одиночный несовместимый отчёт сохраняется в карантине без срыва штатной копии и доступен для ручного извлечения.",
+      "fix_commits": [
+        "d11dd25"
+      ],
+      "regression_test": "backupIncludesHealthyAndQuarantinedLegacyReportsAfterRepeatedReconciliation"
+    },
+    {
+      "id": "093-DB-02",
+      "severity": "MEDIUM",
+      "independent_093": {
+        "id": "093-DB-02",
+        "severity": "MEDIUM",
+        "status": "CODE-CONFIRMED",
+        "description": "Границы поездок в калибровке журнала читаются как Double и переводятся в Int64.",
+        "root_cause": "Использован SQL scalar вместо integer для MIN/MAX(id).",
+        "reproduction": "Проверить типы и точность Swift/SQLite без запуска недоверенной базы.",
+        "actual": "Большой id округляется, крайнее нормальное значение Int64 SQLite округляется выше диапазона Int64 Swift.",
+        "expected": "Целочисленные выборки и проверка арифметики.",
+        "impact": "В восстановленном наборе с крупными id возможны ошибочный диапазон и остановка калибровки.",
+        "evidence": "Статический анализ. Опасный импорт не воспроизводился.",
+        "remediation": "Использовать sqlite3_column_int64 на всех путях идентификаторов.",
+        "regression_test": "Unit-тест числового адаптера с Int64, проверить границы MIN/MAX.",
+        "locations": [
+          "Sources/CarGaugeCore/TelemetryArchive.swift:546-555",
+          "Sources/CarGaugeCore/DriveSQL.swift:126-137"
+        ],
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8"
+      },
+      "status": "FIXED_PENDING_REVIEW",
+      "stage": "C",
+      "changes_094": "Границы SQL выборок калибровки читаются как Int64. Первая страница не исключает верхний ключ.",
+      "fix_commits": [
+        "d11dd25"
+      ],
+      "regression_test": "Независимая проба Int64.max в пагинации и калибровке"
+    },
+    {
+      "id": "093-DB-03",
+      "severity": "MEDIUM",
+      "independent_093": {
+        "id": "093-DB-03",
+        "severity": "MEDIUM",
+        "status": "CONFIRMED",
+        "description": "Prepared SQLite и точки возврата не имеют общего жизненного цикла.",
+        "root_cause": "Новый restore создаёт полную уникальную копию. Staged файл удаляется обычным UI, но sweep при старте охватывает только временные отчёты.",
+        "reproduction": "Сопоставить каталоги и обработку отмены, restart и process kill.",
+        "actual": "Отдельный процесс завершён сигналом между stage и commit. Исходный одометр сохранился. Файл staging остался и пережил открытие архива. Отсутствие предела RestorePoints установлено в коде.",
+        "expected": "Управляемые точки возврата и очистка только бесхозного staging.",
+        "impact": "Один stage до 8 ГиБ, последующие копии увеличивают риск нехватки места и хранения лишних приватных данных.",
+        "evidence": "repro/CoreReaudit.swift, evidence/core-reaudit-expanded.log; статический lifecycle RestorePoints.",
+        "remediation": "Управлять rollback/storage с ограничением размеров, безопасной очисткой и каталогом возврата.",
+        "regression_test": "Прерывание перед commit и серия восстановлений, измерить остатки и доступность возврата.",
+        "locations": [
+          "Sources/CarGaugeCore/VehicleBackupFile.swift:123-139",
+          "Sources/CarGaugeCore/TelemetryArchive.swift:105-119,131-155",
+          "App/VehicleBackupView.swift:75-81"
+        ],
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8"
+      },
+      "status": "FIXED_PENDING_REVIEW",
+      "stage": "C",
+      "changes_094": "Максимум одна подготовленная копия одновременно. Старые бесхозные staging очищаются при следующей подготовке. Последняя проверенная точка не удаляется ротацией.",
+      "fix_commits": [
+        "d11dd25"
+      ],
+      "regression_test": "backupRestoreRejectsCorruptionAndPreservesDestinationIfInterruptedBeforeCommit"
+    },
+    {
+      "id": "093-ARCH-01",
+      "severity": "MEDIUM",
+      "independent_093": {
+        "id": "093-ARCH-01",
+        "severity": "MEDIUM",
+        "status": "CODE-CONFIRMED",
+        "description": "Сохранённая открытая проблема может быть добавлена после уже начавшейся оценки текущего состояния.",
+        "root_cause": "При поздней загрузке restore различает лишь наличие open[key]. Отсутствие записи может означать здоровое текущее состояние либо ещё не проведённую оценку.",
+        "reproduction": "Сопоставить задержку await archive с живыми кадрами и поздним merge.",
+        "actual": "Старое событие добавляется в openIssues без синхронного перерасчёта live update. Существующие записи с тем же ключом сохраняются.",
+        "expected": "Merge по поколению, времени и факту применения последнего решения.",
+        "impact": "Расхождение между живой карточкой, журналом и checkpoint при старте/ошибке диска.",
+        "evidence": "Статический путь. Порядок доставки iOS не измерялся.",
+        "remediation": "Согласовать поздний checkpoint с журналом живых решений, не задерживая предупреждение.",
+        "regression_test": "Задержать чтение checkpoint, обработать свежие живые кадры, сравнить openIssues, update и повторный restart.",
+        "locations": [
+          "App/VehicleHealthMonitor.swift:40-51,145-151,226-233",
+          "Sources/CarGaugeCore/MonitoringEngine.swift:98-106"
+        ],
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8"
+      },
+      "status": "FIXED_PENDING_REVIEW",
+      "stage": "D",
+      "changes_094": "Поздний checkpoint не открывает восстановленную проблему. Непрерывное живое доказательство восстановления сверяется с порогом, итог обновляется после слияния.",
+      "fix_commits": [
+        "628d427"
+      ],
+      "regression_test": "lateCheckpointDoesNotReopenAnIssueAfterFreshRecovery; initialCoolEvidenceProtectsNewDiagnosticStateFromSlowStoredCheckpoint"
+    },
+    {
+      "id": "093-SCAN-01",
+      "severity": "MEDIUM",
+      "independent_093": {
+        "id": "093-SCAN-01",
+        "severity": "MEDIUM",
+        "status": "CODE-CONFIRMED",
+        "description": "Реестр Scanner First не задаёт единую свежесть и provenance всех путей.",
+        "root_cause": "UI фильтрует по маске и displayLifetime, registry использует pollDeadline. Строки до начала поездки имеют сокращённые метаданные.",
+        "reproduction": "Сверить 011F и сохранение до/после создания trip.",
+        "actual": "011F deadline 12 с, на экране lifetime 20 с. Unassigned чтения не хранят requestedAt, protocolID и decoder revision.",
+        "expected": "Единый контракт свежести и метаданных для UI и архива.",
+        "impact": "Пограничные измерения выглядят актуальными дольше контракта. Нет происхождения для части ранних кадров.",
+        "evidence": "Статические строки metadata/SQL; evidence/ble-reaudit.log по cadence.",
+        "remediation": "Связать registry с UI и persistence, сохранить отдельные статусы данных.",
+        "regression_test": "Проверить UI на 13 и 21 секунде, сравнить одинаковые samples с поездкой и до неё.",
+        "locations": [
+          "Sources/CarGaugeCore/VehicleData.swift:69-128",
+          "App/DriveViews.swift:30-51",
+          "Sources/CarGaugeCore/TelemetryArchive.swift:245-253,620-649"
+        ],
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8"
+      },
+      "status": "FIXED_PENDING_REVIEW",
+      "stage": "A/B",
+      "changes_094": "Явно различаются сроки опроса, отображения и оценки топлива. Чтение вне поездки сохраняет те же время запроса, протокол и декодер. Реестр всё ещё строит некоторые свойства через DriveSignal.",
+      "fix_commits": [
+        "4d30821",
+        "7b965fa"
+      ],
+      "regression_test": "vehicleRegistryDistinguishesCapabilityFromAvailability"
+    },
+    {
+      "id": "093-TEST-01",
+      "severity": "MEDIUM",
+      "independent_093": {
+        "id": "093-TEST-01",
+        "severity": "MEDIUM",
+        "status": "CONFIRMED",
+        "description": "Две мутации новых инвариантов проходят весь набор.",
+        "root_cause": "Имеющиеся проверки не требуют фактической активной поездки при restore и не проверяют изменение режима отдельно от изменения нагрузки.",
+        "reproduction": "Последовательно запустить omit-backup-active-session-guard и temperature-never-marks-open-loop-transition.",
+        "actual": "Обе прошли 132 Swift Testing и 5 XCTest. Мутации бюджета и позиции колодок обнаружены.",
+        "expected": "Два отрицательных теста ловят снятие защиты.",
+        "impact": "Нарушение контракта восстановления или переходного режима может пройти CI.",
+        "evidence": "repro/mutation_tests.py, evidence/mutation-results.tsv, evidence/mutations/",
+        "remediation": "Проверять конкретные охранные ветки штатных точек входа.",
+        "regression_test": "Добавить активный trip при восстановления и трёхкадровый режимный тест.",
+        "locations": [
+          "Tests/CarGaugeCoreTests/VehicleBackupTests.swift",
+          "Sources/CarGaugeCore/TelemetryArchive.swift:131-136",
+          "Sources/CarGaugeCore/FuelModel.swift:101-109"
+        ],
+        "sha": "ca534355b37869838dd4875fe1514947f69fede8"
+      },
+      "status": "FIXED_PENDING_REVIEW",
+      "stage": "B/C",
+      "changes_094": "Негативные тесты на активный restore и много кадров после смены режима. Итоги мутаций публикуются отдельно.",
+      "fix_commits": [
+        "7b965fa",
+        "d11dd25"
+      ],
+      "regression_test": "restoreBusinessLogicRejectsAnActiveRecordingEvenWithAValidStagedFile; loopTransitionRejectsOldInputsOverSeveralFrames"
     }
   ]
 }
