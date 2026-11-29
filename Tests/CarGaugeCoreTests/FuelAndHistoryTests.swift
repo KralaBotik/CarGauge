@@ -144,9 +144,16 @@ private func frame(_ tick: Double, speed: Double? = 36, rpm: Double? = 850, rate
     defer { try? FileManager.default.removeItem(at: root) }
     let database = TelemetryArchive(url: root.appending(path: "history.sqlite"))
     _ = try await database.startCalibration(odometer: 10, at: Date(timeIntervalSince1970: 100_000))
-    for time in [1.0, 3, 5] { try await database.record(owner: owner, frame: frame(time, engineStart: 100_001)) }
-    try await database.record(owner: owner, frame: frame(7, rpm: 0, rate: nil))
-    try await database.record(owner: owner, frame: frame(8, rpm: 0, rate: nil))
+    for time in [1.0, 3, 5] {
+        let sample = reading(.coolant, 88, at: time)
+        let rate = FuelRate(litresPerHour: 3.6, baseLitresPerHour: 3.6, calibration: 1, validUntil: time + 3,
+                            provenance: .init(method: .speedDensity, version: SpeedDensity.modelVersion,
+                                              sampledAt: time, useOfCommandedLambda: false))
+        try await database.record(owner: owner,
+            frame: TripFrame(timestamp: sample.timestamp, monotonic: time, readings: [sample],
+                             rpm: 850, speed: 36, fuel: rate, estimatedEngineStart: Date(timeIntervalSince1970: 100_001)))
+    }
+    try await database.end(owner: owner, reason: "engine_stopped")
     let end = Date(timeIntervalSince1970: 100_010)
     await #expect(throws: FuelCalibrationError.coverage) {
         try await database.finishCalibration(odometer: 11, litres: 0.008, at: end, attestsCoverage: true)
@@ -202,12 +209,15 @@ private func frame(_ tick: Double, speed: Double? = 36, rpm: Double? = 850, rate
     #expect(trips.first?.observedEngineSeconds == 2)
 }
 
-@Test func isolatedZeroDoesNotCloseTripAndCoolantCanBeRecordedWithoutRPM() async throws {
+@Test func isolatedZeroDoesNotCloseTripAndCoolantWithoutRPMDoesNotOpenOne() async throws {
     let owner = UUID()
     let root = FileManager.default.temporaryDirectory.appending(path: owner.uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let archive = TelemetryArchive(url: root.appending(path: "history.sqlite"))
     try await archive.record(owner: owner, frame: frame(1, rpm: nil, rate: nil))
+    #expect(try await archive.recentTrips().isEmpty)
+    let db = try DriveSQL(url: root.appending(path: "history.sqlite"))
+    #expect(try db.scalar("SELECT COUNT(*) FROM unassigned_reading WHERE signal=5 AND value=88") == 1)
     try await archive.record(owner: owner, frame: frame(2))
     try await archive.record(owner: owner, frame: frame(3, rpm: 0, rate: nil))
     try await archive.record(owner: owner, frame: frame(4))
@@ -217,7 +227,7 @@ private func frame(_ tick: Double, speed: Double? = 36, rpm: Double? = 850, rate
     #expect(trips.first?.litres == nil)
     if let id = trips.first?.id {
         let plot = try await archive.plot(tripID: id, channels: [.coolant])
-        #expect(plot.series[.coolant]?.count == 4)
+        #expect(plot.series[.coolant]?.count == 3)
     }
     try await archive.record(owner: owner, frame: frame(5, rpm: 0, rate: nil))
     try await archive.record(owner: owner, frame: frame(6, rpm: 0, rate: nil))
@@ -249,8 +259,10 @@ private func frame(_ tick: Double, speed: Double? = 36, rpm: Double? = 850, rate
     let firstCounter = tracker.update(runtime: reading(.runTime, 8, at: 14), rpm: reading(.rpm, 800, at: 14), at: 14)
     #expect(!first && !zero1 && !zero2 && !next && !firstCounter)
     #expect(tracker.estimate == nil)
-    let reset = tracker.update(runtime: reading(.runTime, 3, at: 16), rpm: reading(.rpm, 800, at: 16), at: 16)
-    #expect(reset)
+    let dropped = tracker.update(runtime: reading(.runTime, 3, at: 16), rpm: reading(.rpm, 800, at: 16), at: 16)
+    #expect(!dropped && tracker.boundary == .uncertain)
+    let reset = tracker.update(runtime: reading(.runTime, 5, at: 18), rpm: reading(.rpm, 800, at: 18), at: 18)
+    #expect(reset && tracker.boundary == .restart)
 }
 
 @Test func expiredEstimateCannotCoverFollowingInterval() throws {

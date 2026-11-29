@@ -247,8 +247,12 @@ struct MaintenanceFillEditor: View {
     let commit: MaintenanceCommit
 
     init(fill: MaintenanceFill?, suggested: MaintenanceOdometer?, commit: @escaping MaintenanceCommit) {
-        _draft = State(initialValue: fill ?? .init(date: .init(.now), odometer: .init(), litres: 0, fullTank: false))
-        _volume = State(initialValue: fill?.litres)
+        var input = fill ?? .init(date: .init(.now), odometer: .init(), litres: 0, fullTank: false)
+        let volume = input.derivedField == .litres ? nil : fill?.litres
+        if input.derivedField == .price { input.unitPriceMinor = nil }
+        if input.derivedField == .total { input.totalMinor = nil }
+        _draft = State(initialValue: input)
+        _volume = State(initialValue: volume)
         self.suggested = suggested
         self.commit = commit
     }
@@ -260,11 +264,12 @@ struct MaintenanceFillEditor: View {
     var body: some View {
         MaintenanceEditorForm(title: "Заправка", identifier: "maintenance-fill-editor",
                               saveIdentifier: "maintenance-save-fill", save: {
-            guard let purchase else { throw MaintenanceValidationError.invalidValue }
+            guard let purchase else { throw MaintenanceValidationError.inconsistentFuelPurchase }
             var saved = draft
             saved.litres = purchase.litres
             saved.unitPriceMinor = purchase.priceMinor
             saved.totalMinor = purchase.totalMinor
+            saved.derivedField = purchase.derivedField
             try await commit(.saveFill(saved))
         }) {
             Section {
@@ -280,12 +285,20 @@ struct MaintenanceFillEditor: View {
                 }
                 Toggle("Полный бак", isOn: $draft.fullTank)
                 ServiceMileageField(value: $draft.odometer, suggested: suggested)
+                if volume != nil, draft.totalMinor != nil, draft.unitPriceMinor != nil, purchase == nil {
+                    Text("Литры, цена и стоимость расходятся. Очистите одно поле для пересчёта.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             } footer: {
                 Text("Укажите два значения из трёх, чтобы посчитать третье. Стоимость и пробег можно оставить пустыми.")
             }
             Section {
                 DisclosureGroup("Дополнительно") {
                     MaintenanceBasisDate(title: "Дата заправки", value: $draft.date, includesTime: true)
+                    Toggle("Это отдельная покупка", isOn: Binding(
+                        get: { draft.independentPurchaseConfirmed == true },
+                        set: { draft.independentPurchaseConfirmed = $0 }
+                    ))
                     ServiceTextField(title: "Тип топлива", text: $draft.fuel)
                     ServiceTextField(title: "Комментарий", text: $draft.comment)
                 }

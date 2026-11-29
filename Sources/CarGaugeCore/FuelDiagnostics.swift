@@ -3,7 +3,7 @@ import Foundation
 
 public enum FuelRejection: String, Codable, Sendable {
     case profileUnconfirmed, inputsUnavailable, engineStopped, fuelMode, nonStoichiometric
-    case invalidValue, loadSamplesSeparated, replyTimeout, linkLost
+    case invalidValue, loadSamplesSeparated, fuelInputsTransition, replyTimeout, linkLost
 }
 
 public struct FuelInputAge: Codable, Equatable, Sendable {

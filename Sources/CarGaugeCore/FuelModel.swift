@@ -1,18 +1,40 @@
 import Foundation
 
+public enum FuelMeasurementMethod: String, Codable, Sendable {
+    case direct, documentedInjection, massAirflow, speedDensity
+
+    public var isMeasured: Bool { self == .direct }
+}
+
+public struct FuelRateProvenance: Codable, Equatable, Sendable {
+    public let method: FuelMeasurementMethod
+    public let version: Int
+    public let sampledAt: Double
+    public let useOfCommandedLambda: Bool
+
+    public var key: String {
+        method == .speedDensity ? "g4fc-speed-density-closed-loop-v\(version)" : "\(method.rawValue)-v\(version)"
+    }
+}
+
 public struct FuelRate: Codable, Equatable, Sendable {
     public static let method = "g4fc-speed-density-closed-loop-v1"
     public let litresPerHour: Double
     public let baseLitresPerHour: Double
     public let calibration: Double
     public let validUntil: Double?
+    public let provenance: FuelRateProvenance?
 
-    init(litresPerHour: Double, baseLitresPerHour: Double, calibration: Double, validUntil: Double? = nil) {
+    init(litresPerHour: Double, baseLitresPerHour: Double, calibration: Double, validUntil: Double? = nil,
+         provenance: FuelRateProvenance? = nil) {
         self.litresPerHour = litresPerHour
         self.baseLitresPerHour = baseLitresPerHour
         self.calibration = calibration
         self.validUntil = validUntil
+        self.provenance = provenance
     }
+
+    public var modelKey: String { provenance?.key ?? Self.method }
 
     public func litresPer100km(speed: Double?) -> Double? {
         guard let speed, speed.isFinite, speed > 0 else { return nil }
@@ -33,6 +55,11 @@ public enum SpeedDensity {
         (.rpm, 3), (.map, 3), (.intake, 25), (.fuelStatus, 5), (.commandedLambda, 12), (.speed, 3)
     ]
     static let loadSkew = 2.0
+    // These conservative software guards describe sampling uncertainty, not Hyundai thresholds.
+    static let transientSkew = 0.35
+    static let loadTransitionFraction = 0.20
+    public static let modelVersion = 2
+    public static let modelKey = "g4fc-speed-density-closed-loop-v\(modelVersion)"
 
     public static func estimate(readings: [DriveSignal: DriveReading], at now: Double,
                                 targetProfile: Bool, calibration: Double = 1) -> FuelRate? {
@@ -41,7 +68,9 @@ public enum SpeedDensity {
 
     public static func evaluate(readings: [DriveSignal: DriveReading], at now: Double,
                                 targetProfile: Bool, calibration: Double = 1,
-                                linkFailure: FuelRejection? = nil) -> FuelEvaluation {
+                                linkFailure: FuelRejection? = nil,
+                                previousReadings: [DriveSignal: DriveReading]? = nil,
+                                commandedLambdaAvailable: Bool? = nil) -> FuelEvaluation {
         let inputs = limits.map { signal, limit in
             let reading = readings[signal]
             return FuelInputAge(signal: signal, pid: signal.command,
@@ -69,25 +98,53 @@ public enum SpeedDensity {
             return rejected(.invalidValue, signals: [.map, .intake])
         }
         guard let skew, skew <= loadSkew else { return rejected(.loadSamplesSeparated, signals: [.rpm, .map]) }
-        if let lambda = readings[.commandedLambda], lambda.isFresh(at: now, within: 12),
-           let value = lambda.value, value.isFinite, !(0.97...1.03).contains(value) {
-            return rejected(.nonStoichiometric, signals: [.commandedLambda])
+        if let previousReadings {
+            let changedMode = previousReadings[.fuelStatus].map { $0.bytes != mode } ?? false
+            if changedMode, let state = readings[.fuelStatus], min(rpm.monotonic, map.monotonic) < state.monotonic {
+                return rejected(.fuelInputsTransition, signals: [.rpm, .map, .fuelStatus])
+            }
+            let loadChanged = changed(rpm, from: previousReadings[.rpm]) || changed(map, from: previousReadings[.map])
+            if skew > transientSkew && loadChanged {
+                return rejected(.fuelInputsTransition, signals: [.rpm, .map])
+            }
+        }
+        let lambdaSample = readings[.commandedLambda]
+        let shouldUseLambda = commandedLambdaAvailable ?? (
+            lambdaSample?.quality == .received || previousReadings?[.commandedLambda]?.quality == .received)
+        if shouldUseLambda {
+            guard let lambda = lambdaSample, lambda.isFresh(at: now, within: 12),
+                  let value = lambda.value, value.isFinite else {
+                return rejected(.inputsUnavailable, signals: [.commandedLambda])
+            }
+            guard (0.97...1.03).contains(value) else {
+                return rejected(.nonStoichiometric, signals: [.commandedLambda])
+            }
         }
         let airKGPerSecond = mapValue * 1000 / (dryAirGasConstant * (intakeValue + 273.15))
             * displacementM3 * rpmValue * referenceVE / 120
         let base = airKGPerSecond * 3600 / (referenceAFR * fuelDensityKGPerLitre)
         let corrected = base * calibration
         guard calibration.isFinite, calibration > 0, corrected.isFinite, base > 0 else { return rejected(.invalidValue) }
-        let expires = limits.prefix(4).compactMap { signal, age in readings[signal].map { $0.monotonic + age } }.min()
+        let required = limits.prefix(shouldUseLambda ? 5 : 4)
+        let expires = required.compactMap { signal, age in readings[signal].map { $0.monotonic + age } }.min()
+        let effectiveSampleTime = max(rpm.monotonic, map.monotonic)
+        let provenance = FuelRateProvenance(method: .speedDensity, version: modelVersion,
+                                            sampledAt: effectiveSampleTime, useOfCommandedLambda: shouldUseLambda)
         let speed = readings[.speed].flatMap { sample in
             sample.isFresh(at: now, within: 3)
                 && abs(sample.monotonic - rpm.monotonic) <= loadSkew
                 && abs(sample.monotonic - map.monotonic) <= loadSkew ? sample : nil
         }
-        return .init(rate: FuelRate(litresPerHour: corrected, baseLitresPerHour: base, calibration: calibration, validUntil: expires),
+        return .init(rate: FuelRate(litresPerHour: corrected, baseLitresPerHour: base, calibration: calibration,
+                                     validUntil: expires, provenance: provenance),
                      coherentSpeed: speed, reason: nil, affectedSignals: speed == nil ? [.speed] : [], inputAges: inputs, fuelStatusBytes: mode, mapRPMSeparation: skew)
     }
 
+    private static func changed(_ sample: DriveReading, from previous: DriveReading?) -> Bool {
+        guard let previous, previous.quality == .received, let prior = previous.value, let value = sample.value,
+              prior.isFinite, value.isFinite, sample.monotonic > previous.monotonic else { return false }
+        return abs(value - prior) > loadTransitionFraction * max(abs(value), abs(prior))
+    }
 }
 
 /// Two coherent running-engine observations are required for a bounded estimate of start.
@@ -118,37 +175,73 @@ public struct EngineStartEvidence: Sendable {
 
 /// Links the runtime counter to observed engine boundaries in a single BLE link.
 public struct EngineStartTracker: Sendable {
+    public enum Boundary: Equatable, Sendable {
+        case restart, uncertain
+    }
+
     private var evidence = EngineStartEvidence()
-    private var previousRuntime: Double?
+    private var previousRuntime: DriveReading?
     private var previousZero: Double?
+    private var saturatedInCurrentRun = false
+    private var pendingRestart = false
     public private(set) var estimate: Date?
+    public private(set) var boundary: Boundary?
 
     public init() {}
 
-    /// Returns true when the counter falls during what had been one running period.
+    /// Returns true after another observation corroborates a low counter after a fall.
     public mutating func update(runtime: DriveReading?, rpm: DriveReading?, at now: Double) -> Bool {
-        if rpm?.quality == .received, rpm?.value == 0 {
+        boundary = nil
+        if rpm?.isFresh(at: now, within: 4) == true, rpm?.value == 0 {
             if let previousZero, now > previousZero, now - previousZero <= TripInterval.maximumGap {
                 previousRuntime = nil
+                saturatedInCurrentRun = false
             }
             previousZero = now
+            pendingRestart = false
             evidence = EngineStartEvidence()
             estimate = nil
             return false
         }
         previousZero = nil
         guard let runtime else { return false }
-        guard runtime.quality == .received, let value = runtime.value else {
-            _ = evidence.observe(runtime, rpm: rpm)
+        guard runtime.isFresh(at: now, within: 4), let value = runtime.value, (1..<65535).contains(value),
+              let rpm, rpm.isFresh(at: now, within: 4), let speed = rpm.value, speed > 0,
+              abs(runtime.monotonic - rpm.monotonic) <= 4 else {
+            evidence = EngineStartEvidence()
+            pendingRestart = false
+            if runtime.quality == .received && runtime.value == 65535 {
+                if !saturatedInCurrentRun { boundary = .uncertain }
+                saturatedInCurrentRun = true
+                previousRuntime = nil
+                estimate = nil
+            }
             return false
         }
-        let reset = previousRuntime.map { value < $0 } ?? false
-        if reset {
-            evidence = EngineStartEvidence()
-            estimate = nil
+        if let previous = previousRuntime, let oldValue = previous.value {
+            let elapsed = runtime.monotonic - previous.monotonic
+            guard elapsed > 0 else { return false }
+            let wallTimeMatches = abs(runtime.timestamp.timeIntervalSince(previous.timestamp) - elapsed) <= 2
+            if value < oldValue {
+                boundary = .uncertain
+                pendingRestart = elapsed <= 30 && value <= elapsed + 2 && wallTimeMatches
+                evidence = EngineStartEvidence()
+                estimate = nil
+            } else if elapsed > 30 || !wallTimeMatches {
+                pendingRestart = false
+                evidence = EngineStartEvidence()
+                estimate = nil
+            }
         }
-        previousRuntime = value
-        if let result = evidence.observe(runtime, rpm: rpm) { estimate = result }
-        return reset
+        previousRuntime = runtime
+        if let result = evidence.observe(runtime, rpm: rpm) {
+            if pendingRestart {
+                pendingRestart = false
+                saturatedInCurrentRun = false
+                boundary = .restart
+            }
+            if !saturatedInCurrentRun { estimate = result }
+        }
+        return boundary == .restart
     }
 }

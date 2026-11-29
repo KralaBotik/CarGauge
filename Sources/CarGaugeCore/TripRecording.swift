@@ -33,6 +33,8 @@ public struct TripInterval: Equatable, Sendable {
     public var litres: Double?
     public var pairedKm: Double?
     public var pairedLitres: Double?
+    public var fuelCoveredSeconds: Double = 0
+    public var pairedCoveredSeconds: Double = 0
     public var idleSeconds: Double = 0
     public var idleLitres: Double?
 
@@ -47,17 +49,75 @@ public struct TripInterval: Equatable, Sendable {
             interval.distanceKm = (x + y) * elapsed / 7200
             if x == 0, y == 0 { interval.idleSeconds = elapsed }
         }
-        if let x = a.fuel, let y = b.fuel, x.calibration == y.calibration,
-           x.validUntil.map({ $0 >= b.monotonic }) ?? true {
-            interval.baseLitres = (x.baseLitresPerHour + y.baseLitresPerHour) * elapsed / 7200
-            interval.litres = (x.litresPerHour + y.litresPerHour) * elapsed / 7200
-        }
-        if let distance = interval.distanceKm, let fuel = interval.litres, a.fuelSpeedCoherent, b.fuelSpeedCoherent {
-            interval.pairedKm = distance
-            interval.pairedLitres = fuel
-            if interval.idleSeconds > 0 { interval.idleLitres = fuel }
+        if let x = a.fuel, let y = b.fuel, x.calibration == y.calibration, x.modelKey == y.modelKey {
+            var parts: [ClosedRange<Double>] = []
+            if let sampledA = x.provenance, let sampledB = y.provenance,
+               sampledA.useOfCommandedLambda == sampledB.useOfCommandedLambda {
+                parts = coveredParts(a.monotonic...b.monotonic, first: x, second: y,
+                                     sampleA: sampledA.sampledAt, sampleB: sampledB.sampledAt)
+                for part in parts {
+                    let seconds = part.upperBound - part.lowerBound
+                    interval.fuelCoveredSeconds += seconds
+                    let hasGapBeforeNextSample = (x.validUntil ?? sampledA.sampledAt) < sampledB.sampledAt
+                    let base = hasGapBeforeNextSample && part.upperBound <= sampledB.sampledAt
+                        ? seconds * x.baseLitresPerHour / 3600
+                        : integral(part, at: sampledA.sampledAt, value: x.baseLitresPerHour,
+                                   to: sampledB.sampledAt, value: y.baseLitresPerHour)
+                    interval.baseLitres = (interval.baseLitres ?? 0) + base
+                    interval.litres = (interval.litres ?? 0) + base * x.calibration
+                }
+            } else if x.provenance == nil, y.provenance == nil, x.validUntil.map({ $0 >= b.monotonic }) ?? true {
+                // Historical frame producers did not record their sample time.
+                parts = [a.monotonic...b.monotonic]
+                interval.fuelCoveredSeconds = elapsed
+                interval.baseLitres = (x.baseLitresPerHour + y.baseLitresPerHour) * elapsed / 7200
+                interval.litres = (x.litresPerHour + y.litresPerHour) * elapsed / 7200
+            }
+            if let fuel = interval.litres, a.fuelSpeedCoherent, b.fuelSpeedCoherent,
+               let speedA = a.speed, let speedB = b.speed, interval.distanceKm != nil {
+                interval.pairedCoveredSeconds = interval.fuelCoveredSeconds
+                interval.pairedKm = parts.reduce(0) { sum, part in
+                    sum + integral(part, at: a.monotonic, value: speedA, to: b.monotonic, value: speedB)
+                }
+                interval.pairedLitres = fuel
+                if interval.idleSeconds > 0 { interval.idleLitres = fuel }
+            }
         }
         return interval
+    }
+
+    /// A current sample can arrive before the previous estimate expires, even
+    /// if publication occurs later. Otherwise retain only the supported ends.
+    private static func coveredParts(_ interval: ClosedRange<Double>, first: FuelRate, second: FuelRate,
+                                     sampleA: Double, sampleB: Double) -> [ClosedRange<Double>] {
+        guard let expiryA = first.validUntil, let expiryB = second.validUntil,
+              sampleA.isFinite, sampleB.isFinite, expiryA.isFinite, expiryB.isFinite,
+              sampleA <= interval.lowerBound, sampleA <= sampleB, sampleB <= interval.upperBound,
+              sampleA <= expiryA, sampleB <= expiryB else { return [] }
+        func clip(_ start: Double, _ end: Double) -> ClosedRange<Double>? {
+            let lower = max(interval.lowerBound, start)
+            let upper = min(interval.upperBound, end)
+            return lower < upper ? lower...upper : nil
+        }
+        if sampleB <= expiryA {
+            return [clip(sampleA, expiryB)].compactMap { $0 }
+        }
+        return [clip(sampleA, expiryA), clip(sampleB, expiryB)].compactMap { $0 }
+    }
+
+    private static func integral(_ part: ClosedRange<Double>, at t0: Double, value v0: Double,
+                                 to t1: Double, value v1: Double) -> Double {
+        guard t1 > t0 else { return v1 * (part.upperBound - part.lowerBound) / 3600 }
+        func value(at time: Double) -> Double {
+            let alpha = (time - t0) / (t1 - t0)
+            return v0 + (v1 - v0) * alpha
+        }
+        let from = max(part.lowerBound, t0)
+        let through = min(part.upperBound, t1)
+        let interpolated = from < through ? (value(at: from) + value(at: through)) * (through - from) / 7200 : 0
+        let heldFirst = max(0, min(part.upperBound, t0) - part.lowerBound) * v0 / 3600
+        let heldLast = max(0, part.upperBound - max(part.lowerBound, t1)) * v1 / 3600
+        return heldFirst + interpolated + heldLast
     }
 }
 
@@ -78,6 +138,17 @@ public struct RecordedTrip: Codable, Identifiable, Sendable {
     public let idleSeconds: Double
     public let idleLitres: Double?
     public let peakSpeed: Double?
+    public let pairedFuelSeconds: Double?
+    public let fuelMethod: String?
+
+    public var fuelCoverage: Double? {
+        observedEngineSeconds > 0 ? min(1, fuelSeconds / observedEngineSeconds) : nil
+    }
+
+    public var pairedFuelCoverage: Double? {
+        guard observedEngineSeconds > 0, let pairedFuelSeconds else { return nil }
+        return min(1, pairedFuelSeconds / observedEngineSeconds)
+    }
 }
 
 public struct TripPlot: Sendable {
@@ -98,18 +169,21 @@ public struct FuelCalibrationState: Sendable {
     public let initialOdometer: Double?
     public let initialDate: Date?
     public let matchedFills: Int
+    public let historicUnvalidatedFactor: Double?
+    public let historicUnvalidatedFills: Int
 }
 
 public enum FuelCalibrationError: LocalizedError {
-    case invalid, coverage, alreadyStarted, noStart, activeEngine, unobserved, alreadyCalibrated
+    case invalid, coverage, alreadyStarted, noStart, activeEngine, unobserved, alreadyCalibrated, previousEpoch
     public var errorDescription: String? {
         switch self {
         case .invalid: "Проверьте литры и показания одометра полной заправки."
-        case .coverage: "Мало данных между заправками. Нужно покрыть не менее 90% пробега и 90% наблюдаемой работы двигателя."
+        case .coverage: "Мало данных между заправками. Нужен непрерывный расчёт расхода за весь период работы двигателя и сопоставимый пробег."
         case .alreadyStarted: "Начальная заправка уже записана."
         case .noStart: "Сначала отметьте полную заправку."
         case .activeEngine: "Завершите текущую запись с остановленным двигателем."
         case .unobserved: "В интервале есть поездки с неизвестной границей работы двигателя."
+        case .previousEpoch: "Этот интервал закончился до сброса. Для него нужно отдельное подтверждение."
         case .alreadyCalibrated: "Этот период пересекается с уже учтённой заправкой."
         }
     }

@@ -67,10 +67,12 @@ extension TelemetryArchive {
     /// Report-only comparison. This never opens a monitoring problem.
     public func comparableFuelTrips() throws -> FuelTripComparison? {
         let db = try database()
-        var options: [(RecordedTrip, Double, Double, Double, Double)] = []
+        var options: [(RecordedTrip, Double, Double, Double, Double, String)] = []
         for trip in try recentTrips(limit: 12) {
             guard trip.finishReason == "engine_stopped", trip.observedEngineSeconds > 0,
                   trip.fuelSeconds / trip.observedEngineSeconds >= 0.90,
+                  let commonCoverage = trip.pairedFuelCoverage, commonCoverage >= 0.90,
+                  let method = trip.fuelMethod, method != "legacy-unknown",
                   trip.elapsedSeconds > 0, trip.observedEngineSeconds / trip.elapsedSeconds >= 0.90,
                   trip.distanceSeconds / trip.observedEngineSeconds >= 0.90,
                   (try archivedGaps(trip: trip.id)).isEmpty,
@@ -87,11 +89,11 @@ extension TelemetryArchive {
                 if let minimum = DriveSQL.number(row, 0), minimum == DriveSQL.number(row, 1) { calibration = minimum }
                 ambient = DriveSQL.number(row, 2)
             }
-            if let calibration, let ambient { options.append((trip, speed, calibration, ambient, trip.idleSeconds / trip.observedEngineSeconds)) }
+            if let calibration, let ambient { options.append((trip, speed, calibration, ambient, trip.idleSeconds / trip.observedEngineSeconds, method)) }
         }
         guard let latest = options.first,
               let older = options.dropFirst().first(where: { item in
-                  item.2 == latest.2 && abs(item.3 - latest.3) <= 5 && abs(item.1 - latest.1) <= 8 && abs(item.4 - latest.4) <= 0.1
+                  item.2 == latest.2 && item.5 == latest.5 && abs(item.3 - latest.3) <= 5 && abs(item.1 - latest.1) <= 8 && abs(item.4 - latest.4) <= 0.1
               }) else { return nil }
         return FuelTripComparison(older: older.0, newer: latest.0,
                                   meanSpeedDifference: latest.1 - older.1, commonCalibration: latest.2)

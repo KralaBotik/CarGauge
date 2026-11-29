@@ -98,7 +98,7 @@ public enum MaintenanceChange: Sendable {
 
 public enum MaintenanceValidationError: LocalizedError, Equatable {
     case missingWork, missingComponent, invalidValue, duplicateWork
-    case invalidOdometerOrder, invalidInterval, duplicateInterval
+    case invalidOdometerOrder, invalidInterval, duplicateInterval, possibleDuplicateFuelPurchase, inconsistentFuelPurchase
     case fileLimit, recordFileLimit, ledgerFileLimit, invalidFile
 
     public var errorDescription: String? {
@@ -110,6 +110,8 @@ public enum MaintenanceValidationError: LocalizedError, Equatable {
         case .invalidOdometerOrder: "Значение нарушает порядок показаний. Для исправления отметьте корректировку одометра."
         case .invalidInterval: "Задайте хотя бы один положительный интервал."
         case .duplicateInterval: "Такой интервал уже существует. Откройте его для редактирования."
+        case .possibleDuplicateFuelPurchase: "Есть похожая заправка. Проверьте журнал или подтвердите отдельную покупку в дополнительных полях."
+        case .inconsistentFuelPurchase: "Литры, цена и стоимость расходятся. Очистите одно поле для пересчёта."
         case .fileLimit: "Размер одного файла ограничен 2 МиБ."
         case .recordFileLimit: "На одну запись выделено до 8 МиБ и восьми вложений."
         case .ledgerFileLimit: "Достигнут общий лимит вложений 32 МиБ."
@@ -161,12 +163,23 @@ public struct MaintenanceLedger: Codable, Sendable {
             try validateOdometerOrder(reading)
             Self.upsert(reading, in: &odometers)
         case .deleteOdometer(let id): odometers.removeAll { $0.id == id }
-        case .saveFill(let fill):
+        case .saveFill(var fill):
             guard Self.valid(fill.date), Self.valid(fill.odometer), fill.litres.isFinite,
                   fill.litres > 0, fill.litres <= 100_000, Self.validMinor(fill.unitPriceMinor),
                   Self.validMinor(fill.totalMinor), fill.fuel.count <= 100, fill.comment.count <= 4_000 else {
                 throw MaintenanceValidationError.invalidValue
             }
+            guard FuelPurchase(litres: fill.litres, priceMinor: fill.unitPriceMinor,
+                               totalMinor: fill.totalMinor) != nil else {
+                throw MaintenanceValidationError.inconsistentFuelPurchase
+            }
+            if fill.independentPurchaseConfirmed != true,
+               fills.contains(where: { fill.mayDuplicate($0) }) {
+                throw MaintenanceValidationError.possibleDuplicateFuelPurchase
+            }
+            let revision = fills.first { $0.id == fill.id }?.revision ?? 0
+            guard revision < Int.max else { throw MaintenanceValidationError.invalidValue }
+            fill.revision = revision + 1
             Self.upsert(fill, in: &fills)
         case .deleteFill(let id): fills.removeAll { $0.id == id }
         case .saveComponent(let component):

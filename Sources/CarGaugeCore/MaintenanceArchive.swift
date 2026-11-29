@@ -5,6 +5,8 @@ public struct MaintenanceUsageDetail: Codable, Sendable {
     public let kilometres: Double?
     public let observedSeconds: Double?
     public let additionalRunTimeSeconds: Double?
+    public let undatedObservedSeconds: Double?
+    public let undatedDistanceKm: Double?
 }
 
 extension TelemetryArchive: MaintenanceStore {
@@ -20,6 +22,11 @@ extension TelemetryArchive: MaintenanceStore {
         let db = try database()
         return try db.transaction {
             var ledger = try Self.readLedger(db, includeAttachments: true)
+            let previousFill: MaintenanceFill? = switch change {
+            case .saveFill(let fill): ledger.fills.first { $0.id == fill.id }
+            case .deleteFill(let id): ledger.fills.first { $0.id == id }
+            default: nil
+            }
             try ledger.apply(change)
             switch change {
             case .saveRecord(var record):
@@ -39,10 +46,18 @@ extension TelemetryArchive: MaintenanceStore {
                 try Self.put(item, kind: "odometer", id: item.id.uuidString, date: item.date, db: db)
             case .deleteOdometer(let id):
                 try Self.remove(kind: "odometer", id: id, db: db)
-            case .saveFill(let item):
+            case .saveFill(let draft):
+                guard let item = ledger.fills.first(where: { $0.id == draft.id }) else {
+                    throw MaintenanceValidationError.invalidValue
+                }
                 try Self.put(item, kind: "fuel", id: item.id.uuidString, date: item.date.value, db: db)
+                try Self.invalidateCalibrationForPurchase(db, id: item.id, date: item.date.value,
+                                                          reason: previousFill == nil ? "purchase_added" : "purchase_changed")
             case .deleteFill(let id):
                 try Self.remove(kind: "fuel", id: id, db: db)
+                if let previousFill {
+                    try Self.invalidateCalibrationForPurchase(db, id: id, date: previousFill.date.value, reason: "purchase_deleted")
+                }
             case .saveComponent(let item):
                 try Self.put(item, kind: "component", id: item.id, db: db)
             case .saveRule(let item):
@@ -107,6 +122,12 @@ extension TelemetryArchive: MaintenanceStore {
         let scope = """
             AND NOT EXISTS(SELECT 1 FROM event e WHERE e.trip_id=t.id AND e.kind='wall_clock_change')
             """
+        // New frames record the clock interval that could be attached to a date.
+        // Pre-0.9.3 rows on affected trips have no such attribution.
+        let calendarTrusted = """
+            COALESCE(f.calendar_trusted,NOT EXISTS(
+                SELECT 1 FROM event e WHERE e.trip_id=t.id AND e.kind='wall_clock_change'))=1
+            """
         var inferred: [ClosedRange<Double>] = []
         try db.query("""
             SELECT engine_start_utc,started_utc FROM trip t
@@ -123,8 +144,8 @@ extension TelemetryArchive: MaintenanceStore {
         var distance: Double?
         try db.query("""
             SELECT f.utc,f.observed,f.km FROM frame f JOIN trip t ON t.id=f.trip_id
-            WHERE f.observed>0 AND f.utc-f.observed>=?
-            """ + scope + " ORDER BY f.utc-f.observed", [.real(lower)]) { row in
+            WHERE f.observed>0 AND f.utc-f.observed>=? AND
+            """ + " " + calendarTrusted + " ORDER BY f.utc-f.observed", [.real(lower)]) { row in
             let end = sqlite3_column_double(row, 0)
             let span = sqlite3_column_double(row, 1)
             if end.isFinite, span.isFinite, span > 0 {
@@ -142,7 +163,15 @@ extension TelemetryArchive: MaintenanceStore {
         }
         let extra = inferred.isEmpty ? nil :
             max(0, Self.intervalUnionSeconds(observed + inferred) - Self.intervalUnionSeconds(observed))
-        return MaintenanceUsageDetail(kilometres: distance, observedSeconds: elapsed, additionalRunTimeSeconds: extra)
+        var undated = (time: nil as Double?, distance: nil as Double?)
+        try db.query("""
+            SELECT SUM(f.observed), SUM(f.km) FROM frame f JOIN trip t ON t.id=f.trip_id
+            WHERE f.observed>0 AND NOT (
+            """ + calendarTrusted + ")", []) { row in
+            undated = (DriveSQL.number(row, 0), DriveSQL.number(row, 1))
+        }
+        return MaintenanceUsageDetail(kilometres: distance, observedSeconds: elapsed, additionalRunTimeSeconds: extra,
+                                      undatedObservedSeconds: undated.time, undatedDistanceKm: undated.distance)
     }
 
     static func intervalUnionSeconds(_ ranges: [ClosedRange<Double>]) -> Double {

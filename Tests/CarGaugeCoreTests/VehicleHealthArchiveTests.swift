@@ -73,7 +73,10 @@ private func survey(at second: Double, stored: [[String]]? = nil,
     #expect(old.litres == 0.002)
     let snapshot = try #require(await archive.lastReceived(.coolant))
     #expect(snapshot.value == 90 && snapshot.date.timeIntervalSince1970 == 103.75)
-    #expect(try await archive.calibration().factor == 1.2)
+    let calibration = try await archive.calibration()
+    #expect(calibration.factor == 1)
+    #expect(calibration.historicUnvalidatedFactor == 1.2)
+    #expect(calibration.historicUnvalidatedFills == 1)
     #expect(try await archive.plot(tripID: 7, channels: [.coolant]).series[.coolant]?.first?.time == 3.75)
     #expect(try await archive.recordedSurvey(historical.id.uuidString)?.codes.first?.replyGroups == [["P0133"]])
     #expect(try await archive.reserveNotice("notice-1", at: .now))
@@ -184,8 +187,9 @@ private func survey(at second: Double, stored: [[String]]? = nil,
     try db.execute("""
         INSERT INTO trip(id,owner,started_utc,last_utc,engine_start_utc,finish)
         VALUES(1,'a',100,600,100,'engine_stopped');
-        INSERT INTO frame(trip_id,utc,elapsed,observed,km,base_litres,litres,paired_km,paired_litres,idle,discontinuous)
-        VALUES(1,600,500,500,298,20,20,298,20,0,0);
+        INSERT INTO frame(trip_id,utc,elapsed,observed,km,base_litres,litres,paired_km,paired_litres,idle,
+                          discontinuous,fuel_method,fuel_covered_seconds,fuel_paired_seconds)
+        VALUES(1,600,500,500,298,20,20,298,20,0,0,'g4fc-speed-density-closed-loop-v2',500,500);
         """)
     await #expect(throws: FuelCalibrationError.self) {
         try await archive.calibrateFromJournal(startID: start.id, endID: finish.id, attestsCoverage: false)
@@ -198,7 +202,11 @@ private func survey(at second: Double, stored: [[String]]? = nil,
     let reset = try await archive.resetCalibration()
     #expect(reset.matchedFills == 0 && reset.factor == 1)
     #expect(try db.scalar("SELECT COUNT(*) FROM fill") == 1)
-    let recalibrated = try await archive.calibrateFromJournal(startID: start.id, endID: finish.id, attestsCoverage: true)
+    await #expect(throws: FuelCalibrationError.previousEpoch) {
+        try await archive.calibrateFromJournal(startID: start.id, endID: finish.id, attestsCoverage: true)
+    }
+    let recalibrated = try await archive.calibrateFromJournal(startID: start.id, endID: finish.id,
+                                                               attestsCoverage: true, allowsOlderInterval: true)
     #expect(recalibrated.matchedFills == 1 && recalibrated.factor == 1.2)
     #expect(try db.scalar("SELECT COUNT(*) FROM fill") == 2)
 }

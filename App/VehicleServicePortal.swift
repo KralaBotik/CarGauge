@@ -11,8 +11,6 @@ import UserNotifications
     let testData: Bool
     private var refreshing = false
     private(set) var calibrationFactor: Double?
-    private var calibrating = false
-    private var appliedJournalFills: Set<UUID> = []
     private var refreshRequested = false
 
     init(archive: TelemetryArchive, testData: Bool) {
@@ -34,36 +32,20 @@ import UserNotifications
                 _ = try? await center.requestAuthorization(options: [.alert, .badge])
             }
         }
-        Task {
-            if case .saveFill = change { await updateFuelEstimate() }
-            await refresh()
+        switch change {
+        case .saveFill, .deleteFill: await updateFuelEstimate()
+        default: break
         }
+        Task { await refresh() }
         return ledger
     }
 
-    func adoptCalibration(_ state: FuelCalibrationState) {
-        calibrationFactor = state.factor
-        if state.matchedFills == 0 { appliedJournalFills.removeAll() }
-    }
+    func adoptCalibration(_ state: FuelCalibrationState) { calibrationFactor = state.factor }
 
     func updateFuelEstimate() async {
-        guard !testData, UserDefaults.standard.bool(forKey: "fuelJournalCoverageAttested"), !calibrating else { return }
-        calibrating = true
-        defer { calibrating = false }
-        guard let intervals = try? await archive.maintenanceWithoutAttachments().calibrationIntervals else { return }
-        for interval in intervals.reversed() where !appliedJournalFills.contains(interval.end.id) {
-            guard UserDefaults.standard.bool(forKey: "fuelJournalCoverageAttested") else { return }
-            do {
-                let state = try await archive.calibrateFromJournal(startID: interval.start.id, endID: interval.end.id, attestsCoverage: true)
-                adoptCalibration(state)
-                appliedJournalFills.insert(interval.end.id)
-            } catch FuelCalibrationError.alreadyCalibrated {
-                appliedJournalFills.insert(interval.end.id)
-            } catch FuelCalibrationError.activeEngine {
-                // Retry when the active trip closes.
-                return
-            } catch { continue }
-        }
+        // Journal changes can invalidate an applied interval. User attestation
+        // and the quality check are required before a new interval is applied.
+        calibrationFactor = (try? await archive.calibration())?.factor
     }
 
     func refresh() async {

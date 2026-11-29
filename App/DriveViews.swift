@@ -110,12 +110,12 @@ struct DriveHistorySection: View {
                     Text("\(driveValue(trip.distanceKm, unit: "км")) · \(driveDuration(trip.elapsedSeconds))")
                         .font(.subheadline)
                     if let rate = trip.averageLitresPer100km {
-                        Text("Расход ≈ " + driveValue(rate, unit: "л/100 км")).font(.caption)
+                        Text("Расход по записи ≈ " + driveValue(rate, unit: "л/100 км")).font(.caption)
                     } else if let litres = trip.litres {
-                        Text("Израсходовано ≈ " + driveValue(litres, unit: "л")).font(.caption)
+                        Text("За записанный период ≈ " + driveValue(litres, unit: "л")).font(.caption)
                     }
                     if let cost = tripCost(trip) {
-                        Text("Топливо ≈ " + cost.formatted(.currency(code: "RUB"))).font(.caption)
+                        Text("Оценка по записи ≈ " + cost.formatted(.currency(code: "RUB"))).font(.caption)
                     }
                 }
                 Spacer()
@@ -235,15 +235,20 @@ struct DriveTripDetail: View {
             LabeledContent("Средний · совпадающее покрытие", value: driveValue(trip.averageLitresPer100km, unit: "л/100 км"))
             LabeledContent("Холостой ход", value: trip.distanceSeconds > 0 ? driveDuration(trip.idleSeconds) : "—")
             LabeledContent("На холостом ходу · оценка", value: driveVolume(trip.idleLitres))
-            LabeledContent("Покрытие расчёта топлива", value: driveDuration(trip.fuelSeconds))
+            LabeledContent("Покрытие расчёта топлива", value: coverage(trip.fuelCoverage, seconds: trip.fuelSeconds))
+            LabeledContent("Общее покрытие топлива и расстояния",
+                           value: coverage(trip.pairedFuelCoverage, seconds: trip.pairedFuelSeconds))
             LabeledContent("Покрытие расстояния", value: driveDuration(trip.distanceSeconds))
+            if trip.observedEngineSeconds > trip.fuelSeconds {
+                LabeledContent("Топливо неизвестно за", value: driveDuration(trip.observedEngineSeconds - trip.fuelSeconds))
+            }
             if let start = trip.estimatedEngineStart {
                 LabeledContent("Оценка запуска по 011F", value: start.formatted(date: .omitted, time: .standard))
                 if let connectedAt = trip.connectedAt, start < connectedAt {
                     LabeledContent("Работа до BLE · оценка", value: driveDuration(connectedAt.timeIntervalSince(start)))
                 }
             }
-            Text("Телеметрия и топливо до начала записи неизвестны. Расход рассчитан методом Speed Density.")
+            Text("До начала записи телеметрия и расход неизвестны. Литры рассчитаны по данным ЭБУ методом Speed Density. Режимы без достаточных данных исключены.")
                 .font(.footnote).foregroundStyle(palette.muted)
         }
         .monospacedDigit()
@@ -333,7 +338,6 @@ struct DriveSettingsSection: View {
     @State private var showsCalibration = false
     @State private var size: Int64?
     @State private var showsBackup = false
-    @AppStorage("fuelJournalCoverageAttested") private var autoCalibration = false
 
     var body: some View {
         GaugeSection(title: "Показания автомобиля") {
@@ -356,11 +360,7 @@ struct DriveSettingsSection: View {
                 LabeledContent("Место на устройстве", value: ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
                     .accessibilityIdentifier("history-space")
             }
-            Toggle("Уточнять расход по журналу заправок", isOn: $autoCalibration)
-                .onChange(of: autoCalibration) { _, enabled in
-                    if enabled { Task { await drive.service.updateFuelEstimate() } }
-                }
-            Text("Включайте, если записываете все заправки и всю работу двигателя между полными баками.")
+            Text("Уточнение расхода доступно после ручного подтверждения полного интервала заправок.")
                 .font(.footnote).foregroundStyle(.secondary)
             DisclosureGroup("Резервная копия и параметры расчёта") {
                 Button("Экспорт и копия базы") { showsBackup = true }.buttonStyle(GaugeActionStyle())
@@ -380,16 +380,21 @@ struct DriveCalibrationView: View {
     @State private var state: FuelCalibrationState?
     @State private var message: String?
     @State private var confirmsReset = false
+    @State private var confirmsCalibration = false
 
     var body: some View {
         GaugePage(spacing: GaugeSpacing.section) {
             Button("Закрыть") { dismiss() }.buttonStyle(GaugeActionStyle())
             GaugeHeading(title: "Параметры расчёта",
-                         subtitle: "Вводите заправки в гараже. Для подходящих интервалов коэффициент уточняется автоматически.")
+                         subtitle: "Калибровка требует двух полных заправок и непрерывных записей между ними.")
             GaugeSection(title: "Расчёт расхода") {
                 if let state {
                     LabeledContent("Множитель будущих оценок", value: driveValue(state.factor, unit: "×", precision: 3))
                     LabeledContent("Учтено интервалов", value: String(state.matchedFills))
+                    if let historical = state.historicUnvalidatedFactor {
+                        LabeledContent("Прежний коэффициент · требуется проверка", value: driveValue(historical, unit: "×", precision: 3))
+                    }
+                    Button("Проверить последний интервал") { confirmsCalibration = true }.buttonStyle(GaugeActionStyle())
                     if state.matchedFills > 0 || state.initialOdometer != nil {
                         Button("Сбросить коэффициент", role: .destructive) { confirmsReset = true }
                             .buttonStyle(GaugeActionStyle())
@@ -402,6 +407,12 @@ struct DriveCalibrationView: View {
             do { state = try await drive.archive.calibration() }
             catch { message = "Параметры расчёта недоступны." }
         }
+        .confirmationDialog("Подтвердить полноту интервала?", isPresented: $confirmsCalibration) {
+            Button("Подтверждаю, проверить расчёт") { Task { await verifyCalibration() } }
+            Button("Отмена", role: .cancel) {}
+        } message: {
+            Text("Подтвердите, что между последними полными баками записаны все заправки и вся работа двигателя.")
+        }
         .confirmationDialog("Сбросить действующий коэффициент?", isPresented: $confirmsReset) {
             Button("Сбросить", role: .destructive) { Task { await reset() } }
             Button("Отмена", role: .cancel) {}
@@ -410,13 +421,24 @@ struct DriveCalibrationView: View {
         }
     }
 
+    private func verifyCalibration() async {
+        do {
+            let ledger = try await drive.archive.maintenanceWithoutAttachments()
+            guard let interval = ledger.calibrationIntervals.first else { throw FuelCalibrationError.invalid }
+            let updated = try await drive.archive.calibrateFromJournal(startID: interval.start.id, endID: interval.end.id,
+                                                                      attestsCoverage: true)
+            state = updated
+            drive.settingCalibration(updated)
+            message = "Коэффициент применён к новым расчётам."
+        } catch { message = error.localizedDescription }
+    }
+
     private func reset() async {
         do {
             let changed = try await drive.archive.resetCalibration()
             state = changed
             drive.settingCalibration(changed)
-            UserDefaults.standard.set(false, forKey: "fuelJournalCoverageAttested")
-            message = "Уточнение расхода приостановлено. Его можно снова включить в настройках."
+            message = "Сброс сохранён. Для нового расчёта понадобится интервал, начавшийся после сброса."
         } catch { message = error.localizedDescription }
     }
 }
@@ -447,6 +469,11 @@ private func driveVolume(_ litres: Double?) -> String {
     if litres > 0 && litres < 0.001 { return "Менее 1 мл" }
     if litres > 0 && litres < 0.1 { return driveValue(litres * 1000, unit: "мл", precision: 0) }
     return driveValue(litres, unit: "л")
+}
+
+private func coverage(_ fraction: Double?, seconds: Double?) -> String {
+    guard let fraction, let seconds else { return "—" }
+    return fraction.formatted(.percent.precision(.fractionLength(0))) + " · " + driveDuration(seconds)
 }
 
 private func driveDuration(_ seconds: Double) -> String {

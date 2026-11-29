@@ -6,6 +6,7 @@ public struct MaintenanceFuelInterval: Identifiable, Sendable {
     public let end: MaintenanceFill
     public let litres: Double
     public let distanceKm: Double
+    public let participants: [MaintenanceFill]
     public var litresPer100km: Double { 100 * litres / distanceKm }
 }
 
@@ -29,7 +30,20 @@ extension MaintenanceLedger {
         guard fills.allSatisfy({ $0.date.value != nil }) else { return [] }
         let ordered = fills.sorted { ($0.date.value ?? .distantPast) < ($1.date.value ?? .distantPast) }
         let duplicateDates = Set(Dictionary(grouping: ordered, by: \.date.value).filter { $0.value.count > 1 }.keys)
+        var duplicates = Set<UUID>()
+        for (index, entry) in ordered.enumerated() {
+            for other in ordered[..<index].reversed() {
+                guard let date = entry.date.value, let otherDate = other.date.value,
+                      date.timeIntervalSince(otherDate) <= 120 else { break }
+                if entry.independentPurchaseConfirmed != true && other.independentPurchaseConfirmed != true
+                    && entry.mayDuplicate(other) {
+                    duplicates.insert(entry.id)
+                    duplicates.insert(other.id)
+                }
+            }
+        }
         var start: MaintenanceFill?
+        var participants: [MaintenanceFill] = []
         var previous: MaintenanceFill?
         var lastKnownOdometer: Double?
         var volume = 0.0
@@ -40,7 +54,8 @@ extension MaintenanceLedger {
             let hasExactOdometer = entry.odometer.certainty == .exact && km.map { $0.isFinite && $0 >= 0 } == true
             let reliableDateAndVolume = entry.date.certainty == .exact && entry.litres.isFinite && entry.litres > 0
             let needsExactOdometer = requireAllOdometers || entry.fullTank
-            let reliable = reliableDateAndVolume && (!needsExactOdometer || hasExactOdometer)
+            let reliable = reliableDateAndVolume && !duplicates.contains(entry.id)
+                && (!needsExactOdometer || hasExactOdometer)
             if let previous {
                 complete = complete && reliable && (entry.date.value ?? .distantPast) > (previous.date.value ?? .distantPast)
                 if hasExactOdometer, let km, let lastKnownOdometer {
@@ -48,15 +63,20 @@ extension MaintenanceLedger {
                 }
             }
             if hasExactOdometer { lastKnownOdometer = km }
-            if start != nil { volume += entry.litres }
+            if start != nil {
+                volume += entry.litres
+                participants.append(entry)
+            }
             if entry.fullTank {
                 if complete, let start, let left = start.odometer.value, let right = entry.odometer.value,
                    volume.isFinite && right > left,
                    !duplicateDates.contains(entry.date.value) {
-                    result.append(.init(start: start, end: entry, litres: volume, distanceKm: right - left))
+                    result.append(.init(start: start, end: entry, litres: volume, distanceKm: right - left,
+                                        participants: participants))
                 }
                 start = reliable ? entry : nil
                 complete = reliable && !duplicateDates.contains(entry.date.value)
+                participants = reliable ? [entry] : []
                 volume = 0
                 lastKnownOdometer = reliable ? km : nil
             }

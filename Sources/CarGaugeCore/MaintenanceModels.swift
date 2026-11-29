@@ -367,6 +367,9 @@ public struct MaintenanceOdometer: Codable, Sendable, Identifiable {
 
 public struct MaintenanceFill: Codable, Sendable, Identifiable {
     public var id: UUID
+    public var revision: Int?
+    public var independentPurchaseConfirmed: Bool?
+    public var derivedField: FuelPurchase.Field?
     public var date: MaintenanceValue<Date>
     public var odometer: MaintenanceValue<Double>
     public var litres: Double
@@ -394,5 +397,14 @@ public struct MaintenanceFill: Codable, Sendable, Identifiable {
         guard let unitPriceMinor else { return totalMinor }
         let calculated = (litres * Double(unitPriceMinor)).rounded()
         return totalMinor ?? Int64(exactly: calculated)
+    }
+
+    func mayDuplicate(_ other: Self) -> Bool {
+        guard id != other.id, let date = date.value, let otherDate = other.date.value,
+              abs(date.timeIntervalSince(otherDate)) <= 120, abs(litres - other.litres) < 0.01,
+              fullTank == other.fullTank else { return false }
+        if let km = odometer.value, let otherKm = other.odometer.value, abs(km - otherKm) > 1 { return false }
+        if let cost = knownCost, let otherCost = other.knownCost, cost != otherCost { return false }
+        return true
     }
 }

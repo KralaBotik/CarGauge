@@ -182,6 +182,12 @@ struct MaintenanceView: View {
                     if let hours = counters.observedEngineHours {
                         LabeledContent("Записанная работа двигателя", value: number(hours, unit: "ч"))
                     }
+                    if let seconds = portal.usage?.undatedObservedSeconds, seconds > 0 {
+                        LabeledContent("Работа без достоверной даты", value: number(seconds / 3600, unit: "ч"))
+                    }
+                    if let distance = portal.usage?.undatedDistanceKm, distance > 0 {
+                        LabeledContent("Пробег без достоверной даты", value: number(distance, unit: "км"))
+                    }
                     if let seconds = portal.usage?.additionalRunTimeSeconds, seconds > 0 {
                         LabeledContent("Оценка до подключения", value: "≈" + number(seconds / 3600, unit: "ч"))
                     }

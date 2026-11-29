@@ -10,6 +10,7 @@ public actor TelemetryArchive {
         let origin: Double
         var previous: TripFrame
         var writeGap = false
+        var calendarTrusted = true
     }
 
     private struct PendingEnd {
@@ -41,6 +42,7 @@ public actor TelemetryArchive {
                 try Self.importV1DiagnosticReceipts(db)
                 try db.execute("PRAGMA user_version=2")
             }
+            try Self.installFuelEvidenceSchema(db)
             try db.execute("CREATE INDEX IF NOT EXISTS event_fuel_diagnostics ON event(id) WHERE kind='fuel_diagnostic'")
             try db.execute("UPDATE trip SET finish = 'app_interrupted' WHERE finish IS NULL")
             try db.execute("""
@@ -66,11 +68,13 @@ public actor TelemetryArchive {
             let interrupted = active.writeGap || elapsed > TripInterval.maximumGap || frame.rpm == nil
                 || active.previous.rpm == nil || (active.previous.rpm == 0 && frame.rpm != 0)
             let delta = interrupted ? nil : TripInterval.between(active.previous, frame)
+            let clockChanged = abs(frame.timestamp.timeIntervalSince(active.previous.timestamp) - elapsed) > 2
+            let calendarTrusted = active.calendarTrusted && !clockChanged
             do {
                 try db.transaction {
                     try Self.saveFrame(frame, id: active.id, elapsed: frame.monotonic - active.origin,
-                                       delta: delta, interrupted: interrupted, database: db)
-                    if abs(frame.timestamp.timeIntervalSince(active.previous.timestamp) - elapsed) > 2 {
+                                       delta: delta, interrupted: interrupted, calendarTrusted: calendarTrusted, database: db)
+                    if clockChanged && active.calendarTrusted {
                         try db.run("INSERT INTO event(trip_id,utc,kind,payload) VALUES (?,?,?,?)",
                                    [.integer(active.id), .time(frame.timestamp), .text("wall_clock_change"), .text("UTC discontinuity")])
                     }
@@ -87,22 +91,34 @@ public actor TelemetryArchive {
                 self.active?.writeGap = true
                 throw error
             }
-            self.active = stopped ? nil : Active(owner: owner, id: active.id, origin: active.origin, previous: frame)
+            self.active = stopped ? nil : Active(owner: owner, id: active.id, origin: active.origin, previous: frame,
+                                                 calendarTrusted: calendarTrusted)
             return active.id
-        } else if frame.rpm != 0 && (frame.rpm != nil ||
-                    frame.readings.contains { $0.signal == .coolant && $0.quality == .received }) {
+        } else if let rpm = frame.rpm, rpm.isFinite, rpm > 0 {
             let id = try db.transaction {
                 try db.run("INSERT INTO trip(owner,started_utc,last_utc,engine_start_utc,connected_utc) VALUES (?,?,?,?,?)",
                     [.text(owner.uuidString), .time(frame.timestamp), .time(frame.timestamp),
                      .time(frame.estimatedEngineStart), .time(frame.connectedAt)])
                 let id = db.lastID
-                try Self.saveFrame(frame, id: id, elapsed: 0, delta: nil, interrupted: false, database: db)
+                try Self.saveFrame(frame, id: id, elapsed: 0, delta: nil, interrupted: false, calendarTrusted: true, database: db)
                 try db.run("UPDATE gap SET resumed_utc=? WHERE resumed_utc IS NULL AND trip_id != ?",
                            [.time(frame.timestamp), .integer(id)])
                 return id
             }
             active = Active(owner: owner, id: id, origin: frame.monotonic, previous: frame)
             return id
+        }
+        if !frame.readings.isEmpty {
+            try db.transaction {
+                for sample in frame.readings where sample.monotonic.isFinite {
+                    try db.run("""
+                        INSERT INTO unassigned_reading(owner,signal,utc,tick,value,quality,bytes) VALUES(?,?,?,?,?,?,?)
+                        ON CONFLICT(owner,signal,tick) DO NOTHING
+                        """, [.text(owner.uuidString), .integer(Int64(sample.signal.rawValue)), .time(sample.timestamp),
+                              .real(sample.monotonic), .optional(sample.value), .text(sample.quality.rawValue),
+                              .text(sample.bytes.map { String(format: "%02X", $0) }.joined())])
+                }
+            }
         }
         return nil
     }
@@ -178,9 +194,12 @@ public actor TelemetryArchive {
         try db.query("""
             SELECT t.id,t.started_utc,t.last_utc,t.finish,t.engine_start_utc,MAX(f.elapsed),
               SUM(f.observed),SUM(f.km),SUM(CASE WHEN f.km IS NOT NULL THEN f.observed ELSE 0 END),
-              SUM(f.litres),SUM(CASE WHEN f.litres IS NOT NULL THEN f.observed ELSE 0 END),
+              SUM(f.litres),SUM(COALESCE(f.fuel_covered_seconds,CASE WHEN f.litres IS NOT NULL THEN f.observed ELSE 0 END)),
               100*SUM(f.paired_litres)/NULLIF(SUM(f.paired_km),0),SUM(f.idle),SUM(f.idle_litres),MAX(f.speed),
-              t.connected_utc
+              t.connected_utc,
+              SUM(COALESCE(f.fuel_paired_seconds,CASE WHEN f.paired_litres IS NOT NULL THEN f.observed ELSE 0 END)),
+              CASE WHEN COUNT(DISTINCT CASE WHEN f.litres IS NOT NULL THEN COALESCE(f.fuel_method,'legacy-unknown') END)=1
+                THEN MIN(CASE WHEN f.litres IS NOT NULL THEN COALESCE(f.fuel_method,'legacy-unknown') END) END
             FROM (SELECT * FROM trip t WHERE \(condition) ORDER BY id DESC LIMIT ?) t
               JOIN frame f ON f.trip_id=t.id GROUP BY t.id ORDER BY t.id DESC
             """, bindings) { row in
@@ -194,7 +213,8 @@ public actor TelemetryArchive {
                 distanceSeconds: sqlite3_column_double(row, 8), litres: DriveSQL.number(row, 9),
                 fuelSeconds: sqlite3_column_double(row, 10), averageLitresPer100km: DriveSQL.number(row, 11),
                 idleSeconds: sqlite3_column_double(row, 12), idleLitres: DriveSQL.number(row, 13),
-                peakSpeed: DriveSQL.number(row, 14)))
+                peakSpeed: DriveSQL.number(row, 14), pairedFuelSeconds: DriveSQL.number(row, 16),
+                fuelMethod: DriveSQL.string(row, 17)))
         }
         return trips
     }
@@ -267,22 +287,35 @@ public actor TelemetryArchive {
     public func calibration() throws -> FuelCalibrationState {
         let db = try database()
         let epoch = try Self.calibrationEpoch(db)
-        let factor = try db.scalar("SELECT SUM(litres)/NULLIF(SUM(base_litres),0) FROM fill WHERE id>?", [.integer(epoch)]) ?? 1
+        let filter = """
+            FROM fill f JOIN fuel_calibration_audit a ON a.fill_id=f.id
+            WHERE f.id>? AND a.decision='accepted' AND a.method=?
+            """
+        let args: [DriveSQL.Value] = [.integer(epoch), .text(SpeedDensity.modelKey)]
+        let factor = try db.scalar("SELECT SUM(f.litres)/NULLIF(SUM(f.base_litres),0) " + filter, args) ?? 1
         guard factor.isFinite, factor > 0 else { throw FuelCalibrationError.invalid }
-        let count = try db.scalar("SELECT COUNT(*) FROM fill WHERE id>?", [.integer(epoch)]) ?? 0
+        let count = try db.scalar("SELECT COUNT(*) " + filter, args) ?? 0
+        let legacy = """
+            FROM fill f WHERE NOT EXISTS(SELECT 1 FROM fuel_calibration_audit a WHERE a.fill_id=f.id)
+            """
+        let historicalFactor = try db.scalar("SELECT SUM(f.litres)/NULLIF(SUM(f.base_litres),0) " + legacy)
+        let historicalCount = Int(try db.scalar("SELECT COUNT(*) " + legacy) ?? 0)
         var start: (Double, Date)?
         try db.query("SELECT odometer,utc FROM fill_start WHERE id=1") { row in
             start = (sqlite3_column_double(row, 0), Date(timeIntervalSince1970: sqlite3_column_double(row, 1)))
         }
-        return FuelCalibrationState(factor: factor, initialOdometer: start?.0, initialDate: start?.1, matchedFills: Int(count))
+        return FuelCalibrationState(factor: factor, initialOdometer: start?.0, initialDate: start?.1,
+                                    matchedFills: Int(count), historicUnvalidatedFactor: historicalFactor,
+                                    historicUnvalidatedFills: historicalCount)
     }
 
-    public func resetCalibration() throws -> FuelCalibrationState {
+    public func resetCalibration(at date: Date = .now) throws -> FuelCalibrationState {
         let db = try database()
         guard active == nil, pendingEnd == nil else { throw FuelCalibrationError.activeEngine }
         try db.transaction {
             let lastID = Int64(try db.scalar("SELECT COALESCE(MAX(id),0) FROM fill") ?? 0)
             try Self.saveLocalState(lastID, key: "fuel-calibration-epoch", in: db)
+            try Self.saveLocalState(date.timeIntervalSince1970, key: "fuel-calibration-reset-utc", in: db)
             try db.run("DELETE FROM fill_start WHERE id=1", [])
         }
         return try calibration()
@@ -322,16 +355,19 @@ public actor TelemetryArchive {
 
         let after = Int64(try db.scalar("SELECT trip_cursor FROM fill_start WHERE id=1") ?? 0)
         let through = Int64(try db.scalar("SELECT COALESCE(MAX(id),0) FROM trip") ?? 0)
-        try db.transaction {
-            try Self.commitCalibration(db, start: start, end: date, officialKm: officialKm, litres: litres,
-                                       afterTrip: after, throughTrip: through)
+        let rejected = try db.transaction { () throws -> FuelCalibrationError? in
+            if let rejected = try Self.commitCalibration(db, start: start, end: date, officialKm: officialKm, litres: litres,
+                                                          afterTrip: after, throughTrip: through) { return rejected }
             try db.run("UPDATE fill_start SET odometer=?,utc=?,trip_cursor=(SELECT MAX(id) FROM trip) WHERE id=1",
                        [.real(odometer), .time(date)])
+            return nil
         }
+        if let rejected { throw rejected }
         return try calibration()
     }
 
-    public func calibrateFromJournal(startID: UUID, endID: UUID, attestsCoverage: Bool) throws -> FuelCalibrationState {
+    public func calibrateFromJournal(startID: UUID, endID: UUID, attestsCoverage: Bool,
+                                     allowsOlderInterval: Bool = false) throws -> FuelCalibrationState {
         let db = try database()
         guard active == nil, pendingEnd == nil else { throw FuelCalibrationError.activeEngine }
         guard attestsCoverage else { throw FuelCalibrationError.unobserved }
@@ -340,33 +376,57 @@ public actor TelemetryArchive {
               let start = interval.start.date.value, let end = interval.end.date.value, end > start else {
             throw FuelCalibrationError.invalid
         }
-        // Start and finish dates are owner supplied. A trip crossing either point
-        // makes the calibration interval ambiguous.
+        let epoch = try Self.calibrationEpoch(db)
+        func reject(_ error: FuelCalibrationError, as decision: String) throws -> FuelCalibrationState {
+            try db.transaction {
+                try Self.appendCalibrationAudit(db, fill: nil, start: start, end: end, method: SpeedDensity.modelKey,
+                    decision: decision, coverage: nil, sources: interval.participants, epoch: epoch)
+            }
+            throw error
+        }
+        let resetTime = try db.scalar("SELECT CAST(CAST(payload AS TEXT) AS REAL) FROM health_state WHERE key='fuel-calibration-reset-utc'")
+        if !allowsOlderInterval, let resetTime, start.timeIntervalSince1970 < resetTime {
+            return try reject(.previousEpoch, as: "before_reset_boundary")
+        }
+        // A trip crossing an owner-supplied tank boundary makes the interval ambiguous.
         let crossing = try db.scalar("""
             SELECT COUNT(*) FROM trip WHERE (started_utc<? AND last_utc>?)
               OR (started_utc<? AND last_utc>?)
             """, [.time(start), .time(start), .time(end), .time(end)]) ?? 0
-        guard crossing == 0 else { throw FuelCalibrationError.unobserved }
+        guard crossing == 0 else { return try reject(.unobserved, as: "trip_crosses_fill_boundary") }
         let first = try db.scalar("SELECT MIN(id) FROM trip WHERE started_utc>=? AND last_utc<=?",
                                   [.time(start), .time(end)])
         let last = try db.scalar("SELECT MAX(id) FROM trip WHERE started_utc>=? AND last_utc<=?",
                                  [.time(start), .time(end)])
-        guard let first, let last, first >= 1, first <= last else { throw FuelCalibrationError.coverage }
-        try db.transaction {
-            try Self.commitCalibration(db, start: start, end: end, officialKm: interval.distanceKm, litres: interval.litres,
-                                       afterTrip: Int64(first) - 1, throughTrip: Int64(last))
+        guard let first, let last, first >= 1, first <= last else {
+            return try reject(.coverage, as: "no_recorded_trips")
         }
+        let rejected = try db.transaction {
+            try Self.commitCalibration(db, start: start, end: end, officialKm: interval.distanceKm, litres: interval.litres,
+                afterTrip: Int64(first) - 1, throughTrip: Int64(last), sources: interval.participants)
+        }
+        if let rejected { throw rejected }
         return try calibration()
     }
 
     private static func commitCalibration(_ db: DriveSQL, start: Date, end date: Date, officialKm: Double,
-                                          litres: Double, afterTrip: Int64, throughTrip: Int64) throws {
+                                          litres: Double, afterTrip: Int64, throughTrip: Int64,
+                                          sources: [MaintenanceFill] = []) throws -> FuelCalibrationError? {
         guard officialKm.isFinite, officialKm > 0, litres.isFinite, litres > 0, date > start else {
             throw FuelCalibrationError.invalid
         }
-        let overlapping = try db.scalar("SELECT COUNT(*) FROM fill WHERE id>? AND start_utc<? AND end_utc>?",
-                                        [.integer(try calibrationEpoch(db)), .time(date), .time(start)]) ?? 0
-        guard overlapping == 0 else { throw FuelCalibrationError.alreadyCalibrated }
+        let epoch = try calibrationEpoch(db)
+        func reject(_ error: FuelCalibrationError, as decision: String,
+                    coverage: (engine: Double, fuel: Double, km: Double)? = nil) throws -> FuelCalibrationError {
+            try appendCalibrationAudit(db, fill: nil, start: start, end: date, method: SpeedDensity.modelKey,
+                decision: decision, coverage: coverage, sources: sources, epoch: epoch)
+            return error
+        }
+        let overlapping = try db.scalar("""
+            SELECT COUNT(*) FROM fill f JOIN fuel_calibration_audit a ON a.fill_id=f.id
+            WHERE f.id>? AND a.decision='accepted' AND f.start_utc<? AND f.end_utc>?
+            """, [.integer(epoch), .time(date), .time(start)]) ?? 0
+        guard overlapping == 0 else { return try reject(.alreadyCalibrated, as: "overlapping_interval") }
         let invalid = try db.scalar("""
             SELECT COUNT(*) FROM trip t WHERE t.id>? AND t.id<=?
               AND (t.finish IS NULL OR t.finish!='engine_stopped' OR t.engine_start_utc IS NULL
@@ -374,44 +434,56 @@ public actor TelemetryArchive {
                 OR EXISTS(SELECT 1 FROM gap g WHERE g.trip_id=t.id)
                 OR EXISTS(SELECT 1 FROM event e WHERE e.trip_id=t.id AND kind='wall_clock_change'))
             """, [.integer(afterTrip), .integer(throughTrip), .time(start), .time(start), .time(date)]) ?? 0
-        guard invalid == 0 else { throw FuelCalibrationError.unobserved }
+        guard invalid == 0 else { return try reject(.unobserved, as: "unobserved_engine_boundary") }
 
         var coverage = (engine: 0.0, fuel: 0.0, km: 0.0, base: 0.0)
         try db.query("""
-            SELECT SUM(x.observed)+SUM(x.before_record), SUM(x.fuel_seconds), SUM(x.paired_km), SUM(x.base)
+            SELECT SUM(x.engine)+SUM(x.before_record), SUM(x.fuel_seconds), SUM(x.paired_km), SUM(x.base)
             FROM (
-              SELECT SUM(f.observed) AS observed, MAX(0,t.started_utc-t.engine_start_utc) AS before_record,
-                SUM(CASE WHEN f.base_litres IS NOT NULL THEN f.observed ELSE 0 END) AS fuel_seconds,
-                SUM(f.paired_km) AS paired_km,SUM(f.base_litres) AS base
+              SELECT MAX(SUM(f.observed),COALESCE(MIN(CASE WHEN f.rpm=0 THEN f.elapsed END),MAX(f.elapsed))) AS engine,
+                MAX(0,t.started_utc-t.engine_start_utc) AS before_record,
+                SUM(CASE WHEN f.fuel_method=? AND f.base_litres IS NOT NULL
+                   THEN COALESCE(f.fuel_paired_seconds,0) ELSE 0 END) AS fuel_seconds,
+                SUM(CASE WHEN f.fuel_method=? THEN f.paired_km END) AS paired_km,
+                SUM(CASE WHEN f.fuel_method=? THEN f.base_litres END) AS base
               FROM trip t JOIN frame f ON f.trip_id=t.id
               WHERE t.id>? AND t.id<=? GROUP BY t.id
             ) x
-            """, [.integer(afterTrip), .integer(throughTrip)]) { row in
+            """, [.text(SpeedDensity.modelKey), .text(SpeedDensity.modelKey), .text(SpeedDensity.modelKey),
+                  .integer(afterTrip), .integer(throughTrip)]) { row in
             coverage = (sqlite3_column_double(row, 0), sqlite3_column_double(row, 1),
                         sqlite3_column_double(row, 2), sqlite3_column_double(row, 3))
         }
-        guard coverage.base > 0, coverage.engine > 0, coverage.fuel / coverage.engine >= 0.90,
+        guard coverage.base > 0, coverage.engine > 0, abs(coverage.fuel - coverage.engine) < 0.000_001,
               (0.90...1.10).contains(coverage.km / officialKm), (litres / coverage.base).isFinite else {
-            throw FuelCalibrationError.coverage
+            return try reject(.coverage, as: "insufficient_paired_fuel_coverage",
+                              coverage: (coverage.engine, coverage.fuel, coverage.km))
         }
         try db.run("INSERT INTO fill(start_utc,end_utc,km,litres,base_litres,engine_seconds,fuel_seconds,paired_km) VALUES(?,?,?,?,?,?,?,?)",
                    [.time(start), .time(date), .real(officialKm), .real(litres), .real(coverage.base),
                     .real(coverage.engine), .real(coverage.fuel), .real(coverage.km)])
+        try appendCalibrationAudit(db, fill: db.lastID, start: start, end: date, method: SpeedDensity.modelKey,
+                                   decision: "accepted", coverage: (coverage.engine, coverage.fuel, coverage.km),
+                                   sources: sources, epoch: epoch)
+        return nil
     }
 
     private static func saveFrame(_ frame: TripFrame, id: Int64, elapsed: Double,
-                           delta: TripInterval?, interrupted: Bool, database db: DriveSQL) throws {
+                           delta: TripInterval?, interrupted: Bool, calendarTrusted: Bool, database db: DriveSQL) throws {
         try db.run("""
             INSERT INTO frame(trip_id,utc,elapsed,rpm,speed,rate,calibration,observed,km,base_litres,litres,
-                              paired_km,paired_litres,idle,idle_litres,discontinuous,fuel_method,fuel_valid_for)
-                              VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                              paired_km,paired_litres,idle,idle_litres,discontinuous,fuel_method,fuel_valid_for,
+                              fuel_covered_seconds,fuel_paired_seconds,calendar_trusted)
+                              VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """, [.integer(id), .time(frame.timestamp), .real(elapsed), .optional(frame.rpm), .optional(frame.speed),
                   .optional(frame.fuel?.litresPerHour), .optional(frame.fuel?.calibration),
                   .real(delta?.observedSeconds ?? 0), .optional(delta?.distanceKm), .optional(delta?.baseLitres),
                   .optional(delta?.litres), .optional(delta?.pairedKm), .optional(delta?.pairedLitres),
                   .real(delta?.idleSeconds ?? 0), .optional(delta?.idleLitres), .integer(interrupted ? 1 : 0),
-                  frame.fuel.map { _ in .text(FuelRate.method) } ?? .null,
-                  .optional(frame.fuel?.validUntil.map { $0 - frame.monotonic })])
+                  frame.fuel.map { .text($0.modelKey) } ?? .null,
+                  .optional(frame.fuel?.validUntil.map { $0 - frame.monotonic }),
+                  .real(delta?.fuelCoveredSeconds ?? 0), .real(delta?.pairedCoveredSeconds ?? 0),
+                  .integer(calendarTrusted ? 1 : 0)])
         let frameID = db.lastID
         for reading in frame.readings {
             try db.run("INSERT INTO reading(frame_id,signal,utc,offset,value,quality,bytes) VALUES(?,?,?,?,?,?,?)",
