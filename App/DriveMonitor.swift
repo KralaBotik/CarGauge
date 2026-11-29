@@ -201,7 +201,6 @@ import Foundation
                               fuelSpeedCoherent: evaluation.coherentSpeed != nil)
         do {
             let trip = try await archive.record(owner: owner, frame: frame)
-            if let diagnostic { try await archive.saveFuelDiagnostic(diagnostic, owner: owner) }
             if liveOwner == owner {
                 await health.evaluate(owner: owner, readings: readings, telemetry: frame,
                                       tripID: trip, thresholds: thresholds)
@@ -214,7 +213,13 @@ import Foundation
                 storageError = nil
             }
         } catch {
-            storageError = error.localizedDescription
+            if liveOwner == owner { storageError = error.localizedDescription }
+        }
+        if let diagnostic, liveOwner == owner {
+            do { try await archive.saveFuelDiagnostic(diagnostic, owner: owner) }
+            catch {
+                if liveOwner == owner { storageError = error.localizedDescription }
+            }
         }
         if let linkFailure { throw linkFailure }
     }

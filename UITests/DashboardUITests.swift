@@ -153,7 +153,7 @@ final class DashboardUITests: XCTestCase {
         let details = app.buttons["Запчасти, расходы и комментарий"].firstMatch
         reveal(details, in: app)
         details.tap()
-        let comment = app.descendants(matching: .any)["Комментарий к работе"].firstMatch
+        let comment = app.textFields["Комментарий к работе"].firstMatch
         reveal(comment, in: app)
         comment.tap()
         comment.typeText("retained 092")
@@ -161,6 +161,7 @@ final class DashboardUITests: XCTestCase {
         // The field can scroll toward the keyboard. Move back toward the first row if needed.
         for _ in 0..<3 where !component.isHittable { app.swipeDown() }
         XCTAssertTrue(component.isHittable)
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
         component.tap()
         let close = app.buttons["close-maintenance-components"]
         XCTAssertTrue(close.waitForExistence(timeout: responseTimeout))
@@ -181,6 +182,13 @@ final class DashboardUITests: XCTestCase {
         search.typeText("ZZZ")
         XCTAssertTrue(app.descendants(matching: .any)["component-no-results"].firstMatch.waitForExistence(timeout: responseTimeout))
         snapshot(app, named: "48-Component-Search")
+        if !close.isHittable {
+            let cancelSearch = app.buttons.matching(NSPredicate(format: "label IN %@", ["Отмена", "Cancel"]))
+                .allElementsBoundByIndex.first(where: { $0.isHittable })
+            XCTAssertTrue(cancelSearch != nil)
+            cancelSearch?.tap()
+        }
+        XCTAssertTrue(close.isHittable)
         close.tap()
         for _ in 0..<3 where !component.isHittable { app.swipeDown() }
         component.tap()
