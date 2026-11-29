@@ -132,7 +132,7 @@ extension TelemetryArchive {
                 LEFT JOIN reading_provenance p ON p.frame_id=r.frame_id AND p.signal=r.signal
             UNION ALL
             SELECT elapsed,utc,NULL,rate,NULL,NULL,fuel_method,NULL,NULL,NULL FROM selected
-            ORDER BY offset,signal
+            ORDER BY 1,3
             """, arguments) { row in
             let elapsed = sqlite3_column_double(row, 0)
             let date = Date(timeIntervalSince1970: sqlite3_column_double(row, 1))

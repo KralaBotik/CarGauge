@@ -657,9 +657,10 @@ enum MeasurementPhase: Hashable {
                     }
                     let readVoltage = !recordsDrive || drive.shouldReadVoltage(at: DriveClock.now)
                     var snapshot = try await client.readSupplementary(source: source, coolant: reading,
-                        skipping: supplementaryRecovery.skippedSensors, includeVoltage: readVoltage)
+                        skipping: supplementaryRecovery.skippedSensors, includeVoltage: readVoltage,
+                        nextCoolantAt: recordsDrive ? nextCoolantAt : nil)
                     guard !Task.isCancelled, id == runID else { return }
-                    if !readVoltage, let previous = supplementary, previous.voltage?.isFresh(at: .now) == true {
+                    if (!readVoltage || client.voltageDeferredForCoolant), let previous = supplementary, previous.voltage?.isFresh(at: .now) == true {
                         snapshot.voltage = previous.voltage
                         snapshot.voltageSource = previous.voltageSource
                     }

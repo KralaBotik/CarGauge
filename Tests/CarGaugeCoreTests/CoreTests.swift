@@ -299,3 +299,17 @@ import Testing
     }
     #expect(transport.commands.filter { $0 == "ATRV" }.count == 1)
 }
+
+@MainActor
+@Test func expiredCoolantSlotDefersVoltageButKeepsRPM() async throws {
+    let transport = ScriptedTransport()
+    transport.responses = ["ATZ": "ELM327 v2.3", "0105": "41057B", "010C": "410C0D48",
+                           "0142": "NO DATA", "ATRV": "14.2V"]
+    let client = ELM327Client(transport: transport)
+    try await client.initialize()
+    let coolant = try await client.readCoolant()
+    let result = try await client.readSupplementary(source: .vehicle, coolant: coolant, nextCoolantAt: DriveClock.now)
+    #expect(result.rpm?.value == 850)
+    #expect(result.voltage == nil && client.voltageDeferredForCoolant)
+    #expect(!transport.commands.contains("0142") && !transport.commands.contains("ATRV"))
+}

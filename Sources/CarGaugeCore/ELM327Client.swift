@@ -51,6 +51,7 @@ public struct SupplementaryRecovery: Sendable {
     private var initialCoolant: Reading?
     public private(set) var adapterIdentification: String?
     public private(set) var lastCommand: String?
+    public private(set) var voltageDeferredForCoolant = false
     private var requestStartedAt: Date?
     private var observedProtocol: DiagnosticProtocol?
     public private(set) var latestDriveReadings: [DriveSignal: DriveReading] = [:]
@@ -115,10 +116,11 @@ public struct SupplementaryRecovery: Sendable {
     /// Coolant is published first by the caller; slow optional sensors never hide it.
     public func readSupplementary(source: DataSource, coolant: Reading,
                                   skipping sensors: Set<SupplementarySensor> = [],
-                                  includeVoltage: Bool = true) async throws -> TelemetrySnapshot {
+                                  includeVoltage: Bool = true, nextCoolantAt: Double? = nil) async throws -> TelemetrySnapshot {
         try beginSequence()
         defer { sequenceInProgress = false }
         var rpm: Reading?
+        voltageDeferredForCoolant = false
         latestDriveReadings[.rpm] = nil
         latestDriveReadings[.ecuVoltage] = nil
         latestDriveReadings[.adapterVoltage] = nil
@@ -135,7 +137,7 @@ public struct SupplementaryRecovery: Sendable {
         }
         var voltage: Reading?
         if includeVoltage && voltageSupported && !sensors.contains(.voltage) && (voltageRetryAfter.map { $0 <= Date() } ?? true) {
-            if voltageSource == .ecu {
+            if voltageSource == .ecu, canReadVoltage(before: nextCoolantAt) {
                 let response = try await exchangeOptional(OBDPID.moduleVoltage.rawValue, timeoutFailure: .ecuVoltage)
                 do {
                     voltage = try acceptPrimary(.moduleVoltage, signal: .ecuVoltage, response: response)
@@ -143,7 +145,7 @@ public struct SupplementaryRecovery: Sendable {
                     voltageSource = .adapter
                 }
             }
-            if voltageSource == .adapter {
+            if voltageSource == .adapter, canReadVoltage(before: nextCoolantAt) {
                 let response = try await exchangeOptional("ATRV", timeoutFailure: .adapterVoltage)
                 do {
                     let value = try OBDDecoder.adapterVoltage(response)
@@ -161,6 +163,13 @@ public struct SupplementaryRecovery: Sendable {
         }
         try Task.checkCancellation()
         return TelemetrySnapshot(source: source, coolant: coolant, rpm: rpm, voltage: voltage, voltageSource: voltageSource)
+    }
+
+    private func canReadVoltage(before deadline: Double?) -> Bool {
+        guard let deadline else { return true }
+        let canStart = deadline - DriveClock.now >= 0.22
+        if !canStart { voltageDeferredForCoolant = true }
+        return canStart
     }
 
     func exchangeDiagnostic(_ request: DiagnosticRequest) async throws -> String {
