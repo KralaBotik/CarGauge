@@ -46,7 +46,7 @@ enum DiagnosticRequest: Equatable, Sendable {
 
     public init(firstObservedCoolantAt: Date?, adapterName: String?, adapterIdentification: String? = nil,
                 source: DataSource = .vehicle, stationaryConfirmedByUser: Bool = false,
-                scope: Scope = .full, now: Date = .now) {
+                scope: Scope = .full, profile: VehicleProfile? = nil, now: Date = .now) {
         self.scope = scope
         switch scope {
         case .full:
@@ -58,6 +58,7 @@ enum DiagnosticRequest: Equatable, Sendable {
         report = DiagnosticReport(startedAt: now, firstObservedCoolantAt: firstObservedCoolantAt,
                                   adapterName: adapterName, adapterIdentification: adapterIdentification, source: source,
                                   stationaryConfirmedByUser: stationaryConfirmedByUser)
+        report.profileConfirmedByOwner = profile
     }
 
     public func interrupt(_ reason: String, at now: Date = .now) {

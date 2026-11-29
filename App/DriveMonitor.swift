@@ -212,6 +212,10 @@ import Foundation
                                      timeBudget: max(0, nextCoolantAt - started))
             degradedSignals = plan.overdue
             for signal in requests {
+                guard plan.expectedCost(for: signal) <= nextCoolantAt - DriveClock.now else {
+                    plan.deferPlanned(signal)
+                    continue
+                }
                 optionalCommand = signal.command
                 let requestTime = DriveClock.now
                 let reading = try await client.readDriveSignal(signal)
@@ -349,7 +353,7 @@ import Foundation
             lastAutomatic = .now
             scheduledOnLink = true
             automatic = DiagnosticSurvey(firstObservedCoolantAt: firstObservation, adapterName: adapter,
-                                         adapterIdentification: client.adapterIdentification, source: source, scope: .codesOnly)
+                                         adapterIdentification: client.adapterIdentification, source: source, scope: .codesOnly, profile: confirmedVehicleProfile)
         }
         guard let survey = automatic else { return }
         let started = DriveClock.now

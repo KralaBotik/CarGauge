@@ -27,6 +27,9 @@ public struct ArchivedReading: Codable, Sendable {
     public let quality: String
     public let source: String
     public let dataHex: String?
+    public let requestedAt: Date?
+    public let protocolID: String?
+    public let decoderVersion: Int?
 }
 
 public struct ArchivedGap: Codable, Sendable {
@@ -54,6 +57,7 @@ struct ReportSurvey: Encodable {
     let adapter: String?
     let adapterIdentification: String?
     let protocolName: String?
+    let profileConfirmedByOwner: VehicleProfile?
     let source: String
     let firstObservedCoolantAt: Date?
     let stationaryConfirmed: Bool
@@ -73,6 +77,7 @@ struct ReportSurvey: Encodable {
         adapter = includePrivate ? report.adapterName : nil
         adapterIdentification = includePrivate ? report.adapterIdentification : nil
         protocolName = report.transportProtocol?.rawValue
+        profileConfirmedByOwner = report.profileConfirmedByOwner
         source = report.source
         firstObservedCoolantAt = report.firstObservedCoolantAt
         stationaryConfirmed = report.stationaryConfirmedByUser
@@ -121,27 +126,33 @@ extension TelemetryArchive {
             WITH selected AS (
                 SELECT id,utc,elapsed,rate,fuel_method FROM frame WHERE trip_id=?\(rangeFilter)
             )
-            SELECT MAX(0,f.elapsed+r.offset) AS offset,r.utc,r.signal,r.value,r.quality,r.bytes,NULL AS method
+            SELECT MAX(0,f.elapsed+r.offset) AS offset,r.utc,r.signal,r.value,r.quality,r.bytes,NULL AS method,
+                   p.requested_utc,p.protocol_id,p.decoder_version
                 FROM selected f JOIN reading r ON r.frame_id=f.id
+                LEFT JOIN reading_provenance p ON p.frame_id=r.frame_id AND p.signal=r.signal
             UNION ALL
-            SELECT elapsed,utc,NULL,rate,NULL,NULL,fuel_method FROM selected
+            SELECT elapsed,utc,NULL,rate,NULL,NULL,fuel_method,NULL,NULL,NULL FROM selected
             ORDER BY offset,signal
             """, arguments) { row in
             let elapsed = sqlite3_column_double(row, 0)
             let date = Date(timeIntervalSince1970: sqlite3_column_double(row, 1))
             let value = DriveSQL.number(row, 3)
-            if let number = DriveSQL.number(row, 2) {
-                guard let signal = DriveSignal(rawValue: UInt8(clamping: Int(number))) else { return }
+            if sqlite3_column_type(row, 2) != SQLITE_NULL {
+                guard let wire = UInt8(exactly: sqlite3_column_int64(row, 2)),
+                      let signal = DriveSignal(rawValue: wire) else { return }
                 try visit(ArchivedReading(trip: trip, time: date, elapsedSeconds: elapsed,
                     parameter: signal.command, unit: signal.unit, value: value,
                     quality: DriveSQL.string(row, 4) ?? "unknown",
                     source: signal == .adapterVoltage ? "adapter" : "anonymous_ecu",
-                    dataHex: includePrivate ? DriveSQL.string(row, 5) : nil))
+                    dataHex: includePrivate ? DriveSQL.string(row, 5) : nil,
+                    requestedAt: DriveSQL.number(row, 7).map(Date.init(timeIntervalSince1970:)),
+                    protocolID: DriveSQL.string(row, 8), decoderVersion: DriveSQL.number(row, 9).flatMap { Int(exactly: $0) }))
             } else {
                 try visit(ArchivedReading(trip: trip, time: date, elapsedSeconds: elapsed,
                     parameter: "fuel-estimate", unit: "л/ч", value: value,
                     quality: value == nil ? "unknown" : "experimental",
-                    source: DriveSQL.string(row, 6) ?? "unavailable", dataHex: nil))
+                    source: DriveSQL.string(row, 6) ?? "unavailable", dataHex: nil,
+                    requestedAt: nil, protocolID: nil, decoderVersion: nil))
             }
         }
     }
@@ -157,11 +168,13 @@ extension TelemetryArchive {
         return gaps
     }
 
-    private static let telemetryCSVHeader = "trip,time_utc,elapsed_seconds,parameter,unit,value,quality,source,pid_bytes_hex\n"
+    private static let telemetryCSVHeader = "trip,time_utc,elapsed_seconds,parameter,unit,value,quality,source,pid_bytes_hex,request_utc,protocol,decoder_version\n"
 
     private static func telemetryCSVLine(_ row: ArchivedReading, formatter: ISO8601DateFormatter) -> String {
         let fields = [String(row.trip), formatter.string(from: row.time), String(row.elapsedSeconds), row.parameter,
-                      row.unit, row.value.map { String($0) } ?? "", row.quality, row.source, row.dataHex ?? ""]
+                      row.unit, row.value.map { String($0) } ?? "", row.quality, row.source, row.dataHex ?? "",
+                      row.requestedAt.map { formatter.string(from: $0) } ?? "", row.protocolID ?? "",
+                      row.decoderVersion.map(String.init) ?? ""]
         return fields.map { "\"" + $0.replacingOccurrences(of: "\"", with: "\"\"") + "\"" }.joined(separator: ",") + "\n"
     }
 
@@ -174,7 +187,8 @@ private struct VehicleReportEnvelope: Encodable {
     }
 
     let schemaVersion = 1
-    let profile = "Hyundai Elantra HD 2011 · G4FC 1.6 · МКПП"
+    let referenceProfile = "Hyundai Elantra HD 2011 · G4FC 1.6 · МКПП"
+    let vehicleIdentityVerified = false
     let generated = Date.now
     let coordinates = "not_collected"
     let includesPrivateText: Bool

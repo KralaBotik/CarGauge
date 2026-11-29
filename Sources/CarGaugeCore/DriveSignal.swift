@@ -1,5 +1,16 @@
 import Foundation
 
+public enum VehicleProfile: String, Codable, Sendable {
+    case elantraHD2011G4FCManual
+
+    public func acceptsAdvertisedCapabilities(_ masks: [UInt8: UInt32]) -> Bool {
+        switch self {
+        case .elantraHD2011G4FCManual: masks == VehiclePollPlan.referenceMasks
+        }
+    }
+}
+
+
 public enum DriveSignal: UInt8, CaseIterable, Codable, Sendable, Identifiable {
     case monitors = 0x01, fuelStatus = 0x03, load = 0x04, coolant = 0x05
     case shortTrim = 0x06, longTrim = 0x07, map = 0x0B, rpm = 0x0C, speed = 0x0D
@@ -160,6 +171,7 @@ public struct VehiclePollPlan: Sendable {
     private var last: [DriveSignal: Double] = [:]
     private var eligibleSince: [DriveSignal: Double] = [:]
     private var costs: [DriveSignal: Double] = [:]
+    private var previousDispatch: [DriveSignal: Double] = [:]
     public private(set) var overdue: Set<DriveSignal> = []
     public private(set) var deferredByBudget: Set<DriveSignal> = []
 
@@ -204,13 +216,15 @@ public struct VehiclePollPlan: Sendable {
             let right = dueDate(b)
             return left == right ? a.rawValue < b.rawValue : left < right
         }
+        previousDispatch = [:]
         var remaining = timeBudget
         var requests: [DriveSignal] = []
         for signal in ordered where requests.count < 3 {
-            let cost = costs[signal] ?? 0.20
+            let cost = expectedCost(for: signal)
             guard cost <= remaining else { continue }
             remaining -= cost
             requests.append(signal)
+            previousDispatch[signal] = last[signal]
             last[signal] = now
         }
         deferredByBudget = Set(due).subtracting(requests)
@@ -219,6 +233,13 @@ public struct VehiclePollPlan: Sendable {
             return now - observed >= signal.pollDeadline || excluding.contains(signal)
         })
         return requests
+    }
+
+    public func expectedCost(for signal: DriveSignal) -> Double { costs[signal] ?? 0.20 }
+
+    public mutating func deferPlanned(_ signal: DriveSignal) {
+        last[signal] = previousDispatch.removeValue(forKey: signal)
+        deferredByBudget.insert(signal)
     }
 
     public mutating func observedCost(_ seconds: Double, for signal: DriveSignal) {

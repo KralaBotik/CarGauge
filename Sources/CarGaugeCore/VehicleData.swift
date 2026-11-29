@@ -66,16 +66,6 @@ public protocol VehicleFuelLevelSource: Sendable {
     func latestLevel() async -> VehicleObservation?
 }
 
-public enum VehicleProfile: String, Codable, Sendable {
-    case elantraHD2011G4FCManual
-
-    public func acceptsAdvertisedCapabilities(_ masks: [UInt8: UInt32]) -> Bool {
-        switch self {
-        case .elantraHD2011G4FCManual: masks == VehiclePollPlan.referenceMasks
-        }
-    }
-}
-
 public enum VehicleParameterRegistry {
     public static let odometer = VehicleParameterID(rawValue: "vehicle.odometer")
     public static let engineHours = VehicleParameterID(rawValue: "vehicle.total-engine-hours")

@@ -213,6 +213,7 @@ public struct DiagnosticReport: Codable, Sendable {
     public let adapterIdentification: String?
     public let source: String
     public let stationaryConfirmedByUser: Bool
+    public internal(set) var profileConfirmedByOwner: VehicleProfile? = nil
     public internal(set) var state: State = .running
     public internal(set) var finishedAt: Date?
     public internal(set) var interruption: String?
@@ -225,7 +226,7 @@ public struct DiagnosticReport: Codable, Sendable {
     public internal(set) var exchanges: [DiagnosticExchange] = []
     public var vehicle: [String: String] {
         ["make": "Hyundai", "model": "Elantra HD", "year": "2011",
-         "engine": "G4FC 1.6", "transmission": "manual", "origin": "owner_supplied_profile"]
+         "engine": "G4FC 1.6", "transmission": "manual", "origin": profileConfirmedByOwner == nil ? "reference_only" : "owner_confirmed"]
     }
     public var modules: [Module] {
         let genericReply = exchanges.contains { $0.outcome == .received && !$0.command.hasPrefix("AT") }

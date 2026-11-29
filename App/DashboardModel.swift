@@ -233,7 +233,7 @@ enum MeasurementPhase: Hashable {
         let candidate = DiagnosticSurvey(firstObservedCoolantAt: firstObservedOnLink,
                                          adapterName: configuredName ?? ble.connectedName,
                                          adapterIdentification: adapterIdentification, source: source,
-                                         stationaryConfirmedByUser: true)
+                                         stationaryConfirmedByUser: true, profile: drive.confirmedVehicleProfile)
         surveyOwner = runID
         lastSurveyCheckpoint = nil
         surveyDeadline = .now.advanced(by: .seconds(180))

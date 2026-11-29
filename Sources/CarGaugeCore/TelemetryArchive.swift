@@ -80,6 +80,14 @@ public actor TelemetryArchive {
         }
         try Self.installFuelEvidenceSchema(db)
         try Self.ensureRecoverySchema(db)
+        try db.execute("""
+            CREATE TABLE IF NOT EXISTS reading_provenance(
+              frame_id INTEGER NOT NULL,signal INTEGER NOT NULL,requested_utc REAL NOT NULL,
+              protocol_id TEXT,decoder_version INTEGER NOT NULL CHECK(decoder_version>0),
+              PRIMARY KEY(frame_id,signal),FOREIGN KEY(frame_id,signal)
+                REFERENCES reading(frame_id,signal) ON DELETE CASCADE
+            ) WITHOUT ROWID
+            """)
         try db.execute("CREATE INDEX IF NOT EXISTS event_fuel_diagnostics ON event(id) WHERE kind='fuel_diagnostic'")
     }
 
@@ -460,8 +468,11 @@ public actor TelemetryArchive {
     }
 
     private static func calibrationEpoch(_ db: DriveSQL) throws -> Int64 {
-        try db.scalar("SELECT CAST(CAST(payload AS TEXT) AS INTEGER) FROM health_state WHERE key='fuel-calibration-epoch'")
-            .map(Int64.init) ?? 0
+        var epoch: Int64 = 0
+        try db.query("SELECT CAST(CAST(payload AS TEXT) AS INTEGER) FROM health_state WHERE key='fuel-calibration-epoch'") { row in
+            epoch = max(0, sqlite3_column_int64(row, 0))
+        }
+        return epoch
     }
 
     public func startCalibration(odometer: Double, at date: Date = .now) throws -> FuelCalibrationState {
@@ -628,6 +639,14 @@ public actor TelemetryArchive {
                        [.integer(frameID), .integer(Int64(reading.signal.rawValue)), .time(reading.timestamp),
                         .real(reading.monotonic - frame.monotonic), .optional(reading.value),
                         .text(reading.quality.rawValue), .text(reading.bytes.map { String(format: "%02X", $0) }.joined())])
+            if let requested = reading.requestedAt, requested.timeIntervalSince1970.isFinite {
+                try db.run("""
+                    INSERT INTO reading_provenance(frame_id,signal,requested_utc,protocol_id,decoder_version)
+                    VALUES(?,?,?,?,?)
+                    """, [.integer(frameID), .integer(Int64(reading.signal.rawValue)), .time(requested),
+                          reading.protocolID.map(DriveSQL.Value.text) ?? .null,
+                          .integer(Int64(VehicleParameterRegistry.parameter(reading.signal).decoderVersion))])
+            }
         }
     }
 
