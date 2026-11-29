@@ -18,7 +18,7 @@ extension TelemetryArchive: MaintenanceStore {
         try Self.readLedger(database(), includeAttachments: false)
     }
 
-    public func maintenanceRecord(id: UUID) throws -> MaintenanceRecord? {
+    public func maintenanceRecord(id: UUID) async throws -> MaintenanceRecord? {
         let db = try database()
         var result: MaintenanceRecord?
         try db.query("SELECT payload FROM maintenance_entry WHERE kind='work' AND id=?",
