@@ -1,0 +1,871 @@
+{
+  "schema_version": 1,
+  "baseline": "672bc424f1ab08081e963b7c71d46d1feeb26330",
+  "review_authority": "Independent auditor",
+  "findings": [
+    {
+      "id": "CG-ARCH-01",
+      "severity": "HIGH",
+      "root_cause": "Связь tripID и правила сведена в одну последовательную ветку do; при ошибке archive.record управление перескакивает за evaluate.",
+      "original_audit_status": "CODE-CONFIRMED",
+      "original_reproduction": "Проследить нормальную обработку кадра при отказе записи/блокировке SQLite. Использовать fault-injection на тестовом хранилище.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-BLE-01",
+      "severity": "HIGH",
+      "root_cause": "0103 при возрасте от 2 с получает постоянный балл 20, любой впервые запрашиваемый обычный PID получает 3, приоритетный — 8. 010F вытесняет 0103 баллом 30 раз примерно в 18 с, но первый запрос остальных каналов не получает повышения приоритета со временем.",
+      "original_audit_status": "CONFIRMED",
+      "original_reproduction": "Запустить repro/run-ble-audit.sh. Виртуальный транспорт применяет фиксированные задержки, реальные VehiclePollPlan.next и карты автомобиля. Сценарии FG 280 ms и BG 120 ms демонстрируют конкуренцию за слот.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-BLE-02",
+      "severity": "HIGH",
+      "root_cause": "Один последовательный цикл связывает период 0105 с RPM, напряжением, запросами маски и каналов, архивом и автоматическим либо ручным обследованием. Пауза добавляется после них; после каждого ответа BLE удерживает 60 мс.",
+      "original_audit_status": "CODE-CONFIRMED",
+      "original_reproduction": "На разрешённом тестовом воспроизведении назначить ответы через 110–480 мс и включить ручное обследование. Сопоставить фактические интервалы 0105 в симуляции с номиналом 1 с. Анализ границы применим к нескольким ответам непосредственно перед отдельными тайм-аутами.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-BLE-04",
+      "severity": "HIGH",
+      "root_cause": "Выбранный UUID устройства, свойства GATT и строка ELM327 служат проверками совместимости. Приложение отключает заголовки, не проверяет происхождение каждой пробы и принимает три маски как достаточный признак G4FC для расчёта. Правильный формат PID преобразуется в текущее показание без оценки качества источника.",
+      "original_audit_status": "CODE-CONFIRMED",
+      "original_reproduction": "Статически проследить путь от выбранного CBPeripheral через handshake к картам, числовому декодеру и режиму предупреждения. Аппаратная аутентификация выбранного Vgate отдельно не подтверждена.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-DB-01",
+      "severity": "HIGH",
+      "root_cause": "Код предоставляет VACUUM INTO и ShareLink. Настройки, идентификатор адаптера и отдельный JSON ручного обследования находятся вне History.sqlite3.",
+      "original_audit_status": "CODE-CONFIRMED",
+      "original_reproduction": "После экспорта SQLite открыть чистую установку и проверить наличие штатного выбора и восстановления файла.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-FUEL-01",
+      "severity": "HIGH",
+      "root_cause": "Если срок предыдущей оценки истёк до текущего кадра, весь интервал отвергается. При пяти последовательных запросах часть срока уже потрачена до публикации оценки.",
+      "original_audit_status": "CONFIRMED",
+      "original_reproduction": "Повторить slowOptional с успешными, но неодинаково задержанными ответами.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-FUEL-03",
+      "severity": "HIGH",
+      "root_cause": "Числитель содержит всё заправленное топливо, знаменатель только покрытые интервалы. Допускается 90% покрытия.",
+      "original_audit_status": "CONFIRMED",
+      "original_reproduction": "100 с постоянного расхода, 90 с пригодной модели, 1 л заправки, 0,9 л базового интеграла и достаточный пробег.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-FUEL-04",
+      "severity": "HIGH",
+      "root_cause": "Таблица fill хранит снимок чисел без ID и версии заправок. Сброс меняет порог id, а UI заново перебирает старые доступные интервалы.",
+      "original_audit_status": "CONFIRMED",
+      "original_reproduction": "Калибровать по двум бакам, изменить объём конца, удалить конец, сбросить, вернуть конец и повторить расчёт.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-MAINT-01",
+      "severity": "HIGH",
+      "root_cause": "Плановый якорь выбирается по componentID и операции без учёта позиции работы.",
+      "original_audit_status": "CONFIRMED",
+      "original_reproduction": "Записать интервал 12 месяцев для передних колодок, замену обеих сторон 400 дней назад и замену только слева 5 дней назад.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-MAINT-02",
+      "severity": "HIGH",
+      "root_cause": "Неизвестную дату работы заменяет дата внесения, после чего satisfactory перекрывает предыдущее заключение.",
+      "original_audit_status": "CONFIRMED",
+      "original_reproduction": "Записать датированный осмотр передних колодок с рекомендацией замены, затем добавить старый недатированный осмотр той же позиции с отметкой satisfactory.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-ARCH-02",
+      "severity": "MEDIUM",
+      "root_cause": "Загрузка PhotosPicker приостанавливается. Кнопка сохранения блокируется только собственным флагом saving.",
+      "original_audit_status": "CODE-CONFIRMED",
+      "original_reproduction": "При выборе фотографии с ненулевой задержкой загрузки сохранить запись до появления вложения.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-ARCH-03",
+      "severity": "MEDIUM",
+      "root_cause": "Файловый стор вызывается из init и publishSurvey. Для каждого шага обследования кодируется полный нарастающий отчёт. Декодирование фото и ресайз выполняются в редакторе.",
+      "original_audit_status": "CODE-CONFIRMED",
+      "original_reproduction": "Проследить вызовы из @MainActor, отдельно профилировать старт с накопленными отчётами и импорт разрешённого крупного фото.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-BLE-03",
+      "severity": "MEDIUM",
+      "root_cause": "После тайм-аута ссылка пересоздаётся, plan очищается, а cooldown остаётся у того же владельца. Очередь должна начинаться с 0100; если эта команда отложена, план остаётся пустым. При NO DATA или неопределённой странице nextPage сбрасывается до следующего соединения.",
+      "original_audit_status": "CODE-CONFIRMED",
+      "original_reproduction": "Подать единичный тестовый тайм-аут при 0100 либо штатный ответ NO DATA, затем дать исправные ответы на чтения основной панели.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-BLE-05",
+      "severity": "MEDIUM",
+      "root_cause": "CBCentralManager без идентификатора восстановления и без willRestoreState; первый запуск сеанса и повторная попытка связи требуют активной сцены. Пауза Task.sleep не гарантирует повторного пробуждения системы.",
+      "original_audit_status": "CODE-CONFIRMED",
+      "original_reproduction": "Статически проверить инициализацию менеджера и блоки запуска и retry. Затем на физическом iPhone проверить блокировку, системное завершение, ручное завершение и разрыв связи отдельно.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-BLE-06",
+      "severity": "MEDIUM",
+      "root_cause": "Очередь удаляет запросы Mode 03, 07 и 0A, если framing неизвестен, без результата для каждого запроса. У состояния отчёта есть только факт завершения очереди, а UI выводит «Обследование завершено». Для известного не-CAN формата Mode 0A тоже исчезает без отметки неприменимости.",
+      "original_audit_status": "CONFIRMED",
+      "original_reproduction": "Запустить независимый synthetic DiagnosticFixture с обычным ответом NO DATA на ATDPN. Отдельно проверить журнал при известном legacy-протоколе.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-BLE-07",
+      "severity": "MEDIUM",
+      "root_cause": "Проверка парковки идёт до шага обследования и применяет 45 с для KOEO без предыдущего вращения, 15 с после наблюдавшейся работы. Ручное обследование выполняет один запрос на цикл и не имеет отдельного серийного режима.",
+      "original_audit_status": "CODE-CONFIRMED",
+      "original_reproduction": "Запустить мониторинг с включённым зажиганием и нулевыми RPM. Начать полное обследование близко к сроку автоматической парковки либо после остановки двигателя. На нейтральном тестовом транспорте наращивать длительность до 45 или 15 с.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-BUILD-01",
+      "severity": "MEDIUM",
+      "root_cause": "Используются подвижные теги, rolling образ и brew install, а версия генератора объявлена нижней границей.",
+      "original_audit_status": "CODE-CONFIRMED",
+      "original_reproduction": "Сопоставить YAML с SHA образа и фактическими версиями инструментов из журналов указанного запуска.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-BUILD-02",
+      "severity": "MEDIUM",
+      "root_cause": "Device IPA выпускается unsigned. Группа задана в источниках, а доступ к ней зависит от итоговой подписи и provisioning обеих целей.",
+      "original_audit_status": "CONFIRMED",
+      "original_reproduction": "Проверить load commands обоих Mach-O и содержимое ZIP. Сопоставить симуляторный update с публикуемым устройственным артефактом.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-DB-02",
+      "severity": "MEDIUM",
+      "root_cause": "SQLite пропускает синхронизацию при каждой транзакции WAL. После сбоя ОС или отключения питания может откатиться уже подтверждённый COMMIT.",
+      "original_audit_status": "CODE-CONFIRMED",
+      "original_reproduction": "Сопоставить PRAGMA с документированным режимом SQLite. Аппаратный опыт не выполнялся.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-DB-03",
+      "severity": "MEDIUM",
+      "root_cause": "SQLite receipt сохраняется в отдельной Task. JSON каждого шага пишется параллельно и при запуске используется только для последнего отчёта.",
+      "original_audit_status": "CODE-CONFIRMED",
+      "original_reproduction": "На стенде вернуть ошибку финальной SQLite-записи при успешном сохранении JSON либо завершить приложение до SQLite COMMIT.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-DB-04",
+      "severity": "MEDIUM",
+      "root_cause": "try? при декодировании молча пропускает нераспознанный envelope, затем миграция обновляет user_version.",
+      "original_audit_status": "CONFIRMED",
+      "original_reproduction": "Открыть тестовую v1 с архивом, содержащим один отчёт несовместимой формы.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-DB-05",
+      "severity": "MEDIUM",
+      "root_cause": "Исключение декодирования одного JSON payload прерывает общую выборку. Любое изменение сначала вызывает эту выборку.",
+      "original_audit_status": "CONFIRMED",
+      "original_reproduction": "Использовать тестовую копию со старым payload, в котором отсутствует одно обязательное поле.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-DB-06",
+      "severity": "MEDIUM",
+      "root_cause": "При сдвиге границ страницы старый список безусловно обрезают на позиции 25.",
+      "original_audit_status": "CODE-CONFIRMED",
+      "original_reproduction": "Пусть загружены поездки с ID 50…21. Записать поездку 51 и дождаться обновления.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-DIAG-01",
+      "severity": "MEDIUM",
+      "root_cause": "Экран принимает свежий замер перед прочими командами. Журнал вызывается на конце цикла и ждёт 5 с для warning и 15 с для восстановления.",
+      "original_audit_status": "CONFIRMED",
+      "original_reproduction": "Подать 119 °C, затем 110 °C через секунду. Отдельно проверить одиночный критический замер перед прерыванием RPM/напряжения.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-DIAG-02",
+      "severity": "MEDIUM",
+      "root_cause": "Идентификатор ответчика недоступен. Хранимая сопоставимость задаётся форматом и числом групп.",
+      "original_audit_status": "CONFIRMED",
+      "original_reproduction": "Сохранить положительный одиночный ответ с кодом, затем отсутствие ответа, затем пустой положительный одиночный ответ.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-DIAG-03",
+      "severity": "MEDIUM",
+      "root_cause": "Обучение допускает выборку, когда нет открытых проблем и кодов. Для оборотов нет независимого критерия отбора исправного режима.",
+      "original_audit_status": "CONFIRMED",
+      "original_reproduction": "Записать пять сопоставимых синтетических поездок с 1450 RPM на тёплом холостом ходу и пустым кодовым покрытием. Потом включить idle.relative и подать 800 RPM.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-FUEL-02",
+      "severity": "MEDIUM",
+      "root_cause": "Интервалы 2 и 25 с проверяют возраст, но пропускают переход режима внутри окна.",
+      "original_audit_status": "CONFIRMED",
+      "original_reproduction": "Взять MAP до сброса нагрузки и RPM после. Нового MAP в цикле нет, расхождение ровно 2 с.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-FUEL-05",
+      "severity": "MEDIUM",
+      "root_cause": "Все три значения сохраняются. Если все переданы, модель принимает даже несогласованную комбинацию.",
+      "original_audit_status": "CONFIRMED",
+      "original_reproduction": "40 л по 60 ₽/л, сумма досчитана. При повторном сохранении поменять только объём 40→50.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-FUEL-06",
+      "severity": "MEDIUM",
+      "root_cause": "Дедупликация объёма отсутствует. Полное совпадение даты лишь отключает расчёт затронутых интервалов.",
+      "original_audit_status": "CONFIRMED",
+      "original_reproduction": "Записать промежуточные 20 л дважды с одним пробегом и разницей даты 0,01 с, затем залить 30 л до полного.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-FUEL-07",
+      "severity": "MEDIUM",
+      "root_cause": "Расход требует двух пригодных концов, среднее использует пересечение, UI показывает скорости покрытия в секундах. Сравнение проверяет два независимых порога 90%.",
+      "original_audit_status": "CONFIRMED",
+      "original_reproduction": "Прогон openLoopWarmup со стартовым прогревом и богатой фазой. Сопоставить интегралы со всеми интервалами.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-FUEL-08",
+      "severity": "MEDIUM",
+      "root_cause": "0144 игнорируется после 12 с, а closed loop и номинальный AFR замещают сведения о последней обогащённой смеси.",
+      "original_audit_status": "CONFIRMED",
+      "original_reproduction": "Оставить свежими RPM/MAP/IAT/0103, при последнем 0144=0,85 в t=0 проверить 11,99 и 12,01 с.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-MAINT-03",
+      "severity": "MEDIUM",
+      "root_cause": "Срок сравнивают с последним вручную подтверждённым числом. Телеметрия отображается отдельно и не влияет даже на статус необходимости сверки.",
+      "original_audit_status": "CODE-CONFIRMED",
+      "original_reproduction": "Задать замену при 100000 км, 5000 км интервал и ручной одометр 101000 км. Записать ещё 5000 км без ручного обновления.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-MAINT-04",
+      "severity": "MEDIUM",
+      "root_cause": "Из допустимых будущих событий выбирают только первые 24. Последующие получают очередь после нового refresh.",
+      "original_audit_status": "CODE-CONFIRMED",
+      "original_reproduction": "Задать девять будущих сроков с тремя этапами и не открывать приложение до окончания горизонта.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-PERF-01",
+      "severity": "MEDIUM",
+      "root_cause": "Лимит касается сырых строк одной поездки; второй запрос добавляет расчётные строки без общего лимита. TXT формируется после загрузки телеметрии.",
+      "original_audit_status": "CONFIRMED",
+      "original_reproduction": "На синтетической базе создать 18000 и 30000 кадров по девять PID, запросить три формата.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-PERF-02",
+      "severity": "MEDIUM",
+      "root_cause": "Запрос перечисляет все чтения поездки и фильтрует каналы в Swift. SwiftUI повторяет уменьшение и линейный поиск ближайшей точки.",
+      "original_audit_status": "CONFIRMED",
+      "original_reproduction": "Открыть в стенде 30000 кадров по девять параметров.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-PERF-03",
+      "severity": "MEDIUM",
+      "root_cause": "BEGIN IMMEDIATE включает чтение всех payload и BLOB, даже если меняется одометр или интервал.",
+      "original_audit_status": "CONFIRMED",
+      "original_reproduction": "Набрать тысячи работ и вложения до допустимых 32 МиБ. Изменить настройки или одометр.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-SEC-01",
+      "severity": "MEDIUM",
+      "root_cause": "DiagnosticLocalStore сортирует диагностику по contentModificationDateKey. Валидатор требует список ровно из одного элемента UserDefaults.",
+      "original_audit_status": "CODE-CONFIRMED",
+      "original_reproduction": "Распаковать IPA и сопоставить список категорий с обращением к resourceValues и документацией Apple.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-SEC-02",
+      "severity": "MEDIUM",
+      "root_cause": "Каждая операция создаёт уникальный каталог. При смене параметров очищается URL интерфейса. Владельца жизненного цикла файлов нет.",
+      "original_audit_status": "CODE-CONFIRMED",
+      "original_reproduction": "Изучить создание, сброс ссылки, закрытие листа и пути ошибки. На устройстве использовать отчёты с синтетическими данными.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-SEC-03",
+      "severity": "MEDIUM",
+      "root_cause": "Импорт файла проверяет размер и MIME по расширению. Полная SQLite-копия включает оригинальный BLOB.",
+      "original_audit_status": "CODE-CONFIRMED",
+      "original_reproduction": "Сопоставить Files-импорт и SQLite-бэкап. Для контроля использовать собственную фотографию с известным нейтральным EXIF и синтетический чек.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-SEC-04",
+      "severity": "MEDIUM",
+      "root_cause": "Для архива и WAL/SHM отсутствуют явный класс и назначение backup exclusion. Диагностические JSON имеют отдельную политику полной защиты.",
+      "original_audit_status": "CODE-CONFIRMED",
+      "original_reproduction": "Сопоставить пути Application Support, атрибуты создания, настройки и entitlements IPA. Фактическая доступность требует iPhone.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-TEST-01",
+      "severity": "MEDIUM",
+      "root_cause": "Скрипт накатывает схему и записывает PRAGMA user_version=2 заранее. Swift-пакет отдельно проверяет часть миграции.",
+      "original_audit_status": "CODE-CONFIRMED",
+      "original_reproduction": "Проверить команды подготовки, ожидаемую версию и проверяемые таблицы в журнале CI.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-TEST-02",
+      "severity": "MEDIUM",
+      "root_cause": "CLI в основном выводит телеметрию. Тест выбора компонента проверяет исчезновение формы и существование показания до/после. Отчёт GUI проверяется на fixture.",
+      "original_audit_status": "CODE-CONFIRMED",
+      "original_reproduction": "Читать exit-коды CLI и утверждения XCTest, сопоставить с реальными записями и зависимостями.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-TEST-03",
+      "severity": "MEDIUM",
+      "root_cause": "У методов нет исполнения в Linux test coverage. Утверждения UI не проверяют сравнение на полном комплекте данных.",
+      "original_audit_status": "CONFIRMED",
+      "original_reproduction": "Запустить две изолированные мутации независимо: допустить одну выборку в сравнении обслуживания и разрешить разные коэффициенты в сравнении расхода.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-TRIP-01",
+      "severity": "MEDIUM",
+      "root_cause": "Проверка rpm != 0 выполняется для nil, если в кадре есть coolant.",
+      "original_audit_status": "CONFIRMED",
+      "original_reproduction": "Через настоящий объект SQLite сохранить кадр coolant=88 и rpm=nil.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-TRIP-02",
+      "severity": "MEDIUM",
+      "root_cause": "Монотонные итоги и календарные метки пишутся независимо. wall_clock_change исключает весь trip из агрегата обслуживания.",
+      "original_audit_status": "CONFIRMED",
+      "original_reproduction": "Два кадра t=10/12 с и UTC +10/+5 с при постоянных положительных RPM и скорости.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-BLE-08",
+      "severity": "LOW",
+      "root_cause": "Перевод status объединяет open loop из-за неисправности и closed loop с неисправностью кислородного датчика в одну ветку. Оценка топлива отдельно отбрасывает оба состояния.",
+      "original_audit_status": "CODE-CONFIRMED",
+      "original_reproduction": "Сверить видимые подписи для штатных кадров со статусами 08 и 10 с таблицей B3 SAE J1979.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-BLE-09",
+      "severity": "LOW",
+      "root_cause": "Ветви airFlow и maximumAirFlow безусловно возвращают nil. По SAE J1979-DA масштаб 0110 по умолчанию 0,01 г/с на отсчёт применим при отсутствии поддержки 0150 у того же ЭБУ или нулевом A PID 0150. При ненулевом A действительно требуется связать ответы от одного ЭБУ.",
+      "original_audit_status": "CONFIRMED",
+      "original_reproduction": "Запустить repro/run-ble-audit.sh. Полезная нагрузка 03 E8 на 0110 представляет 10 г/с при стандартном масштабе. По отдельности проверить сценарий с неподдерживаемым 0150 и с ответом 0150, у которого A равен нулю.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-BUILD-03",
+      "severity": "LOW",
+      "root_cause": "Публикуются IPA и простой checksum. В манифесте сборки нет commit SHA и независимой подписи происхождения.",
+      "original_audit_status": "CODE-CONFIRMED",
+      "original_reproduction": "Сверить метаданные Run/Artifact, SHA в checkout и публикуемые файлы.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-DB-07",
+      "severity": "LOW",
+      "root_cause": "Связь по record поддерживается кодом без внешнего ключа. Текущие команды записи и удаления используют транзакцию.",
+      "original_audit_status": "CODE-CONFIRMED",
+      "original_reproduction": "В тестовой копии смоделировать миграцию, перенёсшую вложение без родителя.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-DB-08",
+      "severity": "LOW",
+      "root_cause": "Отсутствующий trip ID и пустая выборка latest не проверяются до кодирования.",
+      "original_audit_status": "CODE-CONFIRMED",
+      "original_reproduction": "Подготовить последнюю поездку на новой базе или запросить несуществующий ID.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-DIAG-04",
+      "severity": "LOW",
+      "root_cause": "Контекст замораживает 011F и ambient на первом положительном RPM. Флаг explicitStart существует на границе одного кадра.",
+      "original_audit_status": "CODE-CONFIRMED",
+      "original_reproduction": "Наблюдать нулевые RPM, запуск до первого принятого 011F/0146, затем получить оба.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-PERF-04",
+      "severity": "LOW",
+      "root_cause": "База хранит каждый записанный кадр и сырые значения, а UI сообщает только размер.",
+      "original_audit_status": "CONFIRMED",
+      "original_reproduction": "Наполнить синтетическую базу 18000 и 30000 кадрами по девять чтений.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-SEC-05",
+      "severity": "LOW",
+      "root_cause": "Флаг фильтрует пользовательские заметки, идентификацию и полный ELM-текст. Отдельные сериализаторы продолжают включать hex/байты диагностики.",
+      "original_audit_status": "CODE-CONFIRMED",
+      "original_reproduction": "Статически сравнить флаг и поля JSON/CSV по scope.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    },
+    {
+      "id": "CG-TRIP-03",
+      "severity": "LOW",
+      "root_cause": "Любое падение 011F считается reset, граничные кадры без RPM не всегда дают разделение.",
+      "original_audit_status": "CONFIRMED",
+      "original_reproduction": "65530→65535→2 с при 900 RPM и отдельно 14-секундный пропуск при двух положительных концах.",
+      "reproduction": "Независимое повторение в ходе исправлений ещё не записано.",
+      "fix_commit": null,
+      "changed_files": [],
+      "regression_tests": [],
+      "evidence": [],
+      "remaining_limits": [
+        "Требует исправления и повторного независимого аудита."
+      ],
+      "status": "OPEN"
+    }
+  ]
+}
