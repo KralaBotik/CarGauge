@@ -91,15 +91,16 @@ import plistlib
 import sys
 from pathlib import Path
 
-for app, version in zip(sys.argv[1:3], ["0.9.2", "0.9.3"], strict=True):
+for app, version in zip(sys.argv[1:3], ["0.9.3", "0.9.4"], strict=True):
     info = plistlib.loads((Path(app) / "Info.plist").read_bytes())
-    assert info["CFBundleShortVersionString"] == version and info["CFBundleIdentifier"] == sys.argv[4]
+    assert info["CFBundleShortVersionString"] == version, (app, info["CFBundleShortVersionString"], version)
+    assert info["CFBundleIdentifier"] == sys.argv[4], (app, info["CFBundleIdentifier"], sys.argv[4])
 p = plistlib.loads((Path(sys.argv[3]) / "Library" / "Preferences" / (sys.argv[4] + ".plist")).read_bytes())
 assert p["appearance"] == "light" and p["autoConnect"] is False and p["autoLiveActivity"] is True
 assert json.loads(p["verifiedOBDAdapter"])["id"] == "00000000-0000-0000-0000-000000000001"
 assert json.loads(p["thermalThresholds"])["warning"] == 108
 assert json.loads(p["verifiedOBDAdapter"])["name"] == "Vgate iCar Pro BLE (CI)"
-print("VERIFIED: CarGauge 0.9.2 -> 0.9.3 update preserved preferences and verified adapter")
+print("VERIFIED: CarGauge 0.9.3 -> 0.9.4 update preserved preferences and verified adapter")
 PY
 # Xcode may reinstall the test app and move its data container. Verify the
 # database through a direct launch of the actual upgraded app first.
@@ -119,7 +120,9 @@ while True:
         with sqlite3.connect(history.as_uri() + "?mode=ro", uri=True, timeout=1) as db:
             version = db.execute("PRAGMA user_version").fetchone()
             last_state = f"user_version={version[0]}"
-            if version == (2,):
+            followup_schema = db.execute("SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name IN "
+                                         "('archive_diagnostic_quarantine','unassigned_reading_provenance','frame_stop')").fetchone() == (3,)
+            if version == (2,) and followup_schema:
                 assert db.execute("PRAGMA quick_check").fetchone() == ("ok",)
                 assert db.execute("SELECT owner, finish FROM trip WHERE id=908").fetchone() == ("upgrade-ci", "engine_stopped")
                 assert db.execute("SELECT value, bytes FROM reading WHERE frame_id=909").fetchone() == (90.0, "82")
