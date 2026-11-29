@@ -41,6 +41,7 @@ public actor TelemetryArchive {
                 try Self.importV1DiagnosticReceipts(db)
                 try db.execute("PRAGMA user_version=2")
             }
+            try db.execute("CREATE INDEX IF NOT EXISTS event_fuel_diagnostics ON event(id) WHERE kind='fuel_diagnostic'")
             try db.execute("UPDATE trip SET finish = 'app_interrupted' WHERE finish IS NULL")
             try db.execute("""
                 INSERT INTO gap(trip_id, started_utc, reason)

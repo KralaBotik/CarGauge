@@ -139,6 +139,63 @@ final class DashboardUITests: XCTestCase {
         snapshot(app, named: "17-Recorded-Trip")
     }
 
+    @MainActor func testComponentPickerPreservesAnEditingDraftDuringTelemetry() {
+        let app = launch(appearance: "light", options: ["--telemetry-history-fixture"])
+        let fuel = app.descendants(matching: .any)["live-fuel-rate"].firstMatch
+        XCTAssertTrue(fuel.waitForLabel(matching: "(?s).*[0-9].*л/ч.*", timeout: responseTimeout))
+        app.buttons["maintenance-nav"].tap()
+        let actions = app.buttons["garage-quick-work"]
+        XCTAssertTrue(actions.waitForExistence(timeout: responseTimeout))
+        actions.tap()
+        app.buttons["Другая работа"].firstMatch.tap()
+        let component = app.buttons["maintenance-work-component"].firstMatch
+        XCTAssertTrue(component.waitForExistence(timeout: responseTimeout))
+        let details = app.buttons["Запчасти, расходы и комментарий"].firstMatch
+        reveal(details, in: app)
+        details.tap()
+        let comment = app.descendants(matching: .any)["Комментарий к работе"].firstMatch
+        reveal(comment, in: app)
+        comment.tap()
+        comment.typeText("retained 092")
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        // The field can scroll toward the keyboard. Move back toward the first row if needed.
+        for _ in 0..<3 where !component.isHittable { app.swipeDown() }
+        XCTAssertTrue(component.isHittable)
+        component.tap()
+        let close = app.buttons["close-maintenance-components"]
+        XCTAssertTrue(close.waitForExistence(timeout: responseTimeout))
+        XCTAssertTrue(app.keyboards.firstMatch.wait(for: \.exists, toEqual: false, timeout: responseTimeout))
+        snapshot(app, named: "46-Component-List")
+        app.swipeUp()
+        app.swipeUp()
+        snapshot(app, named: "47-Component-Categories")
+        close.tap()
+        reveal(comment, in: app)
+        XCTAssertEqual(comment.value as? String, "retained 092")
+        for _ in 0..<3 where !component.isHittable { app.swipeDown() }
+        component.tap()
+        XCTAssertTrue(close.waitForExistence(timeout: responseTimeout))
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: responseTimeout))
+        search.tap()
+        search.typeText("ZZZ")
+        XCTAssertTrue(app.descendants(matching: .any)["component-no-results"].firstMatch.waitForExistence(timeout: responseTimeout))
+        snapshot(app, named: "48-Component-Search")
+        close.tap()
+        for _ in 0..<3 where !component.isHittable { app.swipeDown() }
+        component.tap()
+        let oil = app.buttons["component-engine-oil"].firstMatch
+        XCTAssertTrue(oil.waitForExistence(timeout: responseTimeout))
+        oil.tap()
+        reveal(comment, in: app)
+        XCTAssertEqual(comment.value as? String, "retained 092")
+        let save = app.buttons["maintenance-save-record"]
+        save.tap()
+        XCTAssertTrue(save.wait(for: \.exists, toEqual: false, timeout: responseTimeout))
+        app.buttons["instruments-nav"].tap()
+        XCTAssertTrue(fuel.waitForLabel(matching: "(?s).*[0-9].*л/ч.*", timeout: responseTimeout))
+    }
+
     @MainActor func testMaintenanceNavigationAndReport() {
         let app = launch(appearance: "light", options: ["--telemetry-history-fixture"])
         app.buttons["maintenance-nav"].tap()

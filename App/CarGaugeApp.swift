@@ -6,7 +6,7 @@ import SwiftUI
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
     @AppStorage("appearance") private var appearance: GaugeAppearance = .system
-    @StateObject private var model: DashboardModel
+    @State private var model: DashboardModel
     private let fixtureDate: Date?
 
     init() {
@@ -14,12 +14,12 @@ import SwiftUI
         if ProcessInfo.processInfo.arguments.contains("--connected-dashboard-fixture") {
             let date = Date(timeIntervalSince1970: 1_700_000_000)
             fixtureDate = date
-            _model = StateObject(wrappedValue: DashboardModel.preview(at: date))
+            _model = State(initialValue: DashboardModel.preview(at: date))
             return
         }
         #endif
         fixtureDate = nil
-        _model = StateObject(wrappedValue: DashboardModel())
+        _model = State(initialValue: DashboardModel())
     }
 
     var body: some Scene {
@@ -57,7 +57,7 @@ private enum GaugeDestination: Hashable {
 
 struct CarGaugeShell: View {
     @Environment(\.colorScheme) private var colorScheme
-    @ObservedObject var model: DashboardModel
+    let model: DashboardModel
     @Binding var appearance: GaugeAppearance
     let isActive: Bool
     var previewDate: Date?
@@ -129,7 +129,7 @@ struct CarGaugeShell: View {
                 .toolbar(.visible, for: .navigationBar)
                 .toolbar { settingsItem }
         case .diagnostics:
-            GaugeDiagnosticsView(model: model, ble: model.ble)
+            GaugeDiagnosticsRoute(model: model)
                 .navigationTitle("Диагностика")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar(.visible, for: .navigationBar)

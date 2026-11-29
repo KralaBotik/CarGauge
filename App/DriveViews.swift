@@ -11,8 +11,9 @@ struct DriveDashboardReadings: View {
             GaugeSection(title: "Расход топлива") {
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
                     let now = DriveClock.now
-                    let rate = drive.fuel?.validUntil.map { now <= $0 } == true ? drive.fuel : nil
-                    let speed = drive.readings[.speed].flatMap { $0.isFresh(at: now, within: 3) ? $0.value : nil }
+                    let estimate = drive.fuel?.rate
+                    let rate = estimate?.validUntil.map { now <= $0 } == true ? estimate : nil
+                    let speed = drive.fuel?.coherentSpeed.flatMap { $0.isFresh(at: now, within: 3) ? $0.value : nil }
                     LabeledContent("Расход · расчёт", value: driveValue(rate?.litresPerHour, unit: "л/ч"))
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(Text("Расход · расчёт, \(driveValue(rate?.litresPerHour, unit: "л/ч"))"))

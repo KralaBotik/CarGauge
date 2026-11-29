@@ -4,7 +4,8 @@ import Foundation
 
 @MainActor final class DriveMonitor: ObservableObject {
     @Published private(set) var readings: [DriveSignal: DriveReading] = [:]
-    @Published private(set) var fuel: FuelRate?
+    @Published private(set) var fuel: FuelEvaluation?
+    private var fuelJournal = FuelDiagnosticJournal()
     @Published private(set) var supported: [DriveSignal] = []
     @Published private(set) var storageError: String?
     @Published private(set) var automaticReport: DiagnosticReport?
@@ -133,8 +134,8 @@ import Foundation
             batch.append(DriveReading(signal: .rpm, value: nil, bytes: [], timestamp: .now,
                                       monotonic: DriveClock.now, quality: .noData))
         }
-        for item in batch { readings[item.signal] = item }
-        if readings[.rpm]?.quality != .received || (readings[.rpm]?.value ?? 0) <= 0 { fuel = nil }
+        var updatedReadings = readings
+        for item in batch { updatedReadings[item.signal] = item }
         if let voltage = batch.first(where: { $0.signal == .ecuVoltage || $0.signal == .adapterVoltage }) {
             lastVoltage = voltage.monotonic
         }
@@ -165,12 +166,7 @@ import Foundation
                 let reading = try await client.readDriveSignal(signal)
                 guard liveOwner == owner else { return }
                 batch.append(reading)
-                readings[signal] = reading
-                if [.map, .intake, .fuelStatus, .commandedLambda].contains(signal),
-                   SpeedDensity.estimate(readings: readings, at: DriveClock.now,
-                                         targetProfile: plan.isTargetProfile, calibration: currentCalibration) == nil {
-                    fuel = nil
-                }
+                updatedReadings[signal] = reading
             }
         } catch {
             if error as? OBDError == .timeout, let command = optionalCommand, liveOwner == owner {
@@ -190,17 +186,22 @@ import Foundation
             catch { storageError = error.localizedDescription }
             guard liveOwner == owner, !Task.isCancelled else { return }
         }
-        let estimate = linkFailure == nil && batch.contains { $0.signal == .map && $0.quality == .received }
-            ? SpeedDensity.estimate(readings: readings, at: now, targetProfile: plan.isTargetProfile,
-                                   calibration: currentCalibration)
-            : nil
-        fuel = estimate
+        let failure: FuelRejection? = linkFailure.map { ($0 as? OBDError) == .timeout ? .replyTimeout : .linkLost }
+        let evaluation = SpeedDensity.evaluate(readings: updatedReadings, at: now,
+                                               targetProfile: plan.isTargetProfile, calibration: currentCalibration,
+                                               linkFailure: failure)
+        readings = updatedReadings
+        fuel = evaluation
+        let diagnostic = fuelJournal.observe(evaluation, at: .now, monotonic: now, background: background,
+                                             command: failure == nil ? nil : optionalCommand)
 
         let frame = TripFrame(timestamp: .now, monotonic: now, readings: batch, rpm: rpm?.value,
                               speed: speed?.isFresh(at: now, within: 3) == true ? speed?.value : nil,
-                              fuel: estimate, estimatedEngineStart: startTracker.estimate, connectedAt: connectedAt)
+                              fuel: evaluation.rate, estimatedEngineStart: startTracker.estimate, connectedAt: connectedAt,
+                              fuelSpeedCoherent: evaluation.coherentSpeed != nil)
         do {
             let trip = try await archive.record(owner: owner, frame: frame)
+            if let diagnostic { try await archive.saveFuelDiagnostic(diagnostic, owner: owner) }
             if liveOwner == owner {
                 await health.evaluate(owner: owner, readings: readings, telemetry: frame,
                                       tripID: trip, thresholds: thresholds)
@@ -282,7 +283,8 @@ import Foundation
         }
     }
 
-    func lose(owner: UUID, reason: String, mayResume: Bool = false) async {
+    func lose(owner: UUID, reason: String, mayResume: Bool = false,
+              linkError: Error? = nil, failedCommand: String? = nil, background: Bool = false) async {
         guard liveOwner == owner else {
             if !mayResume {
                 do { try await archive.end(owner: owner, reason: reason) }
@@ -290,11 +292,23 @@ import Foundation
             }
             return
         }
+        let diagnostic: FuelDiagnostic?
+        if let linkError, fuel?.reason != .replyTimeout, fuel?.reason != .linkLost {
+            let now = DriveClock.now
+            let cause: FuelRejection = (linkError as? OBDError) == .timeout || linkError is SupplementaryTimeout
+                ? .replyTimeout : .linkLost
+            let evaluation = SpeedDensity.evaluate(readings: readings, at: now,
+                targetProfile: plan.isTargetProfile, linkFailure: cause)
+            diagnostic = fuelJournal.observe(evaluation, at: .now, monotonic: now, background: background, command: failedCommand)
+        } else {
+            diagnostic = nil
+        }
         liveOwner = nil
         readings = [:]
         fuel = nil
         let interrupted = automatic
         automatic = nil
+        if let diagnostic { try? await archive.saveFuelDiagnostic(diagnostic, owner: owner) }
         await health.interrupt(owner: owner)
         if let survey = interrupted {
             survey.interrupt(reason)

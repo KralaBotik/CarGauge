@@ -187,10 +187,18 @@ public struct VehiclePollPlan: Sendable {
 
     private func isDue(_ signal: DriveSignal, at now: Double, background: Bool) -> Bool {
         guard let time = last[signal] else { return true }
-        return now - time >= signal.cadence * (background ? 2 : 1)
+        let factor = background && signal != .fuelStatus && signal != .intake ? 2.0 : 1.0
+        return now - time >= signal.cadence * factor
     }
 
     private func waitScore(_ signal: DriveSignal, at now: Double, priority: [DriveSignal]) -> Double {
+        // Refresh the model gates before their expiry instead of sharing their deadline
+        // with equally overdue slow measurements. The command budget stays at three.
+        if isTargetProfile {
+            let age = last[signal].map { now - $0 } ?? .infinity
+            if signal == .intake && age >= 18 { return 30 }
+            if signal == .fuelStatus && age >= 2 { return 20 }
+        }
         guard let time = last[signal] else { return priority.contains(signal) ? 8 : 3 }
         return (now - time) / signal.cadence
     }

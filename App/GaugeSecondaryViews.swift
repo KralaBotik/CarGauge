@@ -16,6 +16,14 @@ struct GaugeHistoryView: View {
     }
 }
 
+struct GaugeDiagnosticsRoute: View {
+    @ObservedObject var model: DashboardModel
+
+    var body: some View {
+        GaugeDiagnosticsView(model: model, ble: model.ble)
+    }
+}
+
 struct GaugeDiagnosticsView: View {
     @Environment(\.gaugePalette) private var palette
     @ObservedObject var model: DashboardModel

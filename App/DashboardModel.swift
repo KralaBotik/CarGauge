@@ -643,7 +643,8 @@ enum MeasurementPhase: Hashable {
                        client.latestDriveReadings[.coolant]?.timestamp == accepted.timestamp {
                         await drive.captureInterruptedPrimary(owner: id, client: client)
                     }
-                    await drive.lose(owner: id, reason: "link_lost", mayResume: true)
+                    await drive.lose(owner: id, reason: "link_lost", mayResume: true,
+                                     linkError: error, failedCommand: client.lastCommand, background: !sceneIsActive)
                     guard !Task.isCancelled, id == runID else { return }
                     supportResponses = [:]
                 }

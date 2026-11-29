@@ -29,35 +29,65 @@ public enum SpeedDensity {
     public static let fuelDensityKGPerLitre = 0.740
     public static let dryAirGasConstant = 287.05
 
+    private static let limits: [(DriveSignal, Double)] = [
+        (.rpm, 3), (.map, 3), (.intake, 25), (.fuelStatus, 5), (.commandedLambda, 12), (.speed, 3)
+    ]
+    static let loadSkew = 2.0
+
     public static func estimate(readings: [DriveSignal: DriveReading], at now: Double,
                                 targetProfile: Bool, calibration: Double = 1) -> FuelRate? {
-        guard targetProfile, calibration.isFinite, calibration > 0,
-              let rpm = fresh(.rpm, in: readings, at: now, age: 3), rpm > 0,
-              let map = fresh(.map, in: readings, at: now, age: 3), map > 0,
-              let intake = fresh(.intake, in: readings, at: now, age: 25),
-              let status = readings[.fuelStatus], status.isFresh(at: now, within: 5), status.bytes == [2, 0] else {
-            return nil
-        }
-        if let lambda = fresh(.commandedLambda, in: readings, at: now, age: 12),
-           !(0.97...1.03).contains(lambda) { return nil }
-        let kelvin = intake + 273.15
-        guard kelvin > 0 else { return nil }
-        let airKGPerSecond = map * 1000 / (dryAirGasConstant * kelvin)
-            * displacementM3 * rpm * referenceVE / 120
-        let base = airKGPerSecond * 3600 / (referenceAFR * fuelDensityKGPerLitre)
-        let corrected = base * calibration
-        guard corrected.isFinite, base > 0 else { return nil }
-        let limits: [(DriveSignal, Double)] = [(.rpm, 3), (.map, 3), (.fuelStatus, 5), (.intake, 25)]
-        let expires = limits.compactMap { signal, age in readings[signal].map { $0.monotonic + age } }.min()
-        return FuelRate(litresPerHour: corrected, baseLitresPerHour: base, calibration: calibration, validUntil: expires)
+        evaluate(readings: readings, at: now, targetProfile: targetProfile, calibration: calibration).rate
     }
 
-    private static func fresh(_ signal: DriveSignal, in readings: [DriveSignal: DriveReading],
-                              at now: Double, age: Double) -> Double? {
-        guard let reading = readings[signal], reading.isFresh(at: now, within: age),
-              let value = reading.value, value.isFinite else { return nil }
-        return value
+    public static func evaluate(readings: [DriveSignal: DriveReading], at now: Double,
+                                targetProfile: Bool, calibration: Double = 1,
+                                linkFailure: FuelRejection? = nil) -> FuelEvaluation {
+        let inputs = limits.map { signal, limit in
+            let reading = readings[signal]
+            return FuelInputAge(signal: signal, pid: signal.command,
+                                ageSeconds: reading.flatMap { now.isFinite && $0.monotonic.isFinite ? now - $0.monotonic : nil },
+                                freshnessLimit: limit,
+                                quality: reading?.quality,
+                                fresh: reading?.isFresh(at: now, within: limit) == true)
+        }
+        let mode = readings[.fuelStatus].map(\.bytes)
+        let rpm = readings[.rpm]
+        let map = readings[.map]
+        let intake = readings[.intake]
+        let skew = rpm.flatMap { r in map.map { abs(r.monotonic - $0.monotonic) } }.flatMap { $0.isFinite ? $0 : nil }
+        func rejected(_ reason: FuelRejection, signals: [DriveSignal] = []) -> FuelEvaluation {
+            .init(rate: nil, coherentSpeed: nil, reason: reason, affectedSignals: signals, inputAges: inputs, fuelStatusBytes: mode, mapRPMSeparation: skew)
+        }
+        if let linkFailure { return rejected(linkFailure) }
+        guard targetProfile else { return rejected(.profileUnconfirmed) }
+        let unavailable = inputs.prefix(4).filter { !$0.fresh || ($0.signal != .fuelStatus && readings[$0.signal]?.value?.isFinite != true) }
+        if !unavailable.isEmpty { return rejected(.inputsUnavailable, signals: unavailable.map(\.signal)) }
+        guard let rpm, let rpmValue = rpm.value, rpmValue > 0 else { return rejected(.engineStopped, signals: [.rpm]) }
+        guard mode == [2, 0] else { return rejected(.fuelMode, signals: [.fuelStatus]) }
+        guard let map, let mapValue = map.value, mapValue > 0,
+              let intake, let intakeValue = intake.value, intakeValue > -273.15 else {
+            return rejected(.invalidValue, signals: [.map, .intake])
+        }
+        guard let skew, skew <= loadSkew else { return rejected(.loadSamplesSeparated, signals: [.rpm, .map]) }
+        if let lambda = readings[.commandedLambda], lambda.isFresh(at: now, within: 12),
+           let value = lambda.value, value.isFinite, !(0.97...1.03).contains(value) {
+            return rejected(.nonStoichiometric, signals: [.commandedLambda])
+        }
+        let airKGPerSecond = mapValue * 1000 / (dryAirGasConstant * (intakeValue + 273.15))
+            * displacementM3 * rpmValue * referenceVE / 120
+        let base = airKGPerSecond * 3600 / (referenceAFR * fuelDensityKGPerLitre)
+        let corrected = base * calibration
+        guard calibration.isFinite, calibration > 0, corrected.isFinite, base > 0 else { return rejected(.invalidValue) }
+        let expires = limits.prefix(4).compactMap { signal, age in readings[signal].map { $0.monotonic + age } }.min()
+        let speed = readings[.speed].flatMap { sample in
+            sample.isFresh(at: now, within: 3)
+                && abs(sample.monotonic - rpm.monotonic) <= loadSkew
+                && abs(sample.monotonic - map.monotonic) <= loadSkew ? sample : nil
+        }
+        return .init(rate: FuelRate(litresPerHour: corrected, baseLitresPerHour: base, calibration: calibration, validUntil: expires),
+                     coherentSpeed: speed, reason: nil, affectedSignals: speed == nil ? [.speed] : [], inputAges: inputs, fuelStatusBytes: mode, mapRPMSeparation: skew)
     }
+
 }
 
 /// Two coherent running-engine observations are required for a bounded estimate of start.

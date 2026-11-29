@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 @MainActor
 struct MaintenanceRecordEditor: View {
     let components: [MaintenanceComponent]
+    let recent: [String]
     let suggested: MaintenanceOdometer?
     let commit: MaintenanceCommit
     @State private var draft: MaintenanceRecord
@@ -18,9 +19,10 @@ struct MaintenanceRecordEditor: View {
     @State private var confirmsRemoval = false
     @State private var fileToRemove: MaintenanceAttachment?
 
-    init(record: MaintenanceRecord?, components: [MaintenanceComponent], suggested: MaintenanceOdometer?, commit: @escaping MaintenanceCommit) {
+    init(record: MaintenanceRecord?, components: [MaintenanceComponent], recent: [String], suggested: MaintenanceOdometer?, commit: @escaping MaintenanceCommit) {
         _draft = State(initialValue: record ?? .init(date: .init(.now), work: [.init(componentID: "")]))
         self.components = components
+        self.recent = recent
         self.suggested = suggested
         self.commit = commit
     }
@@ -30,7 +32,7 @@ struct MaintenanceRecordEditor: View {
                               saveIdentifier: "maintenance-save-record", save: { try await commit(.saveRecord(draft)) }) {
             Section("Работы") {
                 ForEach($draft.work) { $job in
-                    MaintenanceWorkEditor(work: $job, components: components)
+                    MaintenanceWorkEditor(work: $job, components: components, recent: recent)
                 }
                 .onDelete { draft.work.remove(atOffsets: $0) }
                 Button("Добавить ещё работу") { draft.work.append(.init(componentID: "")) }
@@ -151,21 +153,19 @@ struct MaintenanceRecordEditor: View {
 private struct MaintenanceWorkEditor: View {
     @Binding var work: MaintenanceWork
     let components: [MaintenanceComponent]
+    let recent: [String]
     @State private var showDetails: Bool
 
-    init(work: Binding<MaintenanceWork>, components: [MaintenanceComponent]) {
+    init(work: Binding<MaintenanceWork>, components: [MaintenanceComponent], recent: [String]) {
         _work = work
         self.components = components
+        self.recent = recent
         _showDetails = State(initialValue: work.wrappedValue.componentID.isEmpty || work.wrappedValue.inspection != nil)
     }
 
     var body: some View {
         DisclosureGroup(isExpanded: $showDetails) {
-            Picker("Компонент", selection: $work.componentID) {
-                Text("Выберите").tag("")
-                ForEach(components) { Text($0.title).tag($0.id) }
-            }
-            .accessibilityIdentifier("maintenance-work-component")
+            MaintenanceComponentField(selection: $work.componentID, components: components, recent: recent)
             Picker("Вид работы", selection: $work.operation) {
                 ForEach(MaintenanceOperation.allCases) { Text($0.title).tag($0) }
             }

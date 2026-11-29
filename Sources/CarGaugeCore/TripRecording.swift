@@ -7,17 +7,19 @@ public struct TripFrame: Sendable {
     public let rpm: Double?
     public let speed: Double?
     public let fuel: FuelRate?
+    public let fuelSpeedCoherent: Bool
     public let estimatedEngineStart: Date?
     public let connectedAt: Date?
 
     public init(timestamp: Date, monotonic: Double, readings: [DriveReading], rpm: Double?, speed: Double?,
-                fuel: FuelRate?, estimatedEngineStart: Date? = nil, connectedAt: Date? = nil) {
+                fuel: FuelRate?, estimatedEngineStart: Date? = nil, connectedAt: Date? = nil, fuelSpeedCoherent: Bool = true) {
         self.timestamp = timestamp
         self.monotonic = monotonic
         self.readings = readings
         self.rpm = rpm
         self.speed = speed
         self.fuel = fuel
+        self.fuelSpeedCoherent = fuelSpeedCoherent
         self.estimatedEngineStart = estimatedEngineStart
         self.connectedAt = connectedAt
     }
@@ -50,7 +52,7 @@ public struct TripInterval: Equatable, Sendable {
             interval.baseLitres = (x.baseLitresPerHour + y.baseLitresPerHour) * elapsed / 7200
             interval.litres = (x.litresPerHour + y.litresPerHour) * elapsed / 7200
         }
-        if let distance = interval.distanceKm, let fuel = interval.litres {
+        if let distance = interval.distanceKm, let fuel = interval.litres, a.fuelSpeedCoherent, b.fuelSpeedCoherent {
             interval.pairedKm = distance
             interval.pairedLitres = fuel
             if interval.idleSeconds > 0 { interval.idleLitres = fuel }

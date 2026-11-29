@@ -1,6 +1,27 @@
 import CarGaugeCore
 import SwiftUI
 
+private struct MaintenanceFieldFocus: EnvironmentKey {
+    static var defaultValue: FocusState<UUID?>.Binding? { nil }
+}
+
+extension EnvironmentValues {
+    var maintenanceFieldFocus: FocusState<UUID?>.Binding? {
+        get { self[MaintenanceFieldFocus.self] }
+        set { self[MaintenanceFieldFocus.self] = newValue }
+    }
+}
+
+private struct MaintenanceFieldFocusModifier: ViewModifier {
+    @Environment(\.maintenanceFieldFocus) private var focus
+    @State private var token = UUID()
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if let focus { content.focused(focus, equals: token) }
+        else { content }
+    }
+}
+
 typealias MaintenanceCommit = @MainActor (MaintenanceChange) async throws -> Void
 
 @MainActor
@@ -14,12 +35,15 @@ struct MaintenanceEditorForm<Content: View>: View {
     @Environment(\.dismiss) private var dismiss
     @State private var error: String?
     @State private var saving = false
+    @FocusState private var fieldFocus: UUID?
 
     var body: some View {
         NavigationStack {
             Form {
                 content
             }
+            .environment(\.maintenanceFieldFocus, $fieldFocus)
+            .scrollDismissesKeyboard(.interactively)
             .accessibilityIdentifier(identifier)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
@@ -30,6 +54,7 @@ struct MaintenanceEditorForm<Content: View>: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Сохранить") {
                         guard !saving else { return }
+                        fieldFocus = nil
                         saving = true
                         Task {
                             defer { saving = false }
@@ -62,6 +87,8 @@ struct ServiceTextField: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.subheadline)
             TextField(title, text: $text, prompt: Text("Не указано"), axis: .vertical)
+                .modifier(MaintenanceFieldFocusModifier())
+                .accessibilityIdentifier(title)
         }
     }
 }
@@ -84,6 +111,7 @@ struct MaintenanceNumberField: View {
                 value = trimmed.isEmpty ? nil : Double(trimmed.replacingOccurrences(of: ",", with: ".")) ?? .nan
             }), prompt: Text("Не указано"))
             .keyboardType(.decimalPad)
+            .modifier(MaintenanceFieldFocusModifier())
             .accessibilityIdentifier(identifier ?? title)
         }
     }
@@ -274,12 +302,14 @@ struct MaintenanceFillEditor: View {
 @MainActor
 struct MaintenanceRuleEditor: View {
     let components: [MaintenanceComponent]
+    let recent: [String]
     @State private var draft: MaintenanceRule
     let commit: MaintenanceCommit
 
-    init(rule: MaintenanceRule?, selectedComponent: String?, components: [MaintenanceComponent],
+    init(rule: MaintenanceRule?, selectedComponent: String?, components: [MaintenanceComponent], recent: [String],
          commit: @escaping MaintenanceCommit) {
         self.components = components
+        self.recent = recent
         let component = components.first { $0.id == selectedComponent } ?? components.first
         let action: MaintenanceOperation = component?.policy == .replacement ? .replacement : .inspection
         _draft = State(initialValue: rule ?? .init(componentID: component?.id ?? "", operation: action))
@@ -290,9 +320,7 @@ struct MaintenanceRuleEditor: View {
         MaintenanceEditorForm(title: "Интервал", identifier: "maintenance-rule-editor",
                               save: { try await commit(.saveRule(draft)) }) {
             Section("Планируемая работа") {
-                Picker("Компонент", selection: $draft.componentID) {
-                    ForEach(components) { Text($0.title).tag($0.id) }
-                }
+                MaintenanceComponentField(selection: $draft.componentID, components: components, recent: recent)
                 Picker("Вид работы", selection: $draft.operation) {
                     ForEach(MaintenanceOperation.allCases.filter { $0 != .topUp }) { Text($0.title).tag($0) }
                 }

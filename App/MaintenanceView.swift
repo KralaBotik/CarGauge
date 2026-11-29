@@ -11,7 +11,32 @@ struct MaintenanceView: View {
     @State private var ledger = MaintenanceLedger()
     @State private var counters = MaintenanceCounters()
     @State private var page = Page.overview
-    @State private var editor: Editor?
+    @State private var presentation: EditorPresentation?
+
+    private var editor: Editor? {
+        get { presentation?.editor }
+        nonmutating set {
+            presentation = newValue.map {
+                .init(editor: $0, components: ledger.components, recent: recentComponents,
+                      suggested: ledger.latestOdometer, settings: ledger.settings)
+            }
+        }
+    }
+
+    private var recentComponents: [String] {
+        var seen = Set<String>()
+        return Array(ledger.records.sorted { $0.displayDate > $1.displayDate }.lazy
+            .flatMap(\.work).map(\.componentID).filter { seen.insert($0).inserted }.prefix(5))
+    }
+
+    private struct EditorPresentation: Identifiable {
+        let id = UUID()
+        let editor: Editor
+        let components: [MaintenanceComponent]
+        let recent: [String]
+        let suggested: MaintenanceOdometer?
+        let settings: MaintenanceSettings
+    }
     @State private var pendingDelete: Deletion?
     @State private var confirmsDeletion = false
     @State private var error: String?
@@ -31,20 +56,9 @@ struct MaintenanceView: View {
         }
     }
 
-    private enum Editor: Identifiable {
+    private enum Editor {
         case record(MaintenanceRecord?), odometer(MaintenanceOdometer?), fill(MaintenanceFill?)
         case rule(MaintenanceRule?, String?), component, settings
-
-        var id: String {
-            switch self {
-            case .record(let record): "work-" + (record?.id.uuidString ?? "new")
-            case .odometer(let reading): "odo-" + (reading?.id.uuidString ?? "new")
-            case .fill(let fill): "fill-" + (fill?.id.uuidString ?? "new")
-            case .rule(let rule, let component): "rule-" + (rule?.id.uuidString ?? component ?? "new")
-            case .component: "component"
-            case .settings: "settings"
-            }
-        }
     }
 
     private enum Deletion {
@@ -81,20 +95,20 @@ struct MaintenanceView: View {
         .id(page)
         .accessibilityIdentifier("maintenance-screen")
         .task { await reload() }
-        .sheet(item: $editor) { item in
-            switch item {
+        .sheet(item: $presentation) { item in
+            switch item.editor {
             case .record(let record):
-                MaintenanceRecordEditor(record: record, components: ledger.components, suggested: ledger.latestOdometer, commit: commit)
+                MaintenanceRecordEditor(record: record, components: item.components, recent: item.recent, suggested: item.suggested, commit: commit)
             case .odometer(let reading):
                 MaintenanceOdometerEditor(reading: reading, commit: commit)
             case .fill(let fill):
-                MaintenanceFillEditor(fill: fill, suggested: ledger.latestOdometer, commit: commit)
+                MaintenanceFillEditor(fill: fill, suggested: item.suggested, commit: commit)
             case .rule(let rule, let component):
-                MaintenanceRuleEditor(rule: rule, selectedComponent: component, components: ledger.components, commit: commit)
+                MaintenanceRuleEditor(rule: rule, selectedComponent: component, components: item.components, recent: item.recent, commit: commit)
             case .component:
                 MaintenanceComponentEditor(commit: commit)
             case .settings:
-                MaintenanceSettingsEditor(settings: ledger.settings, commit: commit)
+                MaintenanceSettingsEditor(settings: item.settings, commit: commit)
             }
         }
         .confirmationDialog("Удалить запись?", isPresented: $confirmsDeletion, titleVisibility: .visible,

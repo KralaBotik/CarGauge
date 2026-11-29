@@ -32,6 +32,12 @@ struct VehicleReportSheet: View {
                         .disabled(busy)
                         .accessibilityIdentifier("prepare-report-\(format.rawValue)")
                 }
+                if (scope ?? initialScope) == .diagnostics {
+                    Button("Журнал расчёта расхода") { Task { await prepareFuelDiagnostics() } }
+                        .buttonStyle(GaugeActionStyle())
+                        .disabled(busy)
+                        .accessibilityIdentifier("prepare-fuel-journal")
+                }
                 if let shareURL {
                     ShareLink(item: shareURL) { Label("Поделиться файлом", systemImage: "square.and.arrow.up") }
                         .buttonStyle(GaugeActionStyle())
@@ -94,6 +100,19 @@ struct VehicleReportSheet: View {
             let url = try directory().appending(path: "CarGauge.\(format.rawValue)")
             try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             if chosenScope == (scope ?? initialScope), privacy == includePrivate { shareURL = url }
+        } catch { message = error.localizedDescription }
+    }
+
+    private func prepareFuelDiagnostics() async {
+        busy = true
+        shareURL = nil
+        message = nil
+        defer { busy = false }
+        do {
+            let data = try await archive.fuelDiagnosticReport()
+            let url = try directory().appending(path: "CarGauge-fuel-diagnostics.json")
+            try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            if (scope ?? initialScope) == .diagnostics { shareURL = url }
         } catch { message = error.localizedDescription }
     }
 
