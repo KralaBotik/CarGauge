@@ -139,6 +139,40 @@ final class DashboardUITests: XCTestCase {
         snapshot(app, named: "17-Recorded-Trip")
     }
 
+    @MainActor func testFieldPickerBaseline() {
+        let app = launch(appearance: "light", options: ["--telemetry-history-fixture"])
+        let fuel = app.descendants(matching: .any)["live-fuel-rate"].firstMatch
+        XCTAssertTrue(fuel.waitForLabel(matching: "(?s).*[0-9].*л/ч.*", timeout: responseTimeout))
+        app.buttons["maintenance-nav"].tap()
+        let actions = app.buttons["garage-quick-work"]
+        XCTAssertTrue(actions.waitForExistence(timeout: responseTimeout))
+        actions.tap()
+        app.buttons["Другая работа"].firstMatch.tap()
+        let picker = app.buttons["maintenance-work-component"].firstMatch
+        XCTAssertTrue(picker.waitForExistence(timeout: responseTimeout))
+        let details = app.buttons["Запчасти, расходы и комментарий"].firstMatch
+        reveal(details, in: app)
+        details.tap()
+        let money = app.textFields["Стоимость работ, ₽"].firstMatch
+        reveal(money, in: app)
+        money.tap()
+        money.typeText("1200")
+        let before = app.keyboards.firstMatch.exists
+        for _ in 0..<3 where !picker.isHittable { app.swipeDown() }
+        let beforeTap = app.keyboards.firstMatch.exists
+        picker.tap()
+        let oil = app.buttons["Моторное масло"].firstMatch
+        let opened = oil.waitForExistence(timeout: 6)
+        let keyboardBehind = app.keyboards.firstMatch.exists
+        var visible = 0
+        for _ in 0..<6 {
+            if oil.exists { visible += 1 }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+        }
+        print("FIELD BASELINE picker=\(opened), option samples=\(visible)/6, keyboard before scroll=\(before), keyboard before tap=\(beforeTap), keyboard after picker=\(keyboardBehind)")
+        snapshot(app, named: "46-Legacy-Component-Menu")
+    }
+
     @MainActor func testMaintenanceNavigationAndReport() {
         let app = launch(appearance: "light", options: ["--telemetry-history-fixture"])
         app.buttons["maintenance-nav"].tap()
