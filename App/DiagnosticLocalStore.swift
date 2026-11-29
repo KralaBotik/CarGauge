@@ -18,12 +18,23 @@ actor DiagnosticLocalStore {
         try data.write(to: url, options: [.atomic, .completeFileProtection])
     }
 
+    func markImported(_ id: UUID) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data().write(to: importedURL(id), options: [.atomic, .completeFileProtection])
+    }
+
+    private func importedURL(_ id: UUID) -> URL {
+        directory.appending(path: id.uuidString + ".imported")
+    }
+
     func legacyURLs() throws -> [URL] {
         guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
         return try FileManager.default.contentsOfDirectory(at: directory,
             includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey], options: [.skipsHiddenFiles])
             .filter { url in
-                url.pathExtension == "json" && UUID(uuidString: url.deletingPathExtension().lastPathComponent) != nil
+                guard url.pathExtension == "json",
+                      let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent) else { return false }
+                return !FileManager.default.fileExists(atPath: importedURL(id).path)
             }
     }
 

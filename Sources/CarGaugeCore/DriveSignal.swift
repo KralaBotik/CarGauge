@@ -232,7 +232,8 @@ public struct VehiclePollPlan: Sendable {
         let age = now - (last[signal] ?? eligibleSince[signal] ?? now)
         if signal == .fuelStatus && (age >= 4 || last[signal] == nil) { return 3 }
         if signal == .intake && (age >= 19 || last[signal] == nil) { return 2 }
-        if [.runTime, .commandedLambda].contains(signal) && age >= 13 { return 2 }
+        if signal == .commandedLambda && age >= 9 { return 2 }
+        if signal == .runTime && age >= 13 { return 2 }
         return 1
     }
 

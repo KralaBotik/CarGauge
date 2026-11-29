@@ -262,6 +262,7 @@ enum MeasurementPhase: Hashable {
                 do { report = try await store.recover(url) }
                 catch { incompatibility = true; continue }
                 try await archive.saveDiagnostic(report)
+                try await store.markImported(report.id)
             }
             if incompatibility { throw DiagnosticLocalStore.StoreError.incompatible }
         }
@@ -298,6 +299,7 @@ enum MeasurementPhase: Hashable {
                     if diagnosticReport?.id == report.id { diagnosticStorageMessage = error.localizedDescription }
                 }
                 let archived = await drive.saveManual(report, owner: owner)
+                if archived { try? await diagnosticStore.markImported(report.id) }
                 guard diagnosticReport?.id == report.id else { return }
                 diagnosticStorageMessage = archived ? nil : "Отчёт пока не попал в историю. Доступен экспорт."
             }
@@ -611,7 +613,7 @@ enum MeasurementPhase: Hashable {
                         return
                     }
                     let cycleStartedAt = DriveClock.now
-                    let regularPeriod = backgroundSince != nil ? 2.0 : 1.0
+                    let regularPeriod = drive.pollPeriod(inBackground: backgroundSince != nil)
                     let nextCoolantAt = cycleStartedAt + regularPeriod
                     let reading = try await client.readCoolant()
                     guard !Task.isCancelled, id == runID else { return }
@@ -662,6 +664,7 @@ enum MeasurementPhase: Hashable {
                         snapshot.voltageSource = previous.voltageSource
                     }
                     supplementary = snapshot
+                    drive.observePrimaryDuration(DriveClock.now - cycleStartedAt)
                     retryBudget.didCompleteCycle()
                     if recordsDrive {
                         lastCapturedCoolant = reading.timestamp
@@ -683,11 +686,11 @@ enum MeasurementPhase: Hashable {
                         pollDelay = .milliseconds(150)
                     } else {
                         engineSample = (snapshot.rpm, .now)
-                        pollDelay = VehicleSessionPolicy.pollInterval(inBackground: backgroundSince != nil)
+                        pollDelay = .seconds(regularPeriod)
                     }
                     #else
                     engineSample = (snapshot.rpm, .now)
-                    pollDelay = VehicleSessionPolicy.pollInterval(inBackground: backgroundSince != nil)
+                    pollDelay = .seconds(regularPeriod)
                     #endif
                     if let surveyDeadline, ContinuousClock.now >= surveyDeadline {
                         finishSurvey("Истекло время обследования")
@@ -733,7 +736,7 @@ enum MeasurementPhase: Hashable {
                 if recordsDrive {
                     if let accepted = coolant, accepted.timestamp != lastCapturedCoolant,
                        client.latestDriveReadings[.coolant]?.timestamp == accepted.timestamp {
-                        await drive.captureInterruptedPrimary(owner: id, client: client)
+                        drive.captureInterruptedPrimary(owner: id, client: client)
                     }
                     await drive.lose(owner: id, reason: "link_lost", mayResume: true,
                                      linkError: error, failedCommand: client.lastCommand, background: !sceneIsActive)

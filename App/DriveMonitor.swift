@@ -35,6 +35,8 @@ import Foundation
     private var droppedFrame: (owner: UUID, monotonic: Double)?
     private var lastDiagnosticCost = 0.20
     private var lastSupportCost = 0.20
+    private var primaryCost = 0.30
+    private var otherWireCost = 0.18
 
     private enum DriveWrite {
         case frame(UUID, TripFrame, FuelDiagnostic?, ThermalLevel?)
@@ -144,6 +146,16 @@ import Foundation
         }
     }
 
+    func pollPeriod(inBackground: Bool) -> Double {
+        // Allow a slower adapter a larger turn without extending coolant to
+        // its five-second presentation expiry. Under load expose missed deadlines.
+        min(3.5, max(inBackground ? 2 : 1, primaryCost + otherWireCost * 3 + 0.08))
+    }
+
+    func observePrimaryDuration(_ elapsed: Double) {
+        primaryCost = 0.70 * primaryCost + 0.30 * max(0.08, min(elapsed, 3))
+    }
+
     func observeCoolant(owner: UUID, reading: DriveReading?, thresholds: ThermalThresholds) {
         guard liveOwner == owner, let reading else { return }
         health.observeCoolant(owner: owner, reading: reading, thresholds: thresholds)
@@ -197,14 +209,16 @@ import Foundation
             let started = DriveClock.now
             let suppressed = Set(DriveSignal.allCases.filter { !cooldown.allows($0.command, at: started) })
             let requests = plan.next(at: started, background: background, excluding: suppressed,
-                                     timeBudget: max(0.22, nextCoolantAt - started))
+                                     timeBudget: max(0, nextCoolantAt - started))
             degradedSignals = plan.overdue
             for signal in requests {
                 optionalCommand = signal.command
                 let requestTime = DriveClock.now
                 let reading = try await client.readDriveSignal(signal)
                 guard liveOwner == owner else { return }
-                plan.observedCost(DriveClock.now - requestTime, for: signal)
+                let elapsed = DriveClock.now - requestTime
+                plan.observedCost(elapsed, for: signal)
+                otherWireCost = 0.7 * otherWireCost + 0.3 * Self.boundedCost(elapsed)
                 batch.append(reading)
                 updatedReadings[signal] = reading
             }
@@ -245,6 +259,13 @@ import Foundation
         lastThermalLevel = thermal
         enqueue(.frame(owner, frame, diagnostic, changedThermal ? thermal : nil))
         if let linkFailure { throw linkFailure }
+    }
+
+    func captureInterruptedPrimary(owner: UUID, client: ELM327Client) {
+        guard liveOwner == owner, let temperature = client.latestDriveReadings[.coolant] else { return }
+        let frame = TripFrame(timestamp: temperature.timestamp, monotonic: temperature.monotonic,
+                              readings: [temperature], rpm: nil, speed: nil, fuel: nil)
+        enqueue(.frame(owner, frame, nil, nil))
     }
 
     private func enqueue(_ next: DriveWrite) {
