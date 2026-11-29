@@ -147,12 +147,11 @@ def main():
         for directory in ("App", "Sources/CarGaugeCore", "Shared", "Widget")
         for path in (ROOT / directory).rglob("*.swift")
     ]
-    for path in sources:
-        if FILE_TIMESTAMP_API.search(path.read_text()):
-            # Internal files only. Document a different approved reason before
-            # introducing a timestamp API for files granted by the file picker.
-            required["NSPrivacyAccessedAPICategoryFileTimestamp"] = {"C617.1"}
-            break
+    source_text = "\n".join(path.read_text() for path in sources)
+    if FILE_TIMESTAMP_API.search(source_text):
+        required["NSPrivacyAccessedAPICategoryFileTimestamp"] = {"C617.1"}
+    if ".systemFreeSize" in source_text:
+        required["NSPrivacyAccessedAPICategoryDiskSpace"] = {"E174.1"}
     declared = privacy.get("NSPrivacyAccessedAPITypes", [])
     reasons = {
         entry.get("NSPrivacyAccessedAPIType"): set(entry.get("NSPrivacyAccessedAPITypeReasons", []))

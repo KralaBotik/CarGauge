@@ -232,7 +232,7 @@ import Foundation
         guard liveOwner == owner else { return }
 
         let now = DriveClock.now
-        let rpm = batch.first { $0.signal == .rpm && $0.quality == .received }
+        let rpm = batch.first { $0.signal == .rpm && $0.isFresh(at: now, within: 3) }
         let speed = batch.first { $0.signal == .speed && $0.quality == .received }
         let runtime = batch.first { $0.signal == .runTime }
         if startTracker.update(runtime: runtime, rpm: rpm, at: now) {
