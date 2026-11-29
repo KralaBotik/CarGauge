@@ -169,6 +169,22 @@ private struct MaintenanceWorkEditor: View {
             Picker("Вид работы", selection: $work.operation) {
                 ForEach(MaintenanceOperation.allCases) { Text($0.title).tag($0) }
             }
+            if work.operation == .replacement,
+               let component = components.first(where: { $0.id == work.componentID }),
+               !component.positionedParts.isEmpty {
+                let positions: [MaintenancePosition] = [.all]
+                    + ([.front, .rear].filter { axle in
+                        component.positionedParts.count > 2
+                            && component.positionedParts.contains(axle == .front ? .frontLeft : .rearLeft)
+                    }) + component.positionedParts + [.unspecified]
+                Picker("Что заменили", selection: Binding(get: {
+                    let stored = work.servicePosition
+                    return positions.contains(stored) ? stored : (stored == .front || stored == .rear ? .all : .unspecified)
+                }, set: { work.position = $0 })) {
+                    ForEach(positions) { Text($0.title).tag($0) }
+                }
+                .onChange(of: work.componentID) { _, _ in work.position = nil }
+            }
             if work.inspection != nil {
                 MaintenanceInspectionEditor(inspection: Binding(
                     get: { work.inspection ?? .init() }, set: { work.inspection = $0 }

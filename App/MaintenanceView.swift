@@ -135,8 +135,8 @@ struct MaintenanceView: View {
         var jobs: [MaintenanceWork] {
             switch self {
             case .oil: [.init(componentID: "engine-oil"), .init(componentID: "oil-filter")]
-            case .frontPads: [.init(componentID: "front-pads")]
-            case .rearPads: [.init(componentID: "rear-pads")]
+            case .frontPads: [.init(componentID: "front-pads", position: .all)]
+            case .rearPads: [.init(componentID: "rear-pads", position: .all)]
             case .coolant: [.init(componentID: "coolant")]
             case .airFilter: [.init(componentID: "air-filter")]
             case .frontPadCheck: [.init(componentID: "front-pads", operation: .inspection, inspection: .init(position: .front))]
@@ -220,7 +220,7 @@ struct MaintenanceView: View {
                         .foregroundStyle(palette.muted)
                 }
                 dueGroup("Просрочено", entries: pending.filter { $0.state == .overdue })
-                dueGroup("Требуется проверка", entries: pending.filter { $0.state == .requiresInspection || $0.state == .replacementRecommended })
+                dueGroup("Требуется проверка", entries: pending.filter { [.requiresInspection, .replacementRecommended, .verifyOdometer].contains($0.state) })
                 dueGroup("Ближайшие работы", entries: pending.filter { $0.state == .due || $0.state == .soon })
                 Button("Регламент и напоминания") { editor = .settings }
                     .buttonStyle(GaugeActionStyle())

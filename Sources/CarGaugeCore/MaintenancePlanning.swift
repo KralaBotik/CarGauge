@@ -40,7 +40,7 @@ extension MaintenanceLedger {
 }
 
 public enum MaintenanceDueState: String, Codable, Sendable, CaseIterable, Identifiable {
-    case unknownHistory, notNeeded, soon, due, overdue, requiresInspection, replacementRecommended
+    case unknownHistory, notNeeded, soon, due, overdue, requiresInspection, replacementRecommended, verifyOdometer
     public var id: Self { self }
     public var title: String {
         switch self {
@@ -50,6 +50,7 @@ public enum MaintenanceDueState: String, Codable, Sendable, CaseIterable, Identi
         case .due: "Срок наступил"
         case .overdue: "Просрочено"
         case .requiresInspection: "Требуется осмотр"
+        case .verifyOdometer: "Сверьте пробег по одометру"
         case .replacementRecommended: "Осмотром рекомендована замена"
         }
     }
@@ -59,7 +60,7 @@ public enum MaintenanceDueState: String, Codable, Sendable, CaseIterable, Identi
         case .replacementRecommended: 6
         case .overdue: 5
         case .due: 4
-        case .requiresInspection: 3
+        case .requiresInspection, .verifyOdometer: 3
         case .soon: 2
         case .unknownHistory: 1
         case .notNeeded: 0
@@ -71,8 +72,10 @@ public enum MaintenanceDueState: String, Codable, Sendable, CaseIterable, Identi
 
 public struct MaintenanceDue: Identifiable, Sendable {
     public var id: String {
-        rule?.id.uuidString ?? component.id + (recordID == nil ? "-catalog" : "-inspection-" + (position?.rawValue ?? "unspecified"))
+        if let rule { return rule.id.uuidString + (position.map { "-" + $0.rawValue } ?? "") }
+        return component.id + (recordID == nil ? "-catalog" : "-inspection-" + (position?.rawValue ?? "unspecified"))
     }
+    public var title: String { position.map { component.title + " · " + $0.title } ?? component.title }
     public let component: MaintenanceComponent
     public let state: MaintenanceDueState
     public let dueDate: Date?
@@ -96,11 +99,27 @@ public enum MaintenanceDueEvaluator {
                 (record.date.value.map { $0 <= now } ?? true) && record.work.contains { $0.componentID == component.id }
             }
             for rule in rulesForComponent {
-                let anchor = latest(tracked.filter { record in
-                    record.work.contains { $0.componentID == component.id && $0.operation == rule.operation }
-                })
-                result.append(schedule(rule: rule, component: component, anchor: anchor, current: current,
-                                       settings: ledger.settings, now: now, calendar: calendar))
+                let positions: [MaintenancePosition?] = component.positionedParts.isEmpty
+                    ? [nil] : component.positionedParts.map(Optional.some)
+                let perPosition = positions.map { position in
+                    let anchor = latest(tracked.filter { record in
+                        record.work.contains { work in
+                            work.componentID == component.id && work.operation == rule.operation
+                                && (position.map { covers(work.servicePosition, position: $0) } ?? true)
+                        }
+                    })
+                    return schedule(rule: rule, component: component, anchor: anchor, current: current,
+                                    settings: ledger.settings, now: now, calendar: calendar, position: position)
+                }
+                if let first = perPosition.first, perPosition.count > 1,
+                   perPosition.allSatisfy({ $0.recordID == first.recordID }) {
+                    // The same work covered every side. One row and reminder suffice.
+                    var whole = first
+                    whole.position = nil
+                    result.append(whole)
+                } else {
+                    result += perPosition
+                }
             }
             let findings = observedConditions(component: component, records: tracked, settings: ledger.settings,
                                               now: now, calendar: calendar)
@@ -116,16 +135,18 @@ public enum MaintenanceDueEvaluator {
     }
 
     private static func latest(_ records: [MaintenanceRecord]) -> MaintenanceRecord? {
-        records.max { a, b in
-            if a.displayDate != b.displayDate { return a.displayDate < b.displayDate }
-            if a.enteredAt != b.enteredAt { return a.enteredAt < b.enteredAt }
-            return a.id.uuidString < b.id.uuidString
-        }
+        let exact = records.filter { $0.date.certainty == .exact && $0.date.value != nil }
+        let candidates = exact.isEmpty ? records : exact
+        if candidates.count == 1 { return candidates.first }
+        guard let date = candidates.compactMap(\.date.value).max() else { return nil }
+        let latest = candidates.filter { $0.date.value == date }
+        // Insertion order does not resolve two records at the same work date.
+        return latest.count == 1 ? latest.first : nil
     }
 
     private static func schedule(rule: MaintenanceRule, component: MaintenanceComponent, anchor: MaintenanceRecord?,
                                  current: MaintenanceCounters, settings: MaintenanceSettings, now: Date,
-                                 calendar: Calendar) -> MaintenanceDue {
+                                 calendar: Calendar, position: MaintenancePosition?) -> MaintenanceDue {
         let start = calendar.startOfDay(for: now)
         let dueDate = rule.months.flatMap { months in
             anchor?.date.value.flatMap { calendar.date(byAdding: .month, value: months, to: calendar.startOfDay(for: $0)) }
@@ -136,9 +157,12 @@ public enum MaintenanceDueEvaluator {
             let remaining = calendar.dateComponents([.day], from: start, to: $0).day
             return severity(remaining.map(Double.init), lead: Double(settings.leadDays), exact: anchor?.date.certainty == .exact)
         }
-        let mileageStatus = dueKm.map { limit in
+        let mileageStatus: MaintenanceDueState? = dueKm.map { limit in
             let remainder = current.odometerKm.flatMap { value in
                 value >= (anchor?.odometer.value ?? .infinity) ? limit - value : nil
+            }
+            if let remainder, remainder > 0, let estimate = current.estimatedOdometerKm, estimate >= limit {
+                return .verifyOdometer
             }
             return severity(remainder, lead: settings.leadKm,
                             exact: current.odometerCertainty == .exact && anchor?.odometer.certainty == .exact)
@@ -154,7 +178,7 @@ public enum MaintenanceDueEvaluator {
             || (dueKm != nil && (anchor?.odometer.certainty == .approximate || current.odometerCertainty == .approximate))
             || (dueHours != nil && (anchor?.engineHours.certainty == .approximate || current.engineHoursCertainty == .approximate))
         return .init(component: component, state: state, dueDate: dueDate, dueKm: dueKm, dueHours: dueHours,
-                     approximate: approximate, rule: rule, recordID: anchor?.id,
+                     approximate: approximate, rule: rule, recordID: anchor?.id, position: position,
                      exactCalendarDate: dueDate != nil && anchor?.date.certainty == .exact)
     }
 
@@ -168,47 +192,56 @@ public enum MaintenanceDueEvaluator {
 
     private static func observedConditions(component: MaintenanceComponent, records: [MaintenanceRecord],
                                            settings: MaintenanceSettings, now: Date, calendar: Calendar) -> [MaintenanceDue] {
-        let included = records.flatMap(\.work).filter {
-            $0.componentID == component.id && ($0.inspection?.finding == .replacement
-                || $0.inspection?.finding == .recheck || $0.inspection?.nextCheck != nil)
+        let works = records.flatMap { record in
+            record.work.enumerated().filter { $0.element.componentID == component.id }.map { (record, $0.offset, $0.element) }
         }
-        let positions = Set(included.compactMap { $0.inspection?.position })
-        return MaintenancePosition.allCases.filter(positions.contains).compactMap { position in
-            let changes = records.filter { record in
-                record.work.contains { affectsCondition($0, componentID: component.id, position: position) }
-            }
-            guard let record = latest(changes),
-                  let work = record.work.last(where: { affectsCondition($0, componentID: component.id, position: position) }),
-                  let inspection = work.inspection, inspection.position == position,
+        var pending: [MaintenancePosition: MaintenanceDue] = [:]
+        for (record, index, work) in works {
+            guard let inspection = work.inspection,
                   inspection.finding == .replacement || inspection.finding == .recheck || inspection.nextCheck != nil
-            else { return nil }
-            let state: MaintenanceDueState
-            if inspection.finding == .replacement {
-                state = .replacementRecommended
-            } else if let date = inspection.nextCheck {
-                let remaining = calendar.dateComponents([.day], from: calendar.startOfDay(for: now),
-                                                        to: calendar.startOfDay(for: date)).day ?? 0
-                state = remaining <= 0 ? .requiresInspection : (remaining <= settings.leadDays ? .soon : .notNeeded)
-            } else {
-                state = .requiresInspection
+            else { continue }
+            let physical = component.positionedParts.filter { covers(inspection.position, position: $0) }
+            let targets = physical.isEmpty ? [inspection.position] : physical
+            for position in targets {
+                let resolved = works.contains { later, laterIndex, change in
+                    let scope = change.operation == .replacement
+                        ? change.servicePosition : change.inspection?.position ?? .unspecified
+                    guard covers(scope, position: position),
+                          change.operation == .replacement || (change.operation == .inspection && change.inspection?.finding == .satisfactory)
+                    else { return false }
+                    if later.id == record.id { return laterIndex > index }
+                    guard later.date.certainty == .exact, let date = later.date.value,
+                          record.date.certainty == .exact, let reference = record.date.value else { return false }
+                    return date > reference
+                }
+                guard !resolved else { continue }
+                let state: MaintenanceDueState
+                if inspection.finding == .replacement {
+                    state = .replacementRecommended
+                } else if let date = inspection.nextCheck {
+                    let remaining = calendar.dateComponents([.day], from: calendar.startOfDay(for: now),
+                                                            to: calendar.startOfDay(for: date)).day ?? 0
+                    state = remaining <= 0 ? .requiresInspection : (remaining <= settings.leadDays ? .soon : .notNeeded)
+                } else {
+                    state = .requiresInspection
+                }
+                if let previous = pending[position] {
+                    if previous.state.rank > state.rank { continue }
+                    if previous.state == state, let date = previous.dueDate,
+                       inspection.nextCheck.map({ date <= $0 }) ?? true { continue }
+                }
+                pending[position] = .init(component: component, state: state, dueDate: inspection.nextCheck,
+                    dueKm: nil, dueHours: nil, approximate: record.date.certainty != .exact, rule: nil,
+                    recordID: record.id, position: position, exactCalendarDate: inspection.nextCheck != nil)
             }
-            return .init(component: component, state: state, dueDate: inspection.nextCheck, dueKm: nil, dueHours: nil,
-                         approximate: false, rule: nil, recordID: record.id, position: position,
-                         exactCalendarDate: inspection.nextCheck != nil)
         }
+        return MaintenancePosition.allCases.compactMap { pending[$0] }
     }
 
-    private static func affectsCondition(_ work: MaintenanceWork, componentID: String, position: MaintenancePosition) -> Bool {
-        guard work.componentID == componentID else { return false }
-        let placement = work.inspection?.position ?? .unspecified
-        let clears = work.operation == .replacement || work.inspection?.finding == .satisfactory
-        if placement == position {
-            return clears || work.inspection?.nextCheck != nil || (work.inspection.map { $0.finding != .unknown } ?? false)
-        }
-        guard clears else { return false }
-        if work.operation == .replacement && placement == .unspecified { return true }
-        if placement == .front { return position == .frontLeft || position == .frontRight }
-        if placement == .rear { return position == .rearLeft || position == .rearRight }
+    private static func covers(_ scope: MaintenancePosition, position: MaintenancePosition) -> Bool {
+        if scope == .all || scope == position { return true }
+        if scope == .front { return position == .frontLeft || position == .frontRight }
+        if scope == .rear { return position == .rearLeft || position == .rearRight }
         return false
     }
 }

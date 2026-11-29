@@ -173,3 +173,62 @@ private func issue(_ ledger: MaintenanceLedger, current: MaintenanceCounters = .
     #expect(status.exactCalendarDate)
     #expect(status.dueDate == day(2027, 1, 1))
 }
+
+@Test func scopedReplacementLeavesUnservicedSideDueAfterReopening() async throws {
+    let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    defer { try? FileManager.default.removeItem(at: path) }
+    let database = path.appending(path: "history.sqlite3")
+    let latest = day(2026, 11, 29)
+    let rule = MaintenanceRule(componentID: "front-pads", operation: .replacement, months: 12)
+    let original = MaintenanceRecord(date: .init(day(2025, 10, 1)),
+        work: [.init(componentID: "front-pads", inspection: .init(position: .front))])
+    let partial = MaintenanceRecord(date: .init(day(2026, 11, 24)),
+        work: [.init(componentID: "front-pads", position: .frontLeft)])
+    do {
+        let archive = TelemetryArchive(url: database)
+        _ = try await archive.applyMaintenance(.saveRule(rule))
+        _ = try await archive.applyMaintenance(.saveRecord(original))
+        _ = try await archive.applyMaintenance(.saveRecord(partial))
+    }
+    let archive = TelemetryArchive(url: database)
+    let ledger = try await archive.readMaintenance()
+    let states = MaintenanceDueEvaluator.statuses(ledger: ledger, current: .init(), now: latest, calendar: utc)
+        .filter { $0.rule?.id == rule.id }
+    #expect(states.count == 2)
+    #expect(states.first { $0.position == .frontLeft }?.state == .notNeeded)
+    #expect(states.first { $0.position == .frontRight }?.state == .overdue)
+    #expect(states.first { $0.position == .frontRight }?.recordID == original.id)
+}
+
+@Test func undatedOrApproximateInspectionsCannotClearDatedRecommendation() throws {
+    var ledger = MaintenanceLedger()
+    let anchor = day(2025, 10, 1)
+    let left = MaintenanceWork(componentID: "front-pads", operation: .inspection,
+                               inspection: .init(position: .frontLeft, finding: .replacement))
+    let passed = MaintenanceWork(componentID: "front-pads", operation: .inspection,
+                                 inspection: .init(position: .frontLeft, finding: .satisfactory))
+    try ledger.apply(.saveRecord(.init(date: .init(anchor), work: [left])))
+    try ledger.apply(.saveRecord(.init(enteredAt: day(2026, 11, 24), work: [passed])))
+    try ledger.apply(.saveRecord(.init(date: .init(day(2026, 11, 25), certainty: .approximate), work: [passed])))
+    try ledger.apply(.saveRecord(.init(date: .init(anchor), work: [passed])))
+    func needsRepair(_ ledger: MaintenanceLedger) -> Bool {
+        MaintenanceDueEvaluator.statuses(ledger: ledger, current: .init(), now: day(2026, 11, 29), calendar: utc)
+            .contains { $0.position == .frontLeft && $0.state == .replacementRecommended }
+    }
+    #expect(needsRepair(ledger))
+    try ledger.apply(.saveRecord(.init(date: .init(day(2026, 11, 26)), work: [passed])))
+    #expect(!needsRepair(ledger))
+}
+
+@Test func observedMileageCallsForConfirmationInsteadOfExtendingInterval() throws {
+    var ledger = MaintenanceLedger()
+    try ledger.apply(.saveRule(.init(componentID: "engine-oil", operation: .replacement, distanceKm: 5_000)))
+    try ledger.apply(.saveRecord(.init(date: .init(day(2026, 1, 1)), odometer: .init(100_000), work: [work(.replacement)])))
+    let recorded = MaintenanceOdometer(date: day(2026, 1, 2), odometer: .init(101_000))
+    try ledger.apply(.saveOdometer(recorded))
+    #expect(issue(ledger, current: ledger.odometerCounters(observed: .init(distanceKm: 5_000)))?.state == .verifyOdometer)
+    #expect(issue(ledger, current: ledger.odometerCounters())?.state == .notNeeded)
+    #expect(ledger.latestOdometer?.id == recorded.id)
+    try ledger.apply(.saveOdometer(.init(date: day(2026, 11, 27), odometer: .init(106_000))))
+    #expect(issue(ledger, current: ledger.odometerCounters())?.state == .overdue)
+}

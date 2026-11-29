@@ -110,6 +110,16 @@ public struct MaintenanceComponent: Codable, Sendable, Identifiable, Hashable {
         .init(id: "oxygen-sensors", title: "Датчики кислорода", category: .engine, policy: .condition)
     ]
 
+    public var positionedParts: [MaintenancePosition] {
+        switch id {
+        case "front-pads", "front-discs": [.frontLeft, .frontRight]
+        case "rear-pads", "rear-discs": [.rearLeft, .rearRight]
+        case "callipers", "brake-hoses", "dampers", "springs", "wheel-bearings",
+             "tyres", "tyre-pressure", "tyre-tread", "tyre-age": [.frontLeft, .frontRight, .rearLeft, .rearRight]
+        default: []
+        }
+    }
+
     public var comparableSignals: [DriveSignal] {
         switch id {
         case "thermostat", "coolant", "radiator", "water-pump", "coolant-hoses": [.coolant]
@@ -166,11 +176,12 @@ public enum MaintenanceMeasurementKind: String, Codable, Sendable, CaseIterable,
 }
 
 public enum MaintenancePosition: String, Codable, Sendable, CaseIterable, Identifiable {
-    case unspecified, front, rear, frontLeft, frontRight, rearLeft, rearRight
+    case unspecified, all, front, rear, frontLeft, frontRight, rearLeft, rearRight
     public var id: Self { self }
     public var title: String {
         switch self {
         case .unspecified: "Не указано"
+        case .all: "Весь компонент"
         case .front: "Передняя ось"
         case .rear: "Задняя ось"
         case .frontLeft: "Переднее левое"
@@ -245,6 +256,7 @@ public struct MaintenanceWork: Codable, Sendable, Identifiable {
     public var id: UUID
     public var componentID: String
     public var operation: MaintenanceOperation
+    public var position: MaintenancePosition?
     public var parts: [MaintenancePart]
     public var laborCostMinor: Int64?
     public var inspection: MaintenanceInspection?
@@ -252,14 +264,23 @@ public struct MaintenanceWork: Codable, Sendable, Identifiable {
 
     public init(id: UUID = UUID(), componentID: String, operation: MaintenanceOperation = .replacement,
                 parts: [MaintenancePart] = [], laborCostMinor: Int64? = nil,
-                inspection: MaintenanceInspection? = nil, comment: String = "") {
+                inspection: MaintenanceInspection? = nil, comment: String = "", position: MaintenancePosition? = nil) {
         self.id = id
         self.componentID = componentID
         self.operation = operation
+        self.position = position
         self.parts = parts
         self.laborCostMinor = laborCostMinor
         self.inspection = inspection
         self.comment = comment
+    }
+
+    public var servicePosition: MaintenancePosition {
+        if let position { return position }
+        if let position = inspection?.position, position != .unspecified { return position }
+        // Before positions were stored separately, the replacement form described
+        // an entire component unless an inspection assigned a position.
+        return operation == .replacement ? .all : .unspecified
     }
 
     var allCostsKnown: Bool { laborCostMinor != nil && parts.allSatisfy { $0.costMinor != nil } }
