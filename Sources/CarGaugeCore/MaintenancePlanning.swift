@@ -104,8 +104,9 @@ public enum MaintenanceDueEvaluator {
                 let perPosition = positions.map { position in
                     let anchor = latest(tracked.filter { record in
                         record.work.contains { work in
-                            work.componentID == component.id && work.operation == rule.operation
-                                && (position.map { covers(work.servicePosition, position: $0) } ?? true)
+                            guard work.componentID == component.id, work.operation == rule.operation else { return false }
+                            if let position { return covers(work.servicePosition, position: position) }
+                            return work.servicePosition == .all || work.servicePosition == .unspecified
                         }
                     })
                     return schedule(rule: rule, component: component, anchor: anchor, current: current,
@@ -209,7 +210,10 @@ public enum MaintenanceDueEvaluator {
                     guard covers(scope, position: position),
                           change.operation == .replacement || (change.operation == .inspection && change.inspection?.finding == .satisfactory)
                     else { return false }
-                    if later.id == record.id { return laterIndex > index }
+                    if later.id == record.id {
+                        return later.date.certainty == .exact && later.date.value != nil
+                            && laterIndex > index && change.operation == .replacement
+                    }
                     guard later.date.certainty == .exact, let date = later.date.value,
                           record.date.certainty == .exact, let reference = record.date.value else { return false }
                     return date > reference
