@@ -15,6 +15,7 @@ public struct VehicleBackupPreferences: Codable, Equatable, Sendable {
     private var visibleSignals: [UInt8]?
     private var verifiedAdapter: Data?
     private var legacyAdapter: UUID?
+    private var confirmedVehicleProfile: VehicleProfile?
 
     public init(defaults: UserDefaults) {
         func boolean(_ key: String) -> Bool? {
@@ -29,6 +30,7 @@ public struct VehicleBackupPreferences: Codable, Equatable, Sendable {
         visibleSignals = (defaults.array(forKey: "carGauge-visible-signals-v1") as? [Int])?.compactMap(UInt8.init(exactly:))
         verifiedAdapter = defaults.data(forKey: "verifiedOBDAdapter")
         legacyAdapter = defaults.string(forKey: "selectedBLEPeripheral").flatMap(UUID.init(uuidString:))
+        confirmedVehicleProfile = defaults.string(forKey: "confirmedVehicleProfileID").flatMap(VehicleProfile.init(rawValue:))
     }
 
     func validate() throws {
@@ -66,5 +68,6 @@ public struct VehicleBackupPreferences: Codable, Equatable, Sendable {
         defaults.set(visibleSignals?.map(Int.init), forKey: "carGauge-visible-signals-v1")
         defaults.set(verifiedAdapter, forKey: "verifiedOBDAdapter")
         defaults.set(legacyAdapter?.uuidString, forKey: "selectedBLEPeripheral")
+        defaults.set(confirmedVehicleProfile?.rawValue, forKey: "confirmedVehicleProfileID")
     }
 }

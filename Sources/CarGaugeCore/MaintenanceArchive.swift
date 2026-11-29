@@ -25,6 +25,7 @@ extension TelemetryArchive: MaintenanceStore {
                      [.text(id.uuidString)]) { row in
             if let data = DriveSQL.data(row, 0) { result = try JSONDecoder().decode(MaintenanceRecord.self, from: data) }
         }
+        if result != nil { try Self.ensureEditableAttachments(db, record: id) }
         result?.attachments = try Self.readAttachments(db, record: id)[id] ?? []
         return result
     }
@@ -45,6 +46,7 @@ extension TelemetryArchive: MaintenanceStore {
                 let attachments = record.attachments
                 record.attachments = []
                 let key = record.id.uuidString
+                try Self.ensureEditableAttachments(db, record: record.id)
                 let other = try db.scalar("SELECT COALESCE(SUM(length(bytes)),0) FROM maintenance_attachment WHERE record!=?",
                                           [.text(key)]) ?? 0
                 guard other + Double(attachments.reduce(0) { $0 + $1.data.count }) <= Double(MaintenanceLedger.ledgerFileByteLimit)
@@ -126,6 +128,20 @@ extension TelemetryArchive: MaintenanceStore {
             result.storedAttachmentBytes = try attachmentBytes(db)
         }
         return result
+    }
+
+    private static func ensureEditableAttachments(_ db: DriveSQL, record: UUID) throws {
+        try db.query("""
+            SELECT id,name,media_type,length(bytes) FROM maintenance_attachment WHERE record=?
+            """, [.text(record.uuidString)]) { row in
+            guard let id = DriveSQL.string(row, 0), UUID(uuidString: id) != nil,
+                  let name = DriveSQL.string(row, 1), !name.isEmpty,
+                  let media = DriveSQL.string(row, 2), MaintenanceLedger.allowedMedia.contains(media),
+                  let length = DriveSQL.number(row, 3), length > 0, length <= Double(MaintenanceLedger.fileByteLimit)
+            else {
+                throw DriveSQL.Failure(message: "В записи есть несовместимое вложение. Исходное вложение сохранено в резервной копии.")
+            }
+        }
     }
 
     private static func readAttachments(_ db: DriveSQL, record: UUID? = nil) throws -> [UUID: [MaintenanceAttachment]] {

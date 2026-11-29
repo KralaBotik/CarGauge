@@ -108,3 +108,30 @@ import Testing
     #expect(result.map(\.id) == (Int64(21)...53).reversed().map { $0 })
     #expect(try await archive.recentTrips(before: result.last?.id, limit: 1).first?.id == 20)
 }
+
+@Test func incompatibleAttachmentCannotBeOverwrittenByWorkEditor() async throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let file = directory.appending(path: "history.sqlite3")
+    let archive = TelemetryArchive(url: file)
+    let record = MaintenanceRecord(work: [.init(componentID: "engine-oil")])
+    _ = try await archive.applyMaintenance(.saveRecord(record))
+    let db = try DriveSQL(url: file)
+    let bytes = Data([1, 2, 3, 4])
+    try db.run("""
+        INSERT INTO maintenance_attachment(record,id,name,media_type,bytes) VALUES(?,'non-uuid','receipt.pdf','application/pdf',?)
+        """, [.text(record.id.uuidString), .blob(bytes)])
+    await #expect(throws: DriveSQL.Failure.self) {
+        _ = try await archive.maintenanceRecord(id: record.id)
+    }
+    var changed = record
+    changed.comment = "Attempting to update a work with a malformed attachment"
+    let draft = changed
+    await #expect(throws: DriveSQL.Failure.self) {
+        _ = try await archive.applyMaintenance(.saveRecord(draft))
+    }
+    var retained: Data?
+    try db.query("SELECT bytes FROM maintenance_attachment WHERE id='non-uuid'") { retained = DriveSQL.data($0, 0) }
+    #expect(retained == bytes)
+    #expect(try await archive.readMaintenance().records.first?.comment == "")
+}
