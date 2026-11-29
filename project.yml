@@ -9,8 +9,8 @@ settings:
     TARGETED_DEVICE_FAMILY: "1"
     CARGAUGE_BUNDLE_ID: com.cargauge.prototype
     CARGAUGE_APP_GROUP: group.$(CARGAUGE_BUNDLE_ID)
-    MARKETING_VERSION: "0.9.3"
-    CURRENT_PROJECT_VERSION: "14"
+    MARKETING_VERSION: "0.9.4"
+    CURRENT_PROJECT_VERSION: "15"
 packages:
   CarGaugePackage:
     path: .

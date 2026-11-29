@@ -201,6 +201,16 @@ final class DashboardUITests: XCTestCase {
         let save = app.buttons["maintenance-save-record"]
         save.tap()
         XCTAssertTrue(save.wait(for: \.exists, toEqual: false, timeout: responseTimeout))
+        let recent = app.buttons.matching(identifier: "maintenance-recent-record").firstMatch
+        reveal(recent, in: app)
+        XCTAssertTrue(recent.isHittable)
+        recent.tap()
+        XCTAssertTrue(details.waitForExistence(timeout: responseTimeout))
+        reveal(details, in: app)
+        details.tap()
+        reveal(comment, in: app)
+        XCTAssertEqual(comment.value as? String, "retained 092")
+        app.buttons["Отмена"].firstMatch.tap()
         app.buttons["instruments-nav"].tap()
         XCTAssertTrue(fuel.waitForLabel(matching: "(?s).*[0-9].*л/ч.*", timeout: responseTimeout))
     }

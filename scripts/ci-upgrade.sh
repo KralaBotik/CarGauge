@@ -6,7 +6,7 @@ output="$2"
 derived="$3"
 old="$output/Legacy"
 bundle=com.cargauge.prototype
-base=672bc424f1ab08081e963b7c71d46d1feeb26330
+base=ca534355b37869838dd4875fe1514947f69fede8
 
 mkdir -p "$old"
 git archive "$base" | tar -xf - -C "$old"

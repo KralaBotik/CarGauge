@@ -68,9 +68,11 @@ extension TelemetryArchive: MaintenanceStore {
                 guard let item = ledger.fills.first(where: { $0.id == draft.id }) else {
                     throw MaintenanceValidationError.invalidValue
                 }
-                try Self.put(item, kind: "fuel", id: item.id.uuidString, date: item.date.value, db: db)
-                try Self.invalidateCalibrationForPurchase(db, id: item.id, date: item.date.value,
-                                                          reason: previousFill == nil ? "purchase_added" : "purchase_changed")
+                if item != previousFill {
+                    try Self.put(item, kind: "fuel", id: item.id.uuidString, date: item.date.value, db: db)
+                    try Self.invalidateCalibrationForPurchase(db, id: item.id, date: item.date.value,
+                                                              reason: previousFill == nil ? "purchase_added" : "purchase_changed")
+                }
             case .deleteFill(let id):
                 try Self.remove(kind: "fuel", id: id, db: db)
                 if let previousFill {

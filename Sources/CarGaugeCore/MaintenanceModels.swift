@@ -365,7 +365,9 @@ public struct MaintenanceOdometer: Codable, Sendable, Identifiable {
     }
 }
 
-public struct MaintenanceFill: Codable, Sendable, Identifiable {
+extension MaintenanceValue: Equatable where Value: Equatable {}
+
+public struct MaintenanceFill: Codable, Sendable, Identifiable, Equatable {
     public var id: UUID
     public var revision: Int?
     public var independentPurchaseConfirmed: Bool?

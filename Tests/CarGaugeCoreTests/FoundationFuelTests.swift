@@ -139,6 +139,8 @@ private func density(_ rate: Double, sample: Double, expiry: Double, calibration
     try db.execute("UPDATE frame SET fuel_covered_seconds=100,fuel_paired_seconds=100,base_litres=10,litres=10,paired_litres=10")
     let result = try await archive.calibrateFromJournal(startID: start.id, endID: finish.id, attestsCoverage: true)
     #expect(result.factor == 1 && result.matchedFills == 1)
+    _ = try await archive.applyMaintenance(.saveFill(middle))
+    #expect(try await archive.calibration().matchedFills == 1)
     #expect(try db.scalar("""
         SELECT COUNT(*) FROM fuel_calibration_source s JOIN fuel_calibration_audit a ON a.id=s.audit_id
         WHERE a.decision='accepted' AND s.revision=1

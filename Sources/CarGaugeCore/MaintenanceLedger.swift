@@ -189,7 +189,10 @@ public struct MaintenanceLedger: Codable, Sendable {
                fills.contains(where: { fill.mayDuplicate($0) }) {
                 throw MaintenanceValidationError.possibleDuplicateFuelPurchase
             }
-            let revision = fills.first { $0.id == fill.id }?.revision ?? 0
+            let previous = fills.first { $0.id == fill.id }
+            fill.revision = previous?.revision
+            if previous == fill { return }
+            let revision = previous?.revision ?? 0
             guard revision < Int.max else { throw MaintenanceValidationError.invalidValue }
             fill.revision = revision + 1
             Self.upsert(fill, in: &fills)
