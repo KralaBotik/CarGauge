@@ -23,12 +23,14 @@ public actor TelemetryArchive {
     private var connection: DriveSQL?
     private var active: Active?
     private var pendingEnd: PendingEnd?
+    private var restoreAwaitingRestart = false
     // Reject older session tasks that resume after stop or replacement.
     private var endedOwners: [UUID] = []
 
     public init(url: URL) { self.url = url }
 
     func database() throws -> DriveSQL {
+        guard !restoreAwaitingRestart else { throw VehicleBackupError.restartRequired }
         if let connection { return connection }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let db = try DriveSQL(url: url)
@@ -54,6 +56,104 @@ public actor TelemetryArchive {
         }
         connection = db
         return db
+    }
+
+    public func exportVehicleBackup(at destination: URL, preferences: VehicleBackupPreferences) async throws {
+        // Ensure the live schema is initialized on its owning actor. The
+        // standalone snapshot reads through a separate connection.
+        _ = try database()
+        let source = url
+        let worker = Task.detached(priority: .utility) {
+            try Self.writeBackup(from: source, at: destination, preferences: preferences)
+        }
+        try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+    }
+
+    public nonisolated func stageVehicleBackup(from source: URL) async throws -> StagedVehicleBackup {
+        let folder = url.deletingLastPathComponent()
+        let worker = Task.detached(priority: .utility) {
+            try VehicleBackupFile.protectedDirectory(folder)
+            let staged = try VehicleBackupFile.stage(source: source, into: folder)
+            do {
+                let archive = TelemetryArchive(url: staged.file)
+                try await archive.prepareIncomingBackup(staged.preferences)
+                try Task.checkCancellation()
+                return staged
+            } catch {
+                try? FileManager.default.removeItem(at: staged.file)
+                throw error
+            }
+        }
+        return try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+    }
+
+    private func prepareIncomingBackup(_ preferences: VehicleBackupPreferences?) throws {
+        let db = try database()
+        try VehicleBackupDatabase.writePendingPreferences(preferences, to: db)
+        try VehicleBackupDatabase.leaveWriteAheadLogging(db)
+        connection = nil
+    }
+
+    public func installVehicleBackup(_ backup: StagedVehicleBackup,
+                                     retaining preferences: VehicleBackupPreferences) throws -> URL? {
+        guard !restoreAwaitingRestart else { throw VehicleBackupError.restartRequired }
+        guard active == nil, pendingEnd == nil else { throw VehicleBackupError.activeSession }
+        guard ownsStagedFile(backup) else { throw VehicleBackupError.unsafeDestination }
+        try Task.checkCancellation()
+        let files = FileManager.default
+        let folder = url.deletingLastPathComponent()
+        var rollback: URL?
+        if files.fileExists(atPath: url.path) {
+            // Do not switch files while any connection could re-create an old WAL.
+            try VehicleBackupDatabase.leaveWriteAheadLogging(database())
+            connection = nil
+            let directory = folder.appending(path: "RestorePoints", directoryHint: .isDirectory)
+            try VehicleBackupFile.protectedDirectory(directory)
+            let safePoint = directory.appending(path: "CarGauge-before-restore-\(UUID().uuidString).cargauge")
+            try Self.writeBackup(from: url, at: safePoint, preferences: preferences)
+            rollback = safePoint
+        }
+        try Task.checkCancellation()
+        try VehicleBackupDatabase.replace(url, with: backup.file)
+        // SwiftUI owns cached stores and defaults. Require a fresh process before
+        // resuming writes so old in-memory state cannot overwrite restored data.
+        restoreAwaitingRestart = true
+        return rollback
+    }
+
+    public func discardStagedVehicleBackup(_ backup: StagedVehicleBackup) {
+        if ownsStagedFile(backup) { try? FileManager.default.removeItem(at: backup.file) }
+    }
+
+    public nonisolated static func restorePendingPreferences(databaseAt file: URL, defaults: UserDefaults) throws {
+        try VehicleBackupDatabase.applyPendingPreferences(at: file, to: defaults)
+    }
+
+    private func ownsStagedFile(_ backup: StagedVehicleBackup) -> Bool {
+        backup.file.deletingLastPathComponent().standardizedFileURL == url.deletingLastPathComponent().standardizedFileURL
+            && backup.file.lastPathComponent.hasPrefix(".CarGauge-Restore-")
+    }
+
+    private nonisolated static func writeBackup(from source: URL, at destination: URL,
+                                                preferences: VehicleBackupPreferences) throws {
+        let parent = destination.deletingLastPathComponent()
+        let temporary = parent.appending(path: ".CarGauge-Snapshot-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try VehicleBackupFile.protectedDirectory(temporary)
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        let snapshot = temporary.appending(path: "Snapshot.sqlite3")
+        let db = try DriveSQL(url: source, readOnly: true)
+        let pages = try db.scalar("PRAGMA page_count") ?? 0
+        let pageSize = try db.scalar("PRAGMA page_size") ?? 0
+        let databaseBytes = pages * pageSize
+        guard databaseBytes > 0, databaseBytes <= 8 * 1_024 * 1_024 * 1_024 else { throw VehicleBackupError.sizeLimit }
+        try VehicleBackupFile.preflightSpace(at: parent, bytes: UInt64(databaseBytes) * 3 + 1_048_576)
+        // The input connection can read committed WAL without acquiring the
+        // TelemetryArchive writer. SQLite creates a standalone database.
+        try db.withBudget(.seconds(120)) {
+            try db.run("VACUUM INTO ?", [.text(snapshot.path)])
+        }
+        let version = try VehicleBackupDatabase.validate(snapshot)
+        try VehicleBackupFile.package(snapshot: snapshot, destination: destination, version: version, preferences: preferences)
     }
 
     @discardableResult public func record(owner: UUID, frame: TripFrame) throws -> Int64? {

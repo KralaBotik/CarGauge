@@ -8,6 +8,7 @@ import SwiftUI
     @AppStorage("appearance") private var appearance: GaugeAppearance = .system
     @State private var model: DashboardModel
     private let fixtureDate: Date?
+    @State private var restoreStartupError: String?
 
     init() {
         #if DEBUG
@@ -19,12 +20,32 @@ import SwiftUI
         }
         #endif
         fixtureDate = nil
+        #if DEBUG
+        let shouldApplyRestoredSettings = !ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("--") && $0.contains("fixture") }
+        #else
+        let shouldApplyRestoredSettings = true
+        #endif
+        if shouldApplyRestoredSettings {
+            do {
+                let file = URL.applicationSupportDirectory.appending(path: "CarGauge", directoryHint: .isDirectory)
+                    .appending(path: "History.sqlite3")
+                try TelemetryArchive.restorePendingPreferences(databaseAt: file, defaults: .standard)
+            } catch { _restoreStartupError = State(initialValue: error.localizedDescription) }
+        }
         _model = State(initialValue: DashboardModel())
     }
 
     var body: some Scene {
         WindowGroup {
-            rootView.preferredColorScheme(appearance.scheme)
+            rootView
+                .preferredColorScheme(appearance.scheme)
+                .alert("Локальные данные требуют проверки", isPresented: Binding(
+                    get: { restoreStartupError != nil }, set: { if !$0 { restoreStartupError = nil } }
+                )) {
+                    Button("Закрыть", role: .cancel) {}
+                } message: {
+                    Text(restoreStartupError ?? "")
+                }
         }
     }
 

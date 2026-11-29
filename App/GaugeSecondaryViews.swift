@@ -111,6 +111,7 @@ struct GaugeSettingsView: View {
     let isActive: Bool
     let showAdapter: () -> Void
     @State private var confirmsReset = false
+    @State private var showsBackups = false
 
     var body: some View {
         GaugePage(spacing: GaugeSpacing.section) {
@@ -195,7 +196,13 @@ struct GaugeSettingsView: View {
 
             GaugeRule()
             DriveSettingsSection(drive: model.drive)
+            GaugeSection(title: "Данные CarGauge") {
+                Button("Резервные копии") { showsBackups = true }
+                    .buttonStyle(GaugeActionStyle())
+                    .accessibilityIdentifier("settings-backups")
+            }
         }
+        .sheet(isPresented: $showsBackups) { VehicleBackupView(model: model) }
         .accessibilityIdentifier("settings-screen")
         .confirmationDialog("Забыть сохранённый адаптер?", isPresented: $confirmsReset, titleVisibility: .visible) {
             Button("Забыть адаптер", role: .destructive) { model.resetAdapter() }
