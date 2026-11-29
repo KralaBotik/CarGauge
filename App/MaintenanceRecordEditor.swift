@@ -13,7 +13,10 @@ struct MaintenanceRecordEditor: View {
     let commit: MaintenanceCommit
     @State private var draft: MaintenanceRecord
     @State private var isImporting = false
-    @State private var photo: PhotosPickerItem?
+    @State private var pendingImport: AttachmentImport?
+    #if DEBUG
+    @State private var allowsFixtureCompletion = false
+    #endif
     @State private var fileError: String?
     @State private var preview: MaintenanceAttachment?
     @State private var confirmsRemoval = false
@@ -27,9 +30,31 @@ struct MaintenanceRecordEditor: View {
         self.commit = commit
     }
 
+    private struct AttachmentImport: Identifiable {
+        enum Source {
+            case photo(PhotosPickerItem)
+            case file(URL)
+            #if DEBUG
+            case slowPhotoFixture
+            #endif
+        }
+        let id = UUID()
+        let source: Source
+    }
+
+    private var photoSelection: Binding<PhotosPickerItem?> {
+        Binding {
+            if case let .photo(item) = pendingImport?.source { return item }
+            return nil
+        } set: { item in
+            if let item { selectAttachment(.photo(item)) }
+        }
+    }
+
     var body: some View {
         MaintenanceEditorForm(title: "Обслуживание", identifier: "maintenance-record-editor",
-                              saveIdentifier: "maintenance-save-record", save: { try await commit(.saveRecord(draft)) }) {
+                              saveIdentifier: "maintenance-save-record", saveBlocked: pendingImport != nil || fileError != nil,
+                              save: { try await commit(.saveRecord(draft)) }) {
             Section("Работы") {
                 ForEach($draft.work) { $job in
                     MaintenanceWorkEditor(work: $job, components: components, recent: recent)
@@ -59,72 +84,78 @@ struct MaintenanceRecordEditor: View {
             }
             Section {
                 DisclosureGroup("Фото и чеки") {
-                PhotosPicker(selection: $photo, matching: .images) {
-                    Label("Добавить фото", systemImage: "photo")
-                }
-                .disabled(draft.attachments.count >= 8)
-                Button("Добавить файл") { isImporting = true }
-                    .disabled(draft.attachments.count >= 8)
-                ForEach(draft.attachments) { file in
-                    HStack {
-                        Button { preview = file } label: {
-                            Label(file.filename, systemImage: file.mediaType == "application/pdf" ? "doc" : "photo")
-                        }
-                        Spacer()
-                        Button(role: .destructive) {
-                            fileToRemove = file
-                            confirmsRemoval = true
-                        } label: {
-                            Image(systemName: "trash")
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("Удалить вложение")
+                    PhotosPicker(selection: photoSelection, matching: .images) {
+                        Label("Добавить фото", systemImage: "photo")
                     }
+                    .disabled(pendingImport != nil || draft.attachments.count >= 8)
+                    Button("Добавить файл") {
+                        #if DEBUG
+                        if ProcessInfo.processInfo.arguments.contains("--slow-attachment-fixture") {
+                            selectAttachment(.slowPhotoFixture)
+                            return
+                        }
+                        #endif
+                        isImporting = true
+                    }
+                    .accessibilityIdentifier("maintenance-import-file")
+                    .disabled(pendingImport != nil || draft.attachments.count >= 8)
+                    ForEach(draft.attachments) { file in
+                        HStack {
+                            Button { preview = file } label: {
+                                Label(file.filename, systemImage: file.mediaType == "application/pdf" ? "doc" : "photo")
+                            }
+                            Spacer()
+                            Button(role: .destructive) {
+                                fileToRemove = file
+                                confirmsRemoval = true
+                            } label: {
+                                Image(systemName: "trash")
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("Удалить вложение")
+                        }
+                    }
+                    Text("До 2 МиБ на файл и 8 МиБ на запись. Фото из медиатеки сохраняется как новый JPEG без исходных метаданных. Файлы из «Файлов» сохраняются с именем и метаданными.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
-                Text("До 2 МиБ на файл и 8 МиБ на запись. Изображения и PDF остаются в устройстве.")
-                    .font(.footnote).foregroundStyle(.secondary)
-                if let fileError { Text(fileError).font(.footnote).foregroundStyle(.red) }
+                .accessibilityIdentifier("maintenance-attachments")
+                if pendingImport != nil {
+                    ProgressView("Загрузка вложения")
+                        .accessibilityIdentifier("maintenance-import-progress")
+                    Button("Отменить добавление") { pendingImport = nil }
+                        .accessibilityIdentifier("maintenance-cancel-file")
+                    #if DEBUG
+                    if case .slowPhotoFixture = pendingImport?.source {
+                        Button("Завершить тестовую загрузку") { allowsFixtureCompletion = true }
+                            .accessibilityIdentifier("maintenance-complete-file-fixture")
+                    }
+                    #endif
+                }
+                if let fileError {
+                    Text(fileError).font(.footnote).foregroundStyle(.red)
+                    Button("Продолжить без нового вложения") { self.fileError = nil }
                 }
             }
         }
         .fileImporter(isPresented: $isImporting, allowedContentTypes: [.jpeg, .png, .heic, .heif, .pdf]) { result in
-            do {
-                let url = try result.get()
-                let access = url.startAccessingSecurityScopedResource()
-                defer { if access { url.stopAccessingSecurityScopedResource() } }
-                let content = try FileHandle(forReadingFrom: url)
-                defer { try? content.close() }
-                let bytes = try content.read(upToCount: MaintenanceLedger.fileByteLimit + 1) ?? Data()
-                let media = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType
-                guard let media else { throw MaintenanceValidationError.invalidFile }
-                try addAttachment(.init(filename: url.lastPathComponent, mediaType: media, data: bytes))
-            } catch {
-                fileError = error.localizedDescription
+            switch result {
+            case .success(let url): selectAttachment(.file(url))
+            case .failure(let error): fileError = error.localizedDescription
             }
         }
-        .task(id: photo) {
-            guard let selected = photo else { return }
+        .task(id: pendingImport?.id) {
+            guard let request = pendingImport else { return }
             do {
-                guard let bytes = try await selected.loadTransferable(type: Data.self),
-                      let image = UIImage(data: bytes) else { throw MaintenanceValidationError.invalidFile }
-                guard !Task.isCancelled, selected == photo else { return }
-                let size = image.size
-                let ratio = min(1, 1800 / max(1, max(size.width, size.height)))
-                let target = CGSize(width: size.width * ratio, height: size.height * ratio)
-                let format = UIGraphicsImageRendererFormat()
-                format.scale = 1
-                let renderer = UIGraphicsImageRenderer(size: target, format: format)
-                let jpeg = renderer.jpegData(withCompressionQuality: 0.82) { _ in
-                    image.draw(in: CGRect(origin: .zero, size: target))
-                }
-                try addAttachment(.init(filename: "Фото \(draft.attachments.count + 1).jpg", mediaType: "image/jpeg", data: jpeg))
-            } catch is CancellationError {
-                return
+                let imported = try await readAttachment(request.source)
+                try Task.checkCancellation()
+                guard pendingImport?.id == request.id else { return }
+                try addAttachment(imported)
+                pendingImport = nil
             } catch {
-                guard selected == photo else { return }
-                fileError = error.localizedDescription
+                guard pendingImport?.id == request.id else { return }
+                if !(error is CancellationError) { fileError = error.localizedDescription }
+                pendingImport = nil
             }
-            if selected == photo { photo = nil }
         }
         .sheet(item: $preview) { file in
             MaintenanceAttachmentViewer(file: file)
@@ -134,6 +165,35 @@ struct MaintenanceRecordEditor: View {
             Button("Удалить", role: .destructive) { draft.attachments.removeAll { $0.id == file.id } }
             Button("Отмена", role: .cancel) {}
         }
+    }
+
+    private func selectAttachment(_ source: AttachmentImport.Source) {
+        guard pendingImport == nil else { return }
+        fileError = nil
+        #if DEBUG
+        allowsFixtureCompletion = false
+        #endif
+        pendingImport = AttachmentImport(source: source)
+    }
+
+    private func readAttachment(_ source: AttachmentImport.Source) async throws -> MaintenanceAttachment {
+        let photo: PreparedMaintenancePhoto
+        switch source {
+        case .photo(let picker):
+            guard let imported = try await picker.loadTransferable(type: PreparedMaintenancePhoto.self) else {
+                throw MaintenanceValidationError.invalidFile
+            }
+            photo = imported
+        case .file(let url):
+            return try await MaintenanceAttachmentImporter.shared.originalFile(at: url)
+        #if DEBUG
+        case .slowPhotoFixture:
+            while !allowsFixtureCompletion { try await Task.sleep(for: .milliseconds(100)) }
+            let bytes = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4b9wBAAPvAbv3XsfSAAAAAElFTkSuQmCC")!
+            photo = try await MaintenanceAttachmentImporter.shared.photo(data: bytes)
+        #endif
+        }
+        return .init(filename: "Фото \(draft.attachments.count + 1).jpg", mediaType: "image/jpeg", data: photo.data)
     }
 
     private func addAttachment(_ file: MaintenanceAttachment) throws {

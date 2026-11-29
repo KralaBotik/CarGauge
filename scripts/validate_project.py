@@ -3,6 +3,7 @@
 
 import argparse
 import plistlib
+import re
 import struct
 from pathlib import Path
 
@@ -14,6 +15,10 @@ WIDGET_POINT = "com.apple.widgetkit-extension"
 MIN_IOS = "18.0"
 BASE_BUNDLE_ID = "com.cargauge.prototype"
 PRODUCTS = {"full": "CarGauge", "basic": "CarGaugeBasic"}
+FILE_TIMESTAMP_API = re.compile(
+    r"\.\s*(?:creationDateKey|creationDate|modificationDate|fileModificationDate|contentModificationDateKey)\b"
+    r"|\b(?:stat|fstat|fstatat|lstat|getattrlist|getattrlistbulk|fgetattrlist|getattrlistat)\s*\("
+)
 
 
 def load(path):
@@ -49,7 +54,7 @@ def check_executable(executable):
     data = executable.read_bytes()
     name = str(executable)
     require(len(data) >= 32, f"Truncated executable: {name}")
-    for fixture in (b"SimulatedTransport", b"--simulation-scenario", b"--adapter-list-fixture", b"--adapter-waiting-fixture", b"--telemetry-history-fixture"):
+    for fixture in (b"SimulatedTransport", b"--simulation-scenario", b"--adapter-list-fixture", b"--adapter-waiting-fixture", b"--telemetry-history-fixture", b"--slow-attachment-fixture"):
         require(fixture not in data, f"Test telemetry present in Release executable: {name}")
     magic, cpu, _, kind, count, size, _, _ = struct.unpack_from("<8I", data)
     require((magic, cpu, kind) == (0xFEEDFACF, 0x100000C, 2), f"Not an arm64 Mach-O executable: {name}")
@@ -96,7 +101,10 @@ def check_built_app(path, flavor, base_bundle_id=BASE_BUNDLE_ID):
     require(path.name == f"{product}.app", f"Unexpected application name for {flavor}")
     app = check_bundle(path, bundle_id, product, "APPL")
     check_app(app)
-    require((path / "PrivacyInfo.xcprivacy").is_file(), "The app bundle is missing the privacy manifest")
+    built_manifest = path / "PrivacyInfo.xcprivacy"
+    require(built_manifest.is_file(), "The app bundle is missing the privacy manifest")
+    require(load(built_manifest) == load(ROOT / "App" / "PrivacyInfo.xcprivacy"),
+            "The app bundle privacy manifest differs from the checked source")
     plugins = path / "PlugIns"
     if flavor == "full":
         extension = plugins / "CarGaugeWidgets.appex"
@@ -130,13 +138,28 @@ def main():
         entitlements = load(config / f"{target}.entitlements")
         require(entitlements == {GROUP_KEY: [GROUP_VARIABLE]}, f"Unexpected {target} entitlements")
     privacy = load(ROOT / "App" / "PrivacyInfo.xcprivacy")
-    require(
-        privacy.get("NSPrivacyAccessedAPITypes") == [{
-            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
-            "NSPrivacyAccessedAPITypeReasons": ["CA92.1"],
-        }],
-        "Declare the required reason for app-local UserDefaults",
-    )
+    require(privacy.get("NSPrivacyTracking") is False and privacy.get("NSPrivacyTrackingDomains") == []
+            and privacy.get("NSPrivacyCollectedDataTypes") == [],
+            "CarGauge requires a local-only privacy manifest")
+    required = {"NSPrivacyAccessedAPICategoryUserDefaults": {"CA92.1"}}
+    sources = [
+        path
+        for directory in ("App", "Sources/CarGaugeCore", "Shared", "Widget")
+        for path in (ROOT / directory).rglob("*.swift")
+    ]
+    for path in sources:
+        if FILE_TIMESTAMP_API.search(path.read_text()):
+            # Internal files only. Document a different approved reason before
+            # introducing a timestamp API for files granted by the file picker.
+            required["NSPrivacyAccessedAPICategoryFileTimestamp"] = {"C617.1"}
+            break
+    declared = privacy.get("NSPrivacyAccessedAPITypes", [])
+    reasons = {
+        entry.get("NSPrivacyAccessedAPIType"): set(entry.get("NSPrivacyAccessedAPITypeReasons", []))
+        for entry in declared
+    }
+    require(len(reasons) == len(declared) and reasons == required,
+            "Privacy manifest reasons do not match the checked app APIs")
 
     if args.app:
         check_built_app(args.app, args.flavor, args.base_bundle_id)

@@ -29,6 +29,7 @@ struct MaintenanceEditorForm<Content: View>: View {
     let title: String
     var identifier: String
     var saveIdentifier = "maintenance-save"
+    var saveBlocked = false
     let save: @MainActor () async throws -> Void
     @ViewBuilder var content: Content
 
@@ -40,7 +41,7 @@ struct MaintenanceEditorForm<Content: View>: View {
     var body: some View {
         NavigationStack {
             Form {
-                content
+                content.disabled(saving)
             }
             .environment(\.maintenanceFieldFocus, $fieldFocus)
             .scrollDismissesKeyboard(.interactively)
@@ -53,7 +54,7 @@ struct MaintenanceEditorForm<Content: View>: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Сохранить") {
-                        guard !saving else { return }
+                        guard !saving, !saveBlocked else { return }
                         fieldFocus = nil
                         saving = true
                         Task {
@@ -66,7 +67,7 @@ struct MaintenanceEditorForm<Content: View>: View {
                             }
                         }
                     }
-                    .disabled(saving)
+                    .disabled(saving || saveBlocked)
                     .accessibilityIdentifier(saveIdentifier)
                 }
             }

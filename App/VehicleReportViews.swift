@@ -1,6 +1,7 @@
 import CarGaugeCore
 import SwiftUI
 
+@MainActor
 struct VehicleReportSheet: View {
     let archive: TelemetryArchive
     let initialScope: VehicleReportScope
@@ -8,10 +9,26 @@ struct VehicleReportSheet: View {
     @Environment(\.gaugePalette) private var palette
     @State private var scope: VehicleReportScope?
     @State private var includePrivate = false
-    @State private var shareURL: URL?
+    @State private var prepared: TemporaryExportStore.Lease?
+    @State private var presenting: TemporaryExportStore.Lease?
+    @State private var request: ReportRequest?
     @State private var message: String?
-    @State private var busy = false
-    @State private var confirmsBackup = false
+
+    private struct ReportRequest: Identifiable {
+        enum Kind {
+            case vehicle(VehicleReportScope, VehicleReportFormat, Bool)
+            case fuel
+        }
+        let id = UUID()
+        let kind: Kind
+
+        var filename: String {
+            switch kind {
+            case .vehicle(_, let format, _): "CarGauge.\(format.rawValue)"
+            case .fuel: "CarGauge-fuel-diagnostics.json"
+            }
+        }
+    }
 
     var body: some View {
         GaugePage(spacing: GaugeSpacing.section) {
@@ -28,37 +45,50 @@ struct VehicleReportSheet: View {
                 Text("По умолчанию скрыты пользовательские названия и заметки. В отчёт входят значения и даты. Фото и чеки доступны в резервной копии.")
                     .font(.footnote).foregroundStyle(palette.muted)
                 ForEach(formats, id: \.self) { format in
-                    Button(format.title) { Task { await prepare(format) } }.buttonStyle(GaugeActionStyle())
-                        .disabled(busy)
+                    Button(format.title) { start(.vehicle(scope ?? initialScope, format, includePrivate)) }
+                        .buttonStyle(GaugeActionStyle())
+                        .disabled(request != nil)
                         .accessibilityIdentifier("prepare-report-\(format.rawValue)")
                 }
                 if (scope ?? initialScope) == .diagnostics {
-                    Button("Журнал расчёта расхода") { Task { await prepareFuelDiagnostics() } }
+                    Button("Журнал расчёта расхода") { start(.fuel) }
                         .buttonStyle(GaugeActionStyle())
-                        .disabled(busy)
+                        .disabled(request != nil)
                         .accessibilityIdentifier("prepare-fuel-journal")
                 }
-                if let shareURL {
-                    ShareLink(item: shareURL) { Label("Поделиться файлом", systemImage: "square.and.arrow.up") }
-                        .buttonStyle(GaugeActionStyle())
-                        .accessibilityIdentifier("share-report-file")
+                if let prepared {
+                    Button { Task { await share(prepared) } } label: {
+                        Label("Поделиться файлом", systemImage: "square.and.arrow.up")
+                    }
+                    .buttonStyle(GaugeActionStyle())
+                    .accessibilityIdentifier("share-report-file")
                 }
-                if busy { ProgressView() }
+                if request != nil { ProgressView("Подготовка файла") }
                 if let message { Text(message).font(.footnote).foregroundStyle(palette.warning) }
             }
             GaugeSection(title: "Резервная копия") {
-                Button("Создать копию SQLite") { confirmsBackup = true }
-                    .buttonStyle(GaugeActionStyle())
-                    .disabled(busy)
-                Text("Полная копия включает частные записи, фотографии и чеки.")
+                Text("Создание и восстановление полной копии доступны в настройках. Она содержит частные записи, фотографии, имена файлов и исходные метаданные вложений.")
                     .font(.footnote).foregroundStyle(palette.muted)
             }
         }
-        .onChange(of: scope) { _, _ in shareURL = nil }
-        .onChange(of: includePrivate) { _, _ in shareURL = nil }
-        .confirmationDialog("Сохранить полную копию с личными данными?", isPresented: $confirmsBackup) {
-            Button("Создать копию") { Task { await backup() } }
-            Button("Отмена", role: .cancel) {}
+        .onChange(of: scope) { _, _ in reset() }
+        .onChange(of: includePrivate) { _, _ in reset() }
+        .onDisappear { if presenting == nil { reset() } }
+        .task(id: request?.id) {
+            if let request { await prepare(request) }
+        }
+        .task(id: prepared?.id) {
+            guard let prepared else { return }
+            do {
+                try await Task.sleep(for: .seconds(max(0, prepared.expiresAt.timeIntervalSinceNow)))
+                if presenting == nil, self.prepared?.id == prepared.id {
+                    releasePrepared()
+                    message = "Срок временного файла истёк. Подготовьте отчёт ещё раз."
+                }
+            } catch { /* A replacement report owns a different copy. */ }
+        }
+        .sheet(item: $presenting, onDismiss: releasePrepared) { lease in
+            ExportShareController(url: lease.url, complete: { presenting = nil })
         }
     }
 
@@ -82,50 +112,65 @@ struct VehicleReportSheet: View {
         }
     }
 
-    private func directory() throws -> URL {
-        let destination = URL.temporaryDirectory.appending(path: "CarGauge-share-\(UUID().uuidString)", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
-        return destination
+    private func start(_ kind: ReportRequest.Kind) {
+        reset()
+        request = ReportRequest(kind: kind)
     }
 
-    private func prepare(_ format: VehicleReportFormat) async {
-        busy = true
-        shareURL = nil
+    private func reset() {
+        request = nil
         message = nil
-        defer { busy = false }
-        let chosenScope = scope ?? initialScope
-        let privacy = includePrivate
-        do {
-            let data = try await archive.vehicleReport(scope: chosenScope, format: format, includePrivate: privacy)
-            let url = try directory().appending(path: "CarGauge.\(format.rawValue)")
-            try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            if chosenScope == (scope ?? initialScope), privacy == includePrivate { shareURL = url }
-        } catch { message = error.localizedDescription }
+        releasePrepared()
     }
 
-    private func prepareFuelDiagnostics() async {
-        busy = true
-        shareURL = nil
-        message = nil
-        defer { busy = false }
-        do {
-            let data = try await archive.fuelDiagnosticReport()
-            let url = try directory().appending(path: "CarGauge-fuel-diagnostics.json")
-            try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            if (scope ?? initialScope) == .diagnostics { shareURL = url }
-        } catch { message = error.localizedDescription }
+    private func releasePrepared() {
+        guard let prepared else { return }
+        self.prepared = nil
+        Task { await TemporaryExportStore.shared.release(prepared) }
     }
 
-    private func backup() async {
-        busy = true
-        shareURL = nil
-        message = nil
-        defer { busy = false }
+    private func prepare(_ job: ReportRequest) async {
+        let store = TemporaryExportStore.shared
+        var lease: TemporaryExportStore.Lease?
         do {
-            let url = try directory().appending(path: "CarGauge-backup.sqlite3")
-            try await archive.makeBackup(at: url)
-            shareURL = url
-        } catch { message = error.localizedDescription }
+            let file = try await store.reserve(filename: job.filename)
+            lease = file
+            switch job.kind {
+            case .vehicle(let scope, let format, let includePrivate):
+                try await archive.writeVehicleReport(scope: scope, format: format, includePrivate: includePrivate, to: file.url)
+                try await store.protect(file)
+            case .fuel:
+                let data = try await archive.fuelDiagnosticReport()
+                try await store.write(data, to: file)
+            }
+            try Task.checkCancellation()
+            guard request?.id == job.id else {
+                await store.release(file)
+                return
+            }
+            prepared = file
+            request = nil
+        } catch {
+            if let lease { await store.release(lease) }
+            if request?.id == job.id {
+                request = nil
+                if !(error is CancellationError) { message = error.localizedDescription }
+            }
+        }
+    }
+
+    private func share(_ lease: TemporaryExportStore.Lease) async {
+        let store = TemporaryExportStore.shared
+        let exists = await store.beginSharing(lease)
+        guard prepared?.id == lease.id else {
+            await store.release(lease)
+            return
+        }
+        if exists { presenting = lease }
+        else {
+            releasePrepared()
+            message = "Временный файл недоступен. Подготовьте отчёт ещё раз."
+        }
     }
 }
 
