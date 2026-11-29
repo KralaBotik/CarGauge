@@ -232,3 +232,18 @@ private func issue(_ ledger: MaintenanceLedger, current: MaintenanceCounters = .
     try ledger.apply(.saveOdometer(.init(date: day(2026, 11, 27), odometer: .init(106_000))))
     #expect(issue(ledger, current: ledger.odometerCounters())?.state == .overdue)
 }
+
+@Test func reminderQueueSchedulesFirstForEveryItemBeforeMultipleCalendarStages() throws {
+    let anchor = day(2026, 11, 29)
+    let input = (0..<27).map { index in
+        MaintenanceReminderSlot(reminderID: String(index), maintenanceID: "job-\(index / 3)",
+                                     date: anchor.addingTimeInterval(Double(index) * 86_400))
+    }
+    let result = MaintenanceReminderQueue(input.reversed())
+    #expect(result.scheduled.count == 24 && result.deferred.count == 3)
+    #expect(Set(result.scheduled.prefix(9).map(\.maintenanceID)).count == 9)
+    #expect(Set(result.scheduled.map(\.maintenanceID)).count == 9)
+    let smaller = MaintenanceReminderQueue(input, limit: 4)
+    #expect(Set(smaller.scheduled.map(\.maintenanceID)).count == 4)
+    #expect(smaller.deferred.count == 23)
+}

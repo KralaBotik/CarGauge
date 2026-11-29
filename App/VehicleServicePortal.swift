@@ -18,7 +18,11 @@ import UserNotifications
         self.testData = testData
     }
 
-    func readMaintenance() async throws -> MaintenanceLedger { try await archive.readMaintenance() }
+    func readMaintenance() async throws -> MaintenanceLedger { try await archive.maintenanceWithoutAttachments() }
+
+    func maintenanceRecord(id: UUID) async throws -> MaintenanceRecord? {
+        try await archive.maintenanceRecord(id: id)
+    }
 
     func observedMaintenanceUsage(after date: Date) async throws -> MaintenanceUsage {
         try await archive.observedMaintenanceUsage(after: date)
@@ -113,13 +117,18 @@ import UserNotifications
                 if scheduled > now { future.append((scheduled, id, item)) }
             }
         }
-        let limited = future.sorted { $0.0 < $1.0 }.prefix(24)
-        let desired = Set(limited.map { $0.1 })
+        let queue = MaintenanceReminderQueue(future.map { date, id, item in
+            .init(reminderID: id, maintenanceID: item.id, date: date)
+        })
+        let context = Dictionary(future.map { ($0.1, $0.2) }, uniquingKeysWith: { first, _ in first })
+        let desired = Set(queue.scheduled.map(\.reminderID))
         center.removePendingNotificationRequests(withIdentifiers: Array(existing.subtracting(desired)))
-        for (scheduled, id, item) in limited where !existing.contains(id) {
+        for reminder in queue.scheduled where !existing.contains(reminder.reminderID) {
             guard !refreshRequested else { return }
+            let id = reminder.reminderID, scheduled = reminder.date
+            guard let item = context[id] else { continue }
             let content = UNMutableNotificationContent()
-            content.title = "Обслуживание · \(item.component.title)"
+            content.title = "Обслуживание · \(item.title)"
             if let date = item.dueDate, calendar.startOfDay(for: scheduled) > calendar.startOfDay(for: date) {
                 content.body = "Календарный срок прошёл. Проверьте последнее обслуживание."
             } else if let date = item.dueDate {
@@ -142,7 +151,7 @@ import UserNotifications
                 return
             }
             let content = UNMutableNotificationContent()
-            content.title = "Обслуживание · \(item.component.title)"
+            content.title = "Обслуживание · \(item.title)"
             content.body = item.state.title
             do { try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) }
             catch {
@@ -150,6 +159,8 @@ import UserNotifications
                 throw error
             }
         }
-        noticeMessage = nil
+        noticeMessage = queue.deferred.map(\.date).min().map { date in
+            "Поставлено календарных напоминаний: \(queue.scheduled.count). Ещё \(queue.deferred.count) ожидают. Ближайшее из них: \(date.formatted(date: .abbreviated, time: .omitted)). Очередь уточняется при открытии CarGauge."
+        }
     }
 }

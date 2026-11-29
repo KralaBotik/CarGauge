@@ -70,6 +70,7 @@ struct DriveHistorySection: View {
     @State private var fills: [MaintenanceFill] = []
     @State private var selected: RecordedTrip?
     @State private var more = false
+    @State private var loading = false
     @State private var message: String?
 
     var body: some View {
@@ -85,7 +86,9 @@ struct DriveHistorySection: View {
                 }
                 ForEach(previous) { tripRow($0) }
                 if more {
-                    Button("Показать раньше") { Task { await load(append: true) } }.buttonStyle(GaugeActionStyle())
+                    Button("Показать раньше") { Task { await load(append: true) } }
+                        .buttonStyle(GaugeActionStyle())
+                        .disabled(loading)
                 }
                 if let message { Text(message).font(.footnote).foregroundStyle(palette.warning) }
             }
@@ -137,21 +140,31 @@ struct DriveHistorySection: View {
     }
 
     private func load(append: Bool = false, preservePages: Bool = false) async {
+        guard !loading else { return }
+        loading = true
+        defer { loading = false }
         do {
-            let page = try await drive.archive.recentTrips(before: append ? trips.last?.id : nil, limit: 25)
+            var page = try await drive.archive.recentTrips(before: append ? trips.last?.id : nil, limit: 25)
+            if preservePages, let newest = trips.first?.id {
+                var tail = page
+                // Catch up if more than one page was written since the prior refresh.
+                // Each read is bounded, and the view checks cancellation between pages.
+                while tail.count == 25, let cursor = tail.last?.id, cursor > newest {
+                    try Task.checkCancellation()
+                    tail = try await drive.archive.recentTrips(before: cursor, limit: 25)
+                    page += tail
+                }
+            }
             if !preservePages && !append {
                 fills = try await drive.archive.maintenanceWithoutAttachments().fills
                     .filter { $0.date.certainty == .exact }
                     .sorted { ($0.date.value ?? .distantPast) > ($1.date.value ?? .distantPast) }
             }
-            if append { trips += page }
-            else if preservePages {
-                let ids = Set(page.map(\.id))
-                trips = page + trips.dropFirst(25).filter { !ids.contains($0.id) }
-            } else { trips = page }
+            if append || preservePages { trips = TripHistoryPages.merge(existing: trips, with: page) }
+            else { trips = page }
             if !preservePages { more = page.count == 25 }
             message = nil
-        } catch { message = "История поездок недоступна." }
+        } catch is CancellationError {} catch { message = "История поездок недоступна." }
     }
 }
 

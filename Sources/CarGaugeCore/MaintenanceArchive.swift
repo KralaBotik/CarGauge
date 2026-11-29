@@ -18,10 +18,22 @@ extension TelemetryArchive: MaintenanceStore {
         try Self.readLedger(database(), includeAttachments: false)
     }
 
+    public func maintenanceRecord(id: UUID) throws -> MaintenanceRecord? {
+        let db = try database()
+        var result: MaintenanceRecord?
+        try db.query("SELECT payload FROM maintenance_entry WHERE kind='work' AND id=?",
+                     [.text(id.uuidString)]) { row in
+            if let data = DriveSQL.data(row, 0) { result = try JSONDecoder().decode(MaintenanceRecord.self, from: data) }
+        }
+        result?.attachments = try Self.readAttachments(db, record: id)[id] ?? []
+        return result
+    }
+
     public func applyMaintenance(_ change: MaintenanceChange) throws -> MaintenanceLedger {
         let db = try database()
-        return try db.transaction {
-            var ledger = try Self.readLedger(db, includeAttachments: true)
+        return try db.handlingUserWrite {
+            var ledger = try Self.readLedger(db, includeAttachments: false)
+            ledger.storedAttachmentBytes = nil
             let previousFill: MaintenanceFill? = switch change {
             case .saveFill(let fill): ledger.fills.first { $0.id == fill.id }
             case .deleteFill(let id): ledger.fills.first { $0.id == id }
@@ -33,6 +45,10 @@ extension TelemetryArchive: MaintenanceStore {
                 let attachments = record.attachments
                 record.attachments = []
                 let key = record.id.uuidString
+                let other = try db.scalar("SELECT COALESCE(SUM(length(bytes)),0) FROM maintenance_attachment WHERE record!=?",
+                                          [.text(key)]) ?? 0
+                guard other + Double(attachments.reduce(0) { $0 + $1.data.count }) <= Double(MaintenanceLedger.ledgerFileByteLimit)
+                else { throw MaintenanceValidationError.ledgerFileLimit }
                 try Self.put(record, kind: "work", id: key, date: record.date.value, db: db)
                 try db.run("DELETE FROM maintenance_attachment WHERE record=?", [.text(key)])
                 for item in attachments {
@@ -67,40 +83,71 @@ extension TelemetryArchive: MaintenanceStore {
             case .settings(let settings):
                 try Self.put(settings, kind: "settings", id: "default", db: db)
             }
+            ledger.storedAttachmentBytes = try Self.attachmentBytes(db)
             return ledger
         }
+    }
+
+    private static func attachmentBytes(_ db: DriveSQL) throws -> Int {
+        try db.scalar("SELECT COALESCE(SUM(length(bytes)),0) FROM maintenance_attachment").flatMap(Int.init(exactly:)) ?? 0
     }
 
     private static func readLedger(_ db: DriveSQL, includeAttachments: Bool) throws -> MaintenanceLedger {
         let decoder = JSONDecoder()
         var result = MaintenanceLedger()
-        try db.query("SELECT kind,payload FROM maintenance_entry ORDER BY utc,id") { row in
-            guard let kind = DriveSQL.string(row, 0), let data = DriveSQL.data(row, 1) else { return }
-            switch kind {
-            case "work": result.records.append(try decoder.decode(MaintenanceRecord.self, from: data))
-            case "odometer": result.odometers.append(try decoder.decode(MaintenanceOdometer.self, from: data))
-            case "fuel": result.fills.append(try decoder.decode(MaintenanceFill.self, from: data))
-            case "component": result.customComponents.append(try decoder.decode(MaintenanceComponent.self, from: data))
-            case "rule": result.rules.append(try decoder.decode(MaintenanceRule.self, from: data))
-            case "settings": result.settings = try decoder.decode(MaintenanceSettings.self, from: data)
-            default: break
+        var unavailable: [MaintenanceDataIssue] = []
+        try db.query("""
+            SELECT kind,id,CASE WHEN length(payload) <= 2097152 THEN payload END
+            FROM maintenance_entry ORDER BY utc,id
+            """) { row in
+            guard let kind = DriveSQL.string(row, 0), let id = DriveSQL.string(row, 1) else { return }
+            do {
+                guard let data = DriveSQL.data(row, 2) else {
+                    throw DriveSQL.Failure(message: "Отсутствует запись журнала.")
+                }
+                switch kind {
+                case "work": result.records.append(try decoder.decode(MaintenanceRecord.self, from: data))
+                case "odometer": result.odometers.append(try decoder.decode(MaintenanceOdometer.self, from: data))
+                case "fuel": result.fills.append(try decoder.decode(MaintenanceFill.self, from: data))
+                case "component": result.customComponents.append(try decoder.decode(MaintenanceComponent.self, from: data))
+                case "rule": result.rules.append(try decoder.decode(MaintenanceRule.self, from: data))
+                case "settings": result.settings = try decoder.decode(MaintenanceSettings.self, from: data)
+                default: throw DriveSQL.Failure(message: "Неизвестный тип записи.")
+                }
+            } catch {
+                unavailable.append(.init(kind: kind, reference: id))
             }
         }
+        result.unavailableRows = unavailable.isEmpty ? nil : unavailable
         if includeAttachments {
-            var media: [UUID: [MaintenanceAttachment]] = [:]
-            try db.query("SELECT record,id,name,media_type,bytes FROM maintenance_attachment ORDER BY id") { row in
-                guard let recordKey = DriveSQL.string(row, 0), let record = UUID(uuidString: recordKey),
-                      let idValue = DriveSQL.string(row, 1), let id = UUID(uuidString: idValue),
-                      let name = DriveSQL.string(row, 2), let type = DriveSQL.string(row, 3),
-                      let bytes = DriveSQL.data(row, 4) else { return }
-                media[record, default: []].append(.init(id: id, filename: name, mediaType: type, data: bytes))
-            }
+            let media = try readAttachments(db)
             for i in result.records.indices { result.records[i].attachments = media[result.records[i].id] ?? [] }
+        } else {
+            result.storedAttachmentBytes = try attachmentBytes(db)
         }
         return result
     }
 
-    private static func put<T: Encodable>(_ payload: T, kind: String, id: String, date: Date? = nil, db: DriveSQL) throws {
+    private static func readAttachments(_ db: DriveSQL, record: UUID? = nil) throws -> [UUID: [MaintenanceAttachment]] {
+        var media: [UUID: [MaintenanceAttachment]] = [:]
+        let condition = record == nil ? "" : " WHERE record=?"
+        try db.query("SELECT record,id,name,media_type,bytes FROM maintenance_attachment" + condition + " ORDER BY id",
+                     record.map { [.text($0.uuidString)] } ?? []) { row in
+            guard let recordKey = DriveSQL.string(row, 0), let record = UUID(uuidString: recordKey),
+                  let idValue = DriveSQL.string(row, 1), let id = UUID(uuidString: idValue),
+                  let name = DriveSQL.string(row, 2), let type = DriveSQL.string(row, 3),
+                  let bytes = DriveSQL.data(row, 4) else { return }
+            media[record, default: []].append(.init(id: id, filename: name, mediaType: type, data: bytes))
+        }
+        return media
+    }
+
+    private static func put<T: Codable>(_ payload: T, kind: String, id: String, date: Date? = nil, db: DriveSQL) throws {
+        try db.query("SELECT payload FROM maintenance_entry WHERE kind=? AND id=?", [.text(kind), .text(id)]) { row in
+            guard let bytes = DriveSQL.data(row, 0), (try? JSONDecoder().decode(T.self, from: bytes)) != nil else {
+                throw DriveSQL.Failure(message: "Исходная запись сохранена, но её формат требует проверки.")
+            }
+        }
         try db.run("""
             INSERT INTO maintenance_entry(kind,id,utc,payload) VALUES(?,?,?,?)
             ON CONFLICT(kind,id) DO UPDATE SET utc=excluded.utc,payload=excluded.payload

@@ -2,11 +2,16 @@ import Foundation
 
 public protocol MaintenanceStore: Sendable {
     func readMaintenance() async throws -> MaintenanceLedger
+    func maintenanceRecord(id: UUID) async throws -> MaintenanceRecord?
     func applyMaintenance(_ change: MaintenanceChange) async throws -> MaintenanceLedger
     func observedMaintenanceUsage(after date: Date) async throws -> MaintenanceUsage
 }
 
 extension MaintenanceStore {
+    public func maintenanceRecord(id: UUID) async throws -> MaintenanceRecord? {
+        try await readMaintenance().records.first { $0.id == id }
+    }
+
     public func observedMaintenanceUsage(after date: Date) async throws -> MaintenanceUsage { .init() }
 }
 
@@ -120,6 +125,11 @@ public enum MaintenanceValidationError: LocalizedError, Equatable {
     }
 }
 
+public struct MaintenanceDataIssue: Codable, Equatable, Sendable {
+    public let kind: String
+    public let reference: String
+}
+
 public struct MaintenanceLedger: Codable, Sendable {
     public static let fileByteLimit = 2 * 1_048_576
     public static let recordFileByteLimit = 8 * 1_048_576
@@ -131,6 +141,8 @@ public struct MaintenanceLedger: Codable, Sendable {
     public var customComponents: [MaintenanceComponent]
     public var rules: [MaintenanceRule]
     public var settings: MaintenanceSettings
+    public internal(set) var unavailableRows: [MaintenanceDataIssue]?
+    var storedAttachmentBytes: Int?
 
     public init(records: [MaintenanceRecord] = [], odometers: [MaintenanceOdometer] = [],
                 fills: [MaintenanceFill] = [], customComponents: [MaintenanceComponent] = [],
@@ -144,7 +156,7 @@ public struct MaintenanceLedger: Codable, Sendable {
     }
 
     public var components: [MaintenanceComponent] { MaintenanceComponent.catalog + customComponents }
-    public var attachmentBytes: Int { records.reduce(0) { $0 + $1.attachmentBytes } }
+    public var attachmentBytes: Int { storedAttachmentBytes ?? records.reduce(0) { $0 + $1.attachmentBytes } }
     public var latestOdometer: MaintenanceOdometer? {
         odometers.filter { $0.odometer.value != nil }.max { $0.date < $1.date }
     }
@@ -202,6 +214,8 @@ public struct MaintenanceLedger: Codable, Sendable {
 
     public func redactedCopy() -> Self {
         var copy = self
+        copy.storedAttachmentBytes = nil
+        copy.unavailableRows = nil
         for index in copy.records.indices {
             copy.records[index].attachments.removeAll()
             copy.records[index].comment = ""

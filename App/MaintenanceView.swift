@@ -75,6 +75,10 @@ struct MaintenanceView: View {
 
     var body: some View {
         GaugePage(spacing: GaugeSpacing.section) {
+            if let unavailable = ledger.unavailableRows, !unavailable.isEmpty {
+                Text("Часть записей недоступна (\(unavailable.count)). Их оригиналы входят в резервную копию.")
+                    .font(.footnote).foregroundStyle(palette.warning)
+            }
             if page != .overview { Button("В гараж") { page = .overview }.buttonStyle(GaugeActionStyle()) }
             if let error {
                 Text(error).font(.footnote).foregroundStyle(palette.warning)
@@ -239,7 +243,7 @@ struct MaintenanceView: View {
                 let records = ledger.records.sorted { $0.displayDate > $1.displayDate }
                 ForEach(records.prefix(3)) { record in
                     Button {
-                        editor = .record(record)
+                        openRecord(record.id)
                     } label: {
                         LabeledContent(recordTitle(record), value: valueDate(record.date))
                             .frame(minHeight: 44)
@@ -290,7 +294,7 @@ struct MaintenanceView: View {
             ForEach(ledger.records.sorted(by: { $0.displayDate > $1.displayDate })) { record in
                 VStack(alignment: .leading, spacing: GaugeSpacing.small) {
                     itemRow(title: recordTitle(record), detail: recordSubtitle(record),
-                            edit: { editor = .record(record) }, delete: { requestDeletion(.record(record.id)) })
+                            edit: { openRecord(record.id) }, delete: { requestDeletion(.record(record.id)) })
                     if let compareRecord, record.date.certainty == .exact,
                        let component = ledger.components.first(where: { component in
                            !component.comparableSignals.isEmpty && record.work.contains { $0.componentID == component.id }
@@ -481,6 +485,18 @@ struct MaintenanceView: View {
 
     private func estimate(_ value: Double?, unit: String, certainty: MaintenanceCertainty) -> String {
         (certainty == .approximate ? "≈ " : "") + number(value, unit: unit)
+    }
+
+    private func openRecord(_ id: UUID) {
+        Task {
+            do {
+                guard let saved = try await store.maintenanceRecord(id: id) else {
+                    error = "Эта запись уже удалена."
+                    return
+                }
+                editor = .record(saved)
+            } catch { self.error = error.localizedDescription }
+        }
     }
 
     private func reload() async {

@@ -15,6 +15,7 @@ struct VehicleBackupView: View {
     @State private var confirmsRestore = false
     @State private var requiresRestart = false
     @State private var rollbackLink: URL?
+    @State private var retainedIssueCount = 0
 
     private var archive: TelemetryArchive { model.drive.archive }
 
@@ -47,6 +48,9 @@ struct VehicleBackupView: View {
             }
         }
         .interactiveDismissDisabled(busy || requiresRestart)
+        .task {
+            retainedIssueCount = (try? await archive.recoveryIssues().count) ?? 0
+        }
         .fileImporter(isPresented: $showsFiles, allowedContentTypes: [.data]) { result in
             Task { await choose(result) }
         }
@@ -60,7 +64,7 @@ struct VehicleBackupView: View {
             Button("Восстановить", role: .destructive) { Task { await restore(item) } }
             Button("Отмена", role: .cancel) { Task { await clearStaged() } }
         } message: { item in
-            let size = Int64(item.vehicleDataBytes).formatted(.byteCount(style: .file))
+            let size = ByteCountFormatter.string(fromByteCount: Int64(item.vehicleDataBytes), countStyle: .file)
             let date = item.createdAt?.formatted(date: .abbreviated, time: .shortened) ?? "дата копии неизвестна"
             Text("Проверенная копия · \(size) · \(date). \(item.includesPreferences ? "Настройки входят в копию." : "Текущие настройки сохранятся.") Перед заменой CarGauge сохранит прежнюю историю.")
         }
@@ -77,6 +81,10 @@ struct VehicleBackupView: View {
             GaugeSection(title: "Сохранить данные") {
                 Text("Создайте один файл и сохраните его вне CarGauge, чтобы перенести историю на другое устройство.")
                     .foregroundStyle(palette.muted)
+                if retainedIssueCount > 0 {
+                    Text("Архив сохранил старые записи для проверки: \(retainedIssueCount). Исходные данные входят в копию.")
+                        .foregroundStyle(palette.warning)
+                }
                 Button("Создать копию") { confirmsExport = true }
                     .buttonStyle(GaugeActionStyle())
                     .disabled(busy)
