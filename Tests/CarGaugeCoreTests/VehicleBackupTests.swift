@@ -160,3 +160,47 @@ private struct BackupFixture {
     }
     #expect(!FileManager.default.fileExists(atPath: fixture.file("out/History.sqlite3").path))
 }
+
+@Test func restoreRejectsLookalikeAdditiveTableBeforeTouchingTheLiveDatabase() async throws {
+    let fixture = try BackupFixture()
+    defer { fixture.clean() }
+    let liveURL = fixture.file("live/History.sqlite3")
+    let archive = TelemetryArchive(url: liveURL)
+    let original = MaintenanceOdometer(odometer: .init(95_430))
+    _ = try await archive.applyMaintenance(.saveOdometer(original))
+    let legacy = fixture.file("edited-legacy.sqlite3")
+    do {
+        let db = try DriveSQL(url: legacy)
+        try db.execute(TelemetryArchive.schemaV1)
+        try db.execute(TelemetryArchive.healthSchema)
+        try db.execute("PRAGMA user_version=2")
+        try db.execute("CREATE TABLE fuel_calibration_audit(id INTEGER PRIMARY KEY)")
+    }
+    await #expect(throws: VehicleBackupError.invalidDatabase) {
+        _ = try await archive.stageVehicleBackup(from: legacy)
+    }
+    #expect(try await archive.readMaintenance().odometers.first?.id == original.id)
+    #expect(try await TelemetryArchive(url: liveURL).readMaintenance().odometers.first?.id == original.id)
+}
+
+@Test func legacyV2WithoutAdditiveTablesMigratesBeforeInstalling() async throws {
+    let fixture = try BackupFixture()
+    defer { fixture.clean() }
+    let legacy = fixture.file("pre093.sqlite3")
+    let known = MaintenanceOdometer(odometer: .init(135_140))
+    do {
+        let db = try DriveSQL(url: legacy)
+        try db.execute(TelemetryArchive.schemaV1)
+        try db.execute(TelemetryArchive.healthSchema)
+        try db.execute("PRAGMA user_version=2")
+        try db.run("INSERT INTO maintenance_entry(kind,id,utc,payload) VALUES('odometer',?,?,?)",
+                   [.text(known.id.uuidString), .time(known.date), .blob(try JSONEncoder().encode(known))])
+    }
+    let destination = fixture.file("out/history.sqlite3")
+    let archive = TelemetryArchive(url: destination)
+    let staged = try await archive.stageVehicleBackup(from: legacy)
+    _ = try await archive.installVehicleBackup(staged, retaining: .init(defaults: fixture.defaults))
+    #expect(try await TelemetryArchive(url: destination).readMaintenance().odometers.first?.id == known.id)
+    let snapshot = try DriveSQL(url: destination, readOnly: true)
+    #expect(try snapshot.scalar("SELECT COUNT(*) FROM fuel_calibration_audit") == 0)
+}

@@ -9,14 +9,13 @@ import Glibc
 enum VehicleBackupDatabase {
     private static let preferenceKey = "restore.pending-preferences-v1"
 
-    private struct Column: Hashable {
-        let name: String
-        let type: String
-        let required: Int32
-        let primaryKey: Int32
+    private struct SchemaObject: Equatable {
+        let kind: String
+        let table: String
+        let ddl: String
     }
 
-    static func validate(_ file: URL) throws -> Int {
+    static func validate(_ file: URL, requiresCompleteSchema: Bool = false) throws -> Int {
         let input = try FileHandle(forReadingFrom: file)
         defer { try? input.close() }
         let header = try input.read(upToCount: 20) ?? Data()
@@ -31,18 +30,7 @@ enum VehicleBackupDatabase {
                 throw VehicleBackupError.incompatible
             }
             let version = Int(rawVersion)
-            let reference = try DriveSQL.inMemory()
-            try reference.execute(TelemetryArchive.schemaV1)
-            if version == 2 { try reference.execute(TelemetryArchive.healthSchema) }
-            let mandatory = try tableNames(reference)
-            let available = try tableNames(db)
-            guard mandatory.isSubset(of: available) else { throw VehicleBackupError.invalidDatabase }
-            for table in available {
-                let data = try columns(db, table: table)
-                if mandatory.contains(table), !((try columns(reference, table: table)).isSubset(of: data)) {
-                    throw VehicleBackupError.invalidDatabase
-                }
-            }
+            try verifySchema(db, version: version, requiresCompleteSchema: requiresCompleteSchema)
             var integrity = [String]()
             try db.query("PRAGMA integrity_check(1)") { row in
                 if let value = DriveSQL.string(row, 0) { integrity.append(value) }
@@ -54,29 +42,39 @@ enum VehicleBackupDatabase {
         }
     }
 
-    private static func tableNames(_ database: DriveSQL) throws -> Set<String> {
-        var tables: Set<String> = []
-        try database.query("""
-            SELECT type,name,sql FROM sqlite_schema WHERE substr(name,1,7) <> 'sqlite_'
-            """) { row in
-            let kind = DriveSQL.string(row, 0)
-            if kind == "index" { return }
-            guard kind == "table", let name = DriveSQL.string(row, 1), tables.count < 128,
-                  let sql = DriveSQL.string(row, 2), sql.uppercased().hasPrefix("CREATE TABLE ") else {
-                throw VehicleBackupError.invalidDatabase
-            }
-            tables.insert(name)
+    private static func verifySchema(_ db: DriveSQL, version: Int, requiresCompleteSchema: Bool) throws {
+        let actual = try schemaObjects(db)
+        let current = try DriveSQL.inMemory()
+        try TelemetryArchive.installSchema(current)
+        let expected = try schemaObjects(current)
+        if requiresCompleteSchema {
+            guard version == 2, actual == expected else { throw VehicleBackupError.invalidDatabase }
+            return
         }
-        return tables
+        let previous = try DriveSQL.inMemory()
+        try previous.execute(TelemetryArchive.schemaV1)
+        if version == 2 { try previous.execute(TelemetryArchive.healthSchema) }
+        let legacy = try schemaObjects(previous)
+        // Older SQLite snapshots accept genuinely missing additive tables.
+        // A same-named table/index with incompatible DDL is never migrated.
+        guard Set(legacy.keys).isSubset(of: Set(actual.keys)),
+              actual.allSatisfy({ name, object in legacy[name] == object || (version == 2 && expected[name] == object) })
+        else { throw VehicleBackupError.invalidDatabase }
     }
 
-    private static func columns(_ database: DriveSQL, table: String) throws -> Set<Column> {
-        var result: Set<Column> = []
-        try database.query("SELECT name,type,\"notnull\",pk,hidden FROM pragma_table_xinfo(?)", [.text(table)]) { row in
-            guard sqlite3_column_int(row, 4) == 0, let name = DriveSQL.string(row, 0), let type = DriveSQL.string(row, 1) else {
+    private static func schemaObjects(_ database: DriveSQL) throws -> [String: SchemaObject] {
+        var result: [String: SchemaObject] = [:]
+        try database.query("""
+            SELECT type,name,tbl_name,sql FROM sqlite_schema
+            """) { row in
+            guard let kind = DriveSQL.string(row, 0), kind == "table" || kind == "index",
+                  let name = DriveSQL.string(row, 1), let table = DriveSQL.string(row, 2), result.count < 128
+            else { throw VehicleBackupError.invalidDatabase }
+            let source = DriveSQL.string(row, 3)
+            guard source != nil || (kind == "index" && name.hasPrefix("sqlite_autoindex_")) else {
                 throw VehicleBackupError.invalidDatabase
             }
-            result.insert(Column(name: name, type: type, required: sqlite3_column_int(row, 2), primaryKey: sqlite3_column_int(row, 3)))
+            result[name] = SchemaObject(kind: kind, table: table, ddl: source ?? "")
         }
         return result
     }

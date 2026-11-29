@@ -176,6 +176,8 @@ struct VehicleBackupView: View {
         defer { busy = false }
         do {
             guard !model.isRunning else { throw VehicleBackupError.activeSession }
+            try await model.ensurePersistedPreviousSurveys()
+            guard !model.isRunning else { throw VehicleBackupError.activeSession }
             rollbackLink = try await archive.installVehicleBackup(backup, retaining: .init(defaults: .standard))
             staged = nil
             requiresRestart = true

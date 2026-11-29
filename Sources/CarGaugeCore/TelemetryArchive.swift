@@ -54,18 +54,8 @@ public actor TelemetryArchive {
         try VehicleBackupFile.protectedDirectory(url.deletingLastPathComponent())
         let db = try DriveSQL(url: url)
         try db.execute("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;")
-        let version = try db.scalar("PRAGMA user_version") ?? 0
-        guard (0...2).contains(version) else { throw DriveSQL.Failure(message: "Неподдерживаемая версия локальной истории.") }
         try db.transaction {
-            if version == 0 { try db.execute(Self.schemaV1) }
-            if version < 2 {
-                try db.execute(Self.healthSchema)
-                try Self.importV1DiagnosticReceipts(db)
-                try db.execute("PRAGMA user_version=2")
-            }
-            try Self.installFuelEvidenceSchema(db)
-            try Self.ensureRecoverySchema(db)
-            try db.execute("CREATE INDEX IF NOT EXISTS event_fuel_diagnostics ON event(id) WHERE kind='fuel_diagnostic'")
+            try Self.installSchema(db)
             try db.execute("UPDATE trip SET finish = 'app_interrupted' WHERE finish IS NULL")
             try db.execute("""
                 INSERT INTO gap(trip_id, started_utc, reason)
@@ -77,6 +67,20 @@ public actor TelemetryArchive {
         try VehicleBackupFile.protectLiveDatabase(at: url)
         connection = db
         return db
+    }
+
+    static func installSchema(_ db: DriveSQL) throws {
+        let version = try db.scalar("PRAGMA user_version") ?? 0
+        guard (0...2).contains(version) else { throw DriveSQL.Failure(message: "Неподдерживаемая версия локальной истории.") }
+        if version == 0 { try db.execute(Self.schemaV1) }
+        if version < 2 {
+            try db.execute(Self.healthSchema)
+            try Self.importV1DiagnosticReceipts(db)
+            try db.execute("PRAGMA user_version=2")
+        }
+        try Self.installFuelEvidenceSchema(db)
+        try Self.ensureRecoverySchema(db)
+        try db.execute("CREATE INDEX IF NOT EXISTS event_fuel_diagnostics ON event(id) WHERE kind='fuel_diagnostic'")
     }
 
     public func exportVehicleBackup(at destination: URL, preferences: VehicleBackupPreferences) async throws {
@@ -98,6 +102,7 @@ public actor TelemetryArchive {
             do {
                 let archive = TelemetryArchive(url: staged.file)
                 try await archive.prepareIncomingBackup(staged.preferences)
+                _ = try VehicleBackupDatabase.validate(staged.file, requiresCompleteSchema: true)
                 try Task.checkCancellation()
                 return staged
             } catch {
@@ -173,7 +178,7 @@ public actor TelemetryArchive {
         try db.withBudget(.seconds(120)) {
             try db.run("VACUUM INTO ?", [.text(snapshot.path)])
         }
-        let version = try VehicleBackupDatabase.validate(snapshot)
+        let version = try VehicleBackupDatabase.validate(snapshot, requiresCompleteSchema: true)
         try VehicleBackupFile.package(snapshot: snapshot, destination: destination, version: version, preferences: preferences)
     }
 
