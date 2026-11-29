@@ -77,6 +77,7 @@ import Foundation
 
     #if DEBUG
     private var seededUsabilityFixture = false
+    private(set) static var capturedFixtureFrames: Int = 0
 
     func seedUsabilityFixture() async {
         guard ProcessInfo.processInfo.arguments.contains("--offline-usability-fixture"),
@@ -283,6 +284,9 @@ import Foundation
                                                commandedLambdaAvailable: plan.supports(.commandedLambda))
         readings = updatedReadings
         fuel = evaluation
+        #if DEBUG
+        if isFixture { Self.capturedFixtureFrames += 1 }
+        #endif
         let diagnostic = fuelJournal.observe(evaluation, at: .now, monotonic: now, background: background,
                                              command: failure == nil ? nil : optionalCommand)
 

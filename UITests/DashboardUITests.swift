@@ -140,7 +140,7 @@ final class DashboardUITests: XCTestCase {
     }
 
     @MainActor func testComponentPickerPreservesAnEditingDraftDuringTelemetry() {
-        let app = launch(appearance: "light", options: ["--telemetry-history-fixture"])
+        let app = launch(appearance: "light", options: ["--telemetry-history-fixture", "--verify-form-telemetry"])
         let fuel = app.descendants(matching: .any)["live-fuel-rate"].firstMatch
         XCTAssertTrue(fuel.waitForLabel(matching: "(?s).*[0-9].*л/ч.*", timeout: responseTimeout))
         app.buttons["maintenance-nav"].tap()
@@ -158,6 +158,11 @@ final class DashboardUITests: XCTestCase {
         comment.tap()
         comment.typeText("retained 092")
         XCTAssertTrue(app.keyboards.firstMatch.exists)
+        let frameCount = app.staticTexts["maintenance-live-frame-count"]
+        XCTAssertTrue(frameCount.waitForExistence(timeout: responseTimeout))
+        let before = frameCount.label
+        XCTAssertTrue(frameCount.waitForLabelChange(from: before, timeout: responseTimeout))
+        XCTAssertEqual(comment.value as? String, "retained 092")
         // The field can scroll toward the keyboard. Move back toward the first row if needed.
         for _ in 0..<3 where !component.isHittable { app.swipeDown() }
         XCTAssertTrue(component.isHittable)
@@ -204,7 +209,13 @@ final class DashboardUITests: XCTestCase {
         let recent = app.buttons.matching(identifier: "maintenance-recent-record").firstMatch
         reveal(recent, in: app)
         XCTAssertTrue(recent.isHittable)
-        recent.tap()
+        recent.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(save.waitForExistence(timeout: responseTimeout))
+        let expandedWork = app.buttons["Моторное масло"].firstMatch
+        if !details.exists {
+            reveal(expandedWork, in: app)
+            expandedWork.tap()
+        }
         XCTAssertTrue(details.waitForExistence(timeout: responseTimeout))
         reveal(details, in: app)
         details.tap()
@@ -613,5 +624,9 @@ private extension XCUIElement {
     @MainActor private func wait(for predicate: NSPredicate, timeout: TimeInterval) -> Bool {
         let expectation = XCTNSPredicateExpectation(predicate: predicate, object: self)
         return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
+    }
+
+    @MainActor func waitForLabelChange(from label: String, timeout: TimeInterval) -> Bool {
+        wait(for: NSPredicate(format: "exists == YES AND label != %@", label), timeout: timeout)
     }
 }

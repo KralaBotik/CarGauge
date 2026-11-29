@@ -137,6 +137,17 @@ struct MaintenanceRecordEditor: View {
                 }
             }
         }
+        #if DEBUG
+        .overlay(alignment: .bottomTrailing) {
+            if ProcessInfo.processInfo.arguments.contains("--verify-form-telemetry") {
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    Text(String(DriveMonitor.capturedFixtureFrames))
+                        .font(.caption2).monospacedDigit()
+                        .accessibilityIdentifier("maintenance-live-frame-count")
+                }
+            }
+        }
+        #endif
         .fileImporter(isPresented: $isImporting, allowedContentTypes: [.jpeg, .png, .heic, .heif, .pdf]) { result in
             switch result {
             case .success(let url): selectAttachment(.file(url))
