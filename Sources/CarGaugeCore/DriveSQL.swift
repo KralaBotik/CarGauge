@@ -17,9 +17,17 @@ final class DriveSQL {
     private let handle: OpaquePointer
     var lastID: Int64 { sqlite3_last_insert_rowid(handle) }
 
-    init(url: URL) throws {
+    convenience init(url: URL, readOnly: Bool = false) throws {
+        try self.init(path: url.path, flags: readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
+    }
+
+    static func inMemory() throws -> DriveSQL {
+        try DriveSQL(path: ":memory:", flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
+    }
+
+    private init(path: String, flags: Int32) throws {
         var db: OpaquePointer?
-        let status = sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil)
+        let status = sqlite3_open_v2(path, &db, flags | SQLITE_OPEN_FULLMUTEX, nil)
         guard let db else { throw Failure(message: "SQLite open: \(status)") }
         guard status == SQLITE_OK else {
             let message = String(cString: sqlite3_errmsg(db))
@@ -31,6 +39,38 @@ final class DriveSQL {
     }
 
     deinit { sqlite3_close_v2(handle) }
+
+    func applyImportLimits() throws {
+        try execute("PRAGMA trusted_schema=OFF; PRAGMA query_only=ON")
+        sqlite3_limit(handle, SQLITE_LIMIT_ATTACHED, 0)
+        sqlite3_limit(handle, SQLITE_LIMIT_LENGTH, 16 * 1_048_576)
+        sqlite3_limit(handle, SQLITE_LIMIT_SQL_LENGTH, 65_536)
+        sqlite3_limit(handle, SQLITE_LIMIT_COLUMN, 100)
+        sqlite3_limit(handle, SQLITE_LIMIT_EXPR_DEPTH, 40)
+    }
+
+    func withBudget<T>(_ duration: Duration, _ body: () throws -> T) throws -> T {
+        var deadline = ContinuousClock.now.advanced(by: duration)
+        return try withUnsafeMutablePointer(to: &deadline) { context in
+            sqlite3_progress_handler(handle, 10_000, { value in
+                guard let value else { return 1 }
+                let limit = value.assumingMemoryBound(to: ContinuousClock.Instant.self).pointee
+                return Task.isCancelled || ContinuousClock.now >= limit ? 1 : 0
+            }, context)
+            defer { sqlite3_progress_handler(handle, 0, nil, nil) }
+            return try body()
+        }
+    }
+
+    func handlingUserWrite<T>(_ body: () throws -> T) throws -> T {
+        let mode = Int(try scalar("PRAGMA synchronous") ?? 1)
+        try execute("PRAGMA synchronous=FULL")
+        defer {
+            // The value came from SQLite (0...3).
+            try? execute("PRAGMA synchronous=\(mode)")
+        }
+        return try transaction(body)
+    }
 
     func execute(_ sql: String) throws {
         guard sqlite3_exec(handle, sql, nil, nil, nil) == SQLITE_OK else { throw error }
