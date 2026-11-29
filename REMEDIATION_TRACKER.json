@@ -3,8 +3,8 @@
   "baseline": "672bc424f1ab08081e963b7c71d46d1feeb26330",
   "independently_audited": "ca534355b37869838dd4875fe1514947f69fede8",
   "candidate": {
-    "commit": "07d007136bebe19fa38c8b3ec794014b64f1c272",
-    "workflow": "https://github.com/KralaBotik/CarGauge/actions/runs/46283675440"
+    "commit": "04c400a704b7fab302f285a9bcf17a14eb0e3a69",
+    "workflow": "https://github.com/KralaBotik/CarGauge/actions/runs/46288903327"
   },
   "counts": {
     "BLOCKED_HARDWARE": 3,
@@ -975,7 +975,8 @@
       "stage": "E",
       "changes_094": "CI обновляет приложение поверх реально запущенного Release 0.9.3. База и контрольные строки проверяются после обновления. Полный подписанный контейнер требует реального iPhone.",
       "fix_commits": [
-        "ba5ce61"
+        "ba5ce61",
+        "04c400a"
       ],
       "regression_test": "testReleaseUpgradeRetainsPreferences"
     },
@@ -1001,9 +1002,10 @@
       },
       "status": "FIXED_PENDING_REVIEW",
       "stage": "E",
-      "changes_094": "CLI требует наблюдения заданной ошибки. XCTest перечитывает комментарий после сохранения в форме. Отдельное измерение частоты кадров непосредственно внутри каждой формы ещё нужно.",
+      "changes_094": "CLI требует наблюдения заданной ошибки. XCTest перечитывает комментарий после сохранения в форме. Сценарий проверяет поступление кадров при открытой клавиатуре, опираясь на счётчик производственного цикла в Debug. Остальные формы не проверены тем же способом.",
       "fix_commits": [
-        "ba5ce61"
+        "ba5ce61",
+        "e776acc"
       ],
       "regression_test": "testComponentPickerPreservesAnEditingDraftDuringTelemetry; nine CLI scenarios"
     },
