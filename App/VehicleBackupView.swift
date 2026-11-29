@@ -6,7 +6,8 @@ struct VehicleBackupView: View {
     @ObservedObject var model: DashboardModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.gaugePalette) private var palette
-    @State private var backupLink: URL?
+    @State private var exportLease: TemporaryExportStore.Lease?
+    @State private var sharing: TemporaryExportStore.Lease?
     @State private var staged: StagedVehicleBackup?
     @State private var busy = false
     @State private var errorMessage: String?
@@ -48,6 +49,9 @@ struct VehicleBackupView: View {
             }
         }
         .interactiveDismissDisabled(busy || requiresRestart)
+        .sheet(item: $sharing, onDismiss: finishSharing) { lease in
+            ExportShareController(url: lease.url, complete: finishSharing)
+        }
         .task {
             retainedIssueCount = (try? await archive.recoveryIssues().count) ?? 0
         }
@@ -70,8 +74,10 @@ struct VehicleBackupView: View {
         }
         .onDisappear {
             let saved = staged
+            let unusedBackup = sharing == nil ? exportLease : nil
             Task {
                 if let saved { await archive.discardStagedVehicleBackup(saved) }
+                if let unusedBackup { await TemporaryExportStore.shared.release(unusedBackup) }
             }
         }
     }
@@ -89,10 +95,12 @@ struct VehicleBackupView: View {
                     .buttonStyle(GaugeActionStyle())
                     .disabled(busy)
                     .accessibilityIdentifier("backup-create")
-                if let backupLink {
-                    ShareLink(item: backupLink) { Label("Сохранить файл копии", systemImage: "square.and.arrow.up") }
-                        .buttonStyle(GaugeActionStyle())
-                        .accessibilityIdentifier("backup-share")
+                if exportLease != nil {
+                    Button("Сохранить файл копии", systemImage: "square.and.arrow.up") {
+                        Task { await showShare() }
+                    }
+                    .buttonStyle(GaugeActionStyle())
+                    .accessibilityIdentifier("backup-share")
                 }
             }
             GaugeSection(title: "Восстановить данные") {
@@ -114,16 +122,38 @@ struct VehicleBackupView: View {
         busy = true
         errorMessage = nil
         defer { busy = false }
+        var prepared: TemporaryExportStore.Lease?
         do {
-            let root = URL.temporaryDirectory.appending(path: "CarGauge-backup-exports", directoryHint: .isDirectory)
-            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700, .protectionKey: FileProtectionType.complete])
-            let folder = root.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-            let destination = folder.appending(path: "CarGauge.cargauge")
+            if let exportLease { await TemporaryExportStore.shared.release(exportLease) }
+            exportLease = nil
+            let lease = try await TemporaryExportStore.shared.reserve(filename: "CarGauge-backup.cargauge")
+            prepared = lease
             try await model.ensurePersistedPreviousSurveys()
-            try await archive.exportVehicleBackup(at: destination, preferences: .init(defaults: .standard))
-            backupLink = destination
-        } catch { errorMessage = error.localizedDescription }
+            try await archive.exportVehicleBackup(at: lease.url, preferences: .init(defaults: .standard))
+            try await TemporaryExportStore.shared.protect(lease)
+            exportLease = lease
+        } catch {
+            if let prepared { await TemporaryExportStore.shared.release(prepared) }
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func showShare() async {
+        guard let exportLease else { return }
+        if await TemporaryExportStore.shared.beginSharing(exportLease) {
+            sharing = exportLease
+        } else {
+            finishSharing()
+            errorMessage = "Временная копия истекла. Создайте новый файл."
+        }
+    }
+
+    private func finishSharing() {
+        sharing = nil
+        if let lease = exportLease {
+            exportLease = nil
+            Task { await TemporaryExportStore.shared.release(lease) }
+        }
     }
 
     private func choose(_ result: Result<URL, Error>) async {

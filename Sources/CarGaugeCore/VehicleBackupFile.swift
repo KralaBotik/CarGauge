@@ -163,6 +163,17 @@ enum VehicleBackupFile {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true, attributes: attributes)
     }
 
+    static func protectLiveDatabase(at database: URL) throws {
+        #if os(iOS)
+        let files = FileManager.default
+        let type = FileProtectionType.completeUntilFirstUserAuthentication
+        let paths = [database.deletingLastPathComponent().path, database.path, database.path + "-wal", database.path + "-shm"]
+        for path in paths where files.fileExists(atPath: path) {
+            try files.setAttributes([.protectionKey: type], ofItemAtPath: path)
+        }
+        #endif
+    }
+
     private static func createProtectedFile(_ url: URL) throws -> FileHandle {
         let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
         guard fd >= 0 else { throw VehicleBackupError.unsafeDestination }

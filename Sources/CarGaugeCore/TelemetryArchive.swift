@@ -51,7 +51,7 @@ public actor TelemetryArchive {
             connection = reader
             return reader
         }
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try VehicleBackupFile.protectedDirectory(url.deletingLastPathComponent())
         let db = try DriveSQL(url: url)
         try db.execute("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;")
         let version = try db.scalar("PRAGMA user_version") ?? 0
@@ -74,6 +74,7 @@ public actor TelemetryArchive {
                 AND NOT EXISTS (SELECT 1 FROM gap WHERE gap.trip_id = trip.id AND reason = 'app_interrupted')
                 """)
         }
+        try VehicleBackupFile.protectLiveDatabase(at: url)
         connection = db
         return db
     }
