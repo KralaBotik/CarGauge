@@ -9,6 +9,7 @@ enum MeasurementPhase: Hashable {
 
 @MainActor final class DashboardModel: ObservableObject {
     @Published private(set) var coolant: Reading?
+    @Published private(set) var coolantSourceAmbiguous = false
     @Published private(set) var supplementary: TelemetrySnapshot?
     @Published private(set) var history: [WarmupHistory.Point] = []
     private(set) var tripStartedAt: Date?
@@ -45,8 +46,11 @@ enum MeasurementPhase: Hashable {
     @Published private(set) var diagnosticReport: DiagnosticReport?
     @Published private(set) var diagnosticStorageMessage: String?
     private let diagnosticStore = DiagnosticLocalStore()
+    private var surveyMigration: Task<Void, Error>?
+    private var lastSurveyCheckpoint: ContinuousClock.Instant?
     private var survey: DiagnosticSurvey?
     private var surveyOwner: UUID?
+    private var surveyDeadline: ContinuousClock.Instant?
     private var firstObservedOnLink: Date?
     private var adapterIdentification: String?
     #if DEBUG
@@ -156,7 +160,15 @@ enum MeasurementPhase: Hashable {
             .flatMap { try? JSONDecoder().decode(ThermalThresholds.self, from: $0) }
         thresholds = saved ?? .standard
         monitor.apply(thresholds)
-        if source == .vehicle { diagnosticReport = diagnosticStore.latest() }
+        if source == .vehicle {
+            Task { [weak self] in
+                guard let self else { return }
+                do { try await ensurePersistedPreviousSurveys() }
+                catch { diagnosticStorageMessage = error.localizedDescription }
+                let latest = try? await drive.archive.lastManualSurvey()
+                if survey == nil && diagnosticReport == nil { diagnosticReport = latest }
+            }
+        }
         observeRadioPower()
     }
 
@@ -223,6 +235,8 @@ enum MeasurementPhase: Hashable {
                                          adapterIdentification: adapterIdentification, source: source,
                                          stationaryConfirmedByUser: true)
         surveyOwner = runID
+        lastSurveyCheckpoint = nil
+        surveyDeadline = .now.advanced(by: .seconds(180))
         survey = candidate
         publishSurvey(candidate)
     }
@@ -235,21 +249,67 @@ enum MeasurementPhase: Hashable {
         publishSurvey(survey)
     }
 
+    /// Joins the one-time migration so a new backup cannot omit a supported
+    /// manual report written by a previous installation.
+    func ensurePersistedPreviousSurveys() async throws {
+        if let surveyMigration { return try await surveyMigration.value }
+        let archive = drive.archive
+        let store = diagnosticStore
+        let migration = Task {
+            var incompatibility = false
+            for url in try await store.legacyURLs() {
+                let report: DiagnosticReport
+                do { report = try await store.recover(url) }
+                catch { incompatibility = true; continue }
+                try await archive.saveDiagnostic(report)
+            }
+            if incompatibility { throw DiagnosticLocalStore.StoreError.incompatible }
+        }
+        surveyMigration = migration
+        do { try await migration.value }
+        catch {
+            surveyMigration = nil
+            throw error
+        }
+    }
+
     private func publishSurvey(_ work: DiagnosticSurvey) {
         guard survey === work || diagnosticReport?.id == work.report.id else { return }
-        if work.report.state != .running, !work.isExecuting, survey === work {
+        let report = work.report
+        diagnosticReport = report
+        guard report.source == "vehicle" else {
+            if report.state != .running, !work.isExecuting, survey === work {
+                survey = nil
+                surveyOwner = nil
+                surveyDeadline = nil
+            }
+            return
+        }
+        if report.state != .running, !work.isExecuting, survey === work {
             survey = nil
-            let completed = work.report
             let owner = surveyOwner
             surveyOwner = nil
-            Task { await drive.saveManual(completed, owner: owner) }
-        }
-        diagnosticReport = work.report
-        do {
-            try diagnosticStore.save(work.report)
-            diagnosticStorageMessage = nil
-        } catch {
-            diagnosticStorageMessage = "Локальная запись недоступна. Сохраните отчёт через экспорт."
+            surveyDeadline = nil
+            Task {
+                do {
+                    // Leave a recovery copy until the receipt is known durable.
+                    try await diagnosticStore.save(report)
+                } catch {
+                    if diagnosticReport?.id == report.id { diagnosticStorageMessage = error.localizedDescription }
+                }
+                let archived = await drive.saveManual(report, owner: owner)
+                guard diagnosticReport?.id == report.id else { return }
+                diagnosticStorageMessage = archived ? nil : "Отчёт пока не попал в историю. Доступен экспорт."
+            }
+        } else if report.state == .running,
+                  lastSurveyCheckpoint.map({ $0.duration(to: .now) >= .seconds(5) }) ?? true {
+            lastSurveyCheckpoint = .now
+            Task {
+                do { try await diagnosticStore.save(report) }
+                catch {
+                    if diagnosticReport?.id == report.id { diagnosticStorageMessage = error.localizedDescription }
+                }
+            }
         }
     }
 
@@ -538,7 +598,7 @@ enum MeasurementPhase: Hashable {
                 firstObservedOnLink = nil
                 lastCapturedCoolant = nil
                 if recordsDrive {
-                    await drive.didConnect(owner: id, at: connectedAt)
+                    drive.didConnect(owner: id, at: connectedAt)
                     guard !Task.isCancelled, id == runID else { return }
                 }
                 while !Task.isCancelled && id == runID {
@@ -550,6 +610,9 @@ enum MeasurementPhase: Hashable {
                         pauseSession("Измерения в фоне приостановлены")
                         return
                     }
+                    let cycleStartedAt = DriveClock.now
+                    let regularPeriod = backgroundSince != nil ? 2.0 : 1.0
+                    let nextCoolantAt = cycleStartedAt + regularPeriod
                     let reading = try await client.readCoolant()
                     guard !Task.isCancelled, id == runID else { return }
                     let receivedAt = Date()
@@ -578,10 +641,14 @@ enum MeasurementPhase: Hashable {
                     if selectedNewAdapter { completedAdapterSelection = UUID() }
                     adapterStage = "ELM327 и ЭБУ отвечают"
                     status = "Получены данные температуры"
+                    coolantSourceAmbiguous = client.latestDriveReadings[.coolant]?.quality == .ambiguous
                     accept(reading, source: source)
                     startAutomaticActivityIfPossible()
                     presentation.publish(coolant: reading, source: source, level: level)
                     refreshActivityState()
+                    if recordsDrive {
+                        drive.observeCoolant(owner: id, reading: client.latestDriveReadings[.coolant], thresholds: thresholds)
+                    }
                     if let retryAt = rpmRetryAt, ContinuousClock.now >= retryAt {
                         supplementaryRecovery.allowRPMRetry()
                         rpmRetryAt = nil
@@ -598,7 +665,8 @@ enum MeasurementPhase: Hashable {
                     retryBudget.didCompleteCycle()
                     if recordsDrive {
                         lastCapturedCoolant = reading.timestamp
-                        try await drive.capture(owner: id, client: client, background: !sceneIsActive, thermal: level, thresholds: thresholds)
+                        try await drive.capture(owner: id, client: client, background: !sceneIsActive, thermal: level,
+                                                thresholds: thresholds, nextCoolantAt: nextCoolantAt - (survey == nil ? 0 : 0.24))
                         guard !Task.isCancelled, id == runID else { return }
                         supportResponses = drive.masks
                     }
@@ -621,19 +689,43 @@ enum MeasurementPhase: Hashable {
                     engineSample = (snapshot.rpm, .now)
                     pollDelay = VehicleSessionPolicy.pollInterval(inBackground: backgroundSince != nil)
                     #endif
-                    if engine.shouldPark(after: engineSample.rpm, at: engineSample.at) {
+                    if let surveyDeadline, ContinuousClock.now >= surveyDeadline {
+                        finishSurvey("Истекло время обследования")
+                    }
+                    if source == .vehicle,
+                       let speed = drive.readings[.speed],
+                       speed.isFresh(at: DriveClock.now, within: 3), (speed.value ?? 0) > 0 {
+                        finishSurvey("Обследование остановлено при движении")
+                    }
+                    let shouldPark = engine.shouldPark(after: engineSample.rpm, at: engineSample.at)
+                    if shouldPark && survey == nil {
                         pauseSession("Обороты двигателя упали до нуля", engineStopped: true)
                         return
                     }
                     if sceneIsActive, let survey {
-                        defer { publishSurvey(survey) }
-                        try await survey.performNext(with: client)
-                        guard !Task.isCancelled, id == runID else { return }
+                        #if DEBUG
+                        let budget = diagnosticFixture || drive.hasDiagnosticBudget(until: nextCoolantAt)
+                        #else
+                        let budget = drive.hasDiagnosticBudget(until: nextCoolantAt)
+                        #endif
+                        if budget {
+                            let started = DriveClock.now
+                            defer {
+                                drive.observeDiagnosticDuration(DriveClock.now - started)
+                                publishSurvey(survey)
+                            }
+                            try await survey.performNext(with: client)
+                            guard !Task.isCancelled, id == runID else { return }
+                        }
                     } else if recordsDrive && sceneIsActive {
                         try await drive.advanceDiagnostics(owner: id, client: client, adapter: configuredName,
-                                                           firstObservation: firstObservedOnLink, source: source)
+                                                           firstObservation: firstObservedOnLink, source: source,
+                                                           nextCoolantAt: nextCoolantAt)
                     }
-                    try await Task.sleep(for: pollDelay)
+                    let elapsed = Duration.seconds(max(0, DriveClock.now - cycleStartedAt))
+                    if elapsed < pollDelay {
+                        try await Task.sleep(for: pollDelay - elapsed)
+                    }
                 }
             } catch {
                 guard !Task.isCancelled, id == runID else { return }
@@ -652,6 +744,7 @@ enum MeasurementPhase: Hashable {
                 link.disconnect()
                 transport = nil
                 coolant = nil
+                coolantSourceAmbiguous = false
                 supplementary = nil
                 warmup.interrupt()
                 engine.interrupt()
@@ -726,7 +819,7 @@ enum MeasurementPhase: Hashable {
            (oldLevel == .normal || (oldLevel == .warning && level == .critical)) {
             let content = UNMutableNotificationContent()
             content.title = level == .critical ? "Критическая температура ОЖ" : "Высокая температура ОЖ"
-            content.body = "\(Int(reading.value)) °C по данным ECU"
+            content.body = "\(Int(reading.value)) °C · " + (coolantSourceAmbiguous ? "ответчик не определён" : "ответ стандартного OBD")
             content.sound = .default
             let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
             Task {

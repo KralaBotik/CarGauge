@@ -22,7 +22,24 @@ import Foundation
     private var cooldown = OptionalPollCooldown()
     private var plan = VehiclePollPlan()
     private var startTracker = EngineStartTracker()
-    private var nextPage: OBDSupportPage? = .pids01To20
+    private var discovery = VehicleSupportDiscovery()
+    @Published private(set) var degradedSignals: Set<DriveSignal> = []
+    @Published private(set) var discoveryDegraded = false
+    @Published var confirmedVehicleProfile = UserDefaults.standard.string(forKey: "confirmedVehicleProfileID")
+        .flatMap(VehicleProfile.init(rawValue:)) {
+        didSet { UserDefaults.standard.set(confirmedVehicleProfile?.rawValue, forKey: "confirmedVehicleProfileID") }
+    }
+    private var writeQueue: [DriveWrite] = []
+    private var historyWriter: Task<Void, Never>?
+    private var lastCommittedTrip: (owner: UUID, id: Int64)?
+    private var droppedFrame: (owner: UUID, monotonic: Double)?
+    private var lastDiagnosticCost = 0.20
+    private var lastSupportCost = 0.20
+
+    private enum DriveWrite {
+        case frame(UUID, TripFrame, FuelDiagnostic?, ThermalLevel?)
+        case boundary(UUID, String, Bool, FuelDiagnostic?)
+    }
     private var automatic: DiagnosticSurvey?
     private var lastAutomatic: ContinuousClock.Instant?
     private var scheduledOnLink = false
@@ -83,7 +100,10 @@ import Foundation
     }
     #endif
 
-    var targetProfileConfirmed: Bool { plan.isTargetProfile }
+    var targetProfileConfirmed: Bool {
+        let profile = isFixture ? VehicleProfile.elantraHD2011G4FCManual : confirmedVehicleProfile
+        return profile?.acceptsAdvertisedCapabilities(plan.masks) == true
+    }
 
     var masks: [OBDSupportPage: String] {
         var result: [OBDSupportPage: String] = [:]
@@ -93,16 +113,19 @@ import Foundation
         return result
     }
 
-    func didConnect(owner: UUID, at date: Date) async {
+    func didConnect(owner: UUID, at date: Date) {
         liveOwner = owner
         health.begin(owner: owner)
         if cooldownOwner != owner {
             cooldown = OptionalPollCooldown()
+            discovery = VehicleSupportDiscovery()
             cooldownOwner = owner
         }
         plan = VehiclePollPlan()
         startTracker = EngineStartTracker()
-        nextPage = .pids01To20
+        discovery.resetLink()
+        discoveryDegraded = false
+        degradedSignals = []
         supported = []
         readings = [:]
         fuel = nil
@@ -111,12 +134,19 @@ import Foundation
         lastThermalLevel = nil
         automatic = nil
         scheduledOnLink = false
-        do {
-            let calibration = try await archive.calibration()
-            if liveOwner == owner { service.adoptCalibration(calibration) }
-        } catch {
-            storageError = error.localizedDescription
+        Task {
+            do {
+                let calibration = try await archive.calibration()
+                if liveOwner == owner { service.adoptCalibration(calibration) }
+            } catch {
+                if liveOwner == owner { storageError = error.localizedDescription }
+            }
         }
+    }
+
+    func observeCoolant(owner: UUID, reading: DriveReading?, thresholds: ThermalThresholds) {
+        guard liveOwner == owner, let reading else { return }
+        health.observeCoolant(owner: owner, reading: reading, thresholds: thresholds)
     }
 
     func shouldReadVoltage(at time: Double) -> Bool {
@@ -127,7 +157,7 @@ import Foundation
     func settingCalibration(_ calibration: FuelCalibrationState) { service.adoptCalibration(calibration) }
 
     func capture(owner: UUID, client: ELM327Client, background: Bool, thermal: ThermalLevel,
-                 thresholds: ThermalThresholds) async throws {
+                 thresholds: ThermalThresholds, nextCoolantAt: Double) async throws {
         guard liveOwner == owner else { return }
         var batch = Array(client.latestDriveReadings.values)
         if client.latestDriveReadings[.rpm] == nil {
@@ -143,28 +173,38 @@ import Foundation
         var linkFailure: Error?
         var optionalCommand: String?
         do {
-            if !background, let page = nextPage, cooldown.allows(page.rawValue, at: DriveClock.now) {
+            if !background, let page = discovery.due(at: DriveClock.now),
+               nextCoolantAt - DriveClock.now >= lastSupportCost {
                 optionalCommand = page.rawValue
-                let result = try await client.probeSupport(page)
-                guard liveOwner == owner else { return }
-                nextPage = nil
-                if let result {
-                    plan.record(page: page, bits: result.bits)
-                    if result.bits & 1 != 0 {
-                        switch page {
-                        case .pids01To20: nextPage = .pids21To40
-                        case .pids21To40: nextPage = .pids41To60
-                        case .pids41To60: break
-                        }
+                let started = DriveClock.now
+                do {
+                    let result = try await client.probeSupport(page)
+                    guard liveOwner == owner else { return }
+                    lastSupportCost = Self.boundedCost(DriveClock.now - started)
+                    if let result {
+                        plan.record(page: page, bits: result.bits)
+                        discovery.completed(page, hasMore: result.bits & 1 != 0)
+                        supported = DriveSignal.allCases.filter(plan.supports)
+                    } else {
+                        discovery.failed(page, at: DriveClock.now)
                     }
-                    supported = DriveSignal.allCases.filter(plan.supports)
+                } catch {
+                    if liveOwner == owner, !Task.isCancelled { discovery.failed(page, at: DriveClock.now) }
+                    throw error
                 }
             }
-            let requests = plan.next(at: DriveClock.now, background: background)
-            for signal in requests where cooldown.allows(signal.command, at: DriveClock.now) {
+            discoveryDegraded = discovery.isDegraded
+            let started = DriveClock.now
+            let suppressed = Set(DriveSignal.allCases.filter { !cooldown.allows($0.command, at: started) })
+            let requests = plan.next(at: started, background: background, excluding: suppressed,
+                                     timeBudget: max(0.22, nextCoolantAt - started))
+            degradedSignals = plan.overdue
+            for signal in requests {
                 optionalCommand = signal.command
+                let requestTime = DriveClock.now
                 let reading = try await client.readDriveSignal(signal)
                 guard liveOwner == owner else { return }
+                plan.observedCost(DriveClock.now - requestTime, for: signal)
                 batch.append(reading)
                 updatedReadings[signal] = reading
             }
@@ -182,13 +222,11 @@ import Foundation
         let speed = batch.first { $0.signal == .speed && $0.quality == .received }
         let runtime = batch.first { $0.signal == .runTime }
         if startTracker.update(runtime: runtime, rpm: rpm, at: now) {
-            do { try await archive.end(owner: owner, reason: "runtime_reset", mayResume: true) }
-            catch { storageError = error.localizedDescription }
-            guard liveOwner == owner, !Task.isCancelled else { return }
+            enqueue(.boundary(owner, "runtime_reset", true, nil))
         }
         let failure: FuelRejection? = linkFailure.map { ($0 as? OBDError) == .timeout ? .replyTimeout : .linkLost }
         let evaluation = SpeedDensity.evaluate(readings: updatedReadings, at: now,
-                                               targetProfile: plan.isTargetProfile, calibration: currentCalibration,
+                                               targetProfile: targetProfileConfirmed, calibration: currentCalibration,
                                                linkFailure: failure)
         readings = updatedReadings
         fuel = evaluation
@@ -199,42 +237,90 @@ import Foundation
                               speed: speed?.isFresh(at: now, within: 3) == true ? speed?.value : nil,
                               fuel: evaluation.rate, estimatedEngineStart: startTracker.estimate, connectedAt: connectedAt,
                               fuelSpeedCoherent: evaluation.coherentSpeed != nil)
-        do {
-            let trip = try await archive.record(owner: owner, frame: frame)
-            if liveOwner == owner {
-                await health.evaluate(owner: owner, readings: readings, telemetry: frame,
-                                      tripID: trip, thresholds: thresholds)
-            }
-            if thermal != lastThermalLevel && (thermal != .normal || lastThermalLevel != nil) {
-                try await archive.addEvent(kind: "temperature_state", payload: thermal.rawValue, owner: owner)
-            }
-            if liveOwner == owner {
-                lastThermalLevel = thermal
-                storageError = nil
-            }
-        } catch {
-            if liveOwner == owner { storageError = error.localizedDescription }
-        }
-        if let diagnostic, liveOwner == owner {
-            do { try await archive.saveFuelDiagnostic(diagnostic, owner: owner) }
-            catch {
-                if liveOwner == owner { storageError = error.localizedDescription }
-            }
-        }
+        health.evaluate(owner: owner, readings: readings, telemetry: frame,
+                        tripID: lastCommittedTrip.flatMap { $0.owner == owner ? $0.id : nil },
+                        thresholds: thresholds)
+        let changedThermal = thermal != lastThermalLevel && (thermal != .normal || lastThermalLevel != nil)
+        lastThermalLevel = thermal
+        enqueue(.frame(owner, frame, diagnostic, changedThermal ? thermal : nil))
         if let linkFailure { throw linkFailure }
     }
 
-    func captureInterruptedPrimary(owner: UUID, client: ELM327Client) async {
-        guard liveOwner == owner, let coolant = client.latestDriveReadings[.coolant] else { return }
-        let frame = TripFrame(timestamp: .now, monotonic: DriveClock.now,
-                              readings: [coolant], rpm: nil, speed: nil, fuel: nil)
-        do { try await archive.record(owner: owner, frame: frame) }
-        catch { storageError = error.localizedDescription }
+    private func enqueue(_ next: DriveWrite) {
+        if writeQueue.count >= 32 {
+            switch next {
+            case .frame(let owner, let frame, _, _):
+                if droppedFrame?.owner != owner { droppedFrame = (owner, frame.monotonic) }
+                storageError = "Архив отстаёт. Часть истории пропущена."
+                return
+            case .boundary:
+                // Preserve lifecycle boundaries ahead of low-priority frame history.
+                if let index = writeQueue.lastIndex(where: { item in
+                    if case .frame = item { return true }
+                    return false
+                }), case .frame(let owner, let frame, _, _) = writeQueue.remove(at: index) {
+                    droppedFrame = (owner, frame.monotonic)
+                } else {
+                    storageError = "Не удалось записать границу сеанса."
+                    return
+                }
+            }
+        }
+        writeQueue.append(next)
+        guard historyWriter == nil else { return }
+        historyWriter = Task { await drainHistory() }
+    }
+
+    private func drainHistory() async {
+        defer { historyWriter = nil }
+        while !writeQueue.isEmpty {
+            let item = writeQueue.removeFirst()
+            do {
+                switch item {
+                case .frame(let owner, let frame, let diagnostic, let thermal):
+                    if let drop = droppedFrame, drop.owner == owner, frame.monotonic > drop.monotonic {
+                        try await archive.end(owner: owner, reason: "storage_interrupted", mayResume: true)
+                        droppedFrame = nil
+                    }
+                    let trip = try await archive.record(owner: owner, frame: frame)
+                    lastCommittedTrip = trip.map { (owner, $0) }
+                    if let diagnostic { try await archive.saveFuelDiagnostic(diagnostic, owner: owner) }
+                    if let thermal {
+                        try await archive.addEvent(kind: "temperature_state", payload: thermal.rawValue, owner: owner)
+                    }
+                case .boundary(let owner, let reason, let mayResume, let diagnostic):
+                    let dropped = droppedFrame?.owner == owner
+                    if dropped { droppedFrame = nil }
+                    if lastCommittedTrip?.owner == owner { lastCommittedTrip = nil }
+                    try await archive.end(owner: owner, reason: dropped ? "storage_interrupted" : reason, mayResume: mayResume)
+                    if let diagnostic { try await archive.saveFuelDiagnostic(diagnostic, owner: owner) }
+                    if !mayResume {
+                        Task {
+                            await service.updateFuelEstimate()
+                            await service.refresh()
+                        }
+                    }
+                }
+                if droppedFrame == nil { storageError = nil }
+            } catch {
+                storageError = error.localizedDescription
+            }
+        }
+    }
+
+    private static func boundedCost(_ observed: Double) -> Double { max(0.08, min(observed, 2)) }
+
+    func hasDiagnosticBudget(until deadline: Double) -> Bool {
+        deadline - DriveClock.now >= lastDiagnosticCost
+    }
+
+    func observeDiagnosticDuration(_ duration: Double) {
+        lastDiagnosticCost = 0.7 * lastDiagnosticCost + 0.3 * Self.boundedCost(duration)
     }
 
     func advanceDiagnostics(owner: UUID, client: ELM327Client, adapter: String?, firstObservation: Date?,
-                            source: DataSource) async throws {
-        guard liveOwner == owner else { return }
+                            source: DataSource, nextCoolantAt: Double) async throws {
+        guard liveOwner == owner, hasDiagnosticBudget(until: nextCoolantAt) else { return }
         if automatic == nil {
             let interval: Duration = scheduledOnLink ? .seconds(15 * 60) : .seconds(60)
             guard lastAutomatic.map({ $0.duration(to: .now) >= interval }) ?? true else { return }
@@ -244,27 +330,30 @@ import Foundation
                                          adapterIdentification: client.adapterIdentification, source: source, scope: .codesOnly)
         }
         guard let survey = automatic else { return }
+        let started = DriveClock.now
+        defer { observeDiagnosticDuration(DriveClock.now - started) }
         do {
             try await survey.performNext(with: client)
         } catch {
-            if liveOwner == owner { await finalizeAutomatic(survey, owner: owner) }
+            if liveOwner == owner { finalizeAutomatic(survey, owner: owner) }
             throw error
         }
-        if liveOwner == owner, survey.report.state != .running { await finalizeAutomatic(survey, owner: owner) }
+        if liveOwner == owner, survey.report.state != .running { finalizeAutomatic(survey, owner: owner) }
     }
 
-    private func finalizeAutomatic(_ survey: DiagnosticSurvey, owner: UUID) async {
+    private func finalizeAutomatic(_ survey: DiagnosticSurvey, owner: UUID) {
         if liveOwner == owner { automatic = nil }
-        await store(survey.report, kind: "automatic_dtc", owner: owner)
-        if liveOwner == owner || liveOwner == nil { automaticReport = survey.report }
+        let report = survey.report
+        if liveOwner == owner || liveOwner == nil { automaticReport = report }
+        Task { await store(report, kind: "automatic_dtc", owner: owner) }
     }
 
-    func saveManual(_ report: DiagnosticReport, owner: UUID?) async {
-        guard report.source == "vehicle" else { return }
-        await store(report, kind: "manual_survey", owner: owner)
+    func saveManual(_ report: DiagnosticReport, owner: UUID?) async -> Bool {
+        guard report.source == "vehicle" else { return false }
+        return await store(report, kind: "manual_survey", owner: owner)
     }
 
-    private func store(_ report: DiagnosticReport, kind: String, owner: UUID? = nil) async {
+    @discardableResult private func store(_ report: DiagnosticReport, kind: String, owner: UUID? = nil) async -> Bool {
         do {
             try await archive.saveDiagnostic(report, owner: owner)
             await health.recordedScan(report, owner: owner)
@@ -283,18 +372,17 @@ import Foundation
             }
             try await archive.addEvent(kind: kind, payload: String(decoding: json, as: UTF8.self), timestamp: report.startedAt,
                                        owner: owner, summary: summary)
+            return true
         } catch {
             storageError = error.localizedDescription
+            return false
         }
     }
 
     func lose(owner: UUID, reason: String, mayResume: Bool = false,
               linkError: Error? = nil, failedCommand: String? = nil, background: Bool = false) async {
         guard liveOwner == owner else {
-            if !mayResume {
-                do { try await archive.end(owner: owner, reason: reason) }
-                catch { storageError = error.localizedDescription }
-            }
+            if !mayResume { enqueue(.boundary(owner, reason, false, nil)) }
             return
         }
         let diagnostic: FuelDiagnostic?
@@ -303,7 +391,7 @@ import Foundation
             let cause: FuelRejection = (linkError as? OBDError) == .timeout || linkError is SupplementaryTimeout
                 ? .replyTimeout : .linkLost
             let evaluation = SpeedDensity.evaluate(readings: readings, at: now,
-                targetProfile: plan.isTargetProfile, linkFailure: cause)
+                targetProfile: targetProfileConfirmed, linkFailure: cause)
             diagnostic = fuelJournal.observe(evaluation, at: .now, monotonic: now, background: background, command: failedCommand)
         } else {
             diagnostic = nil
@@ -313,18 +401,11 @@ import Foundation
         fuel = nil
         let interrupted = automatic
         automatic = nil
-        if let diagnostic { try? await archive.saveFuelDiagnostic(diagnostic, owner: owner) }
-        await health.interrupt(owner: owner)
+        enqueue(.boundary(owner, reason, mayResume, diagnostic))
+        health.interrupt(owner: owner)
         if let survey = interrupted {
             survey.interrupt(reason)
-            await finalizeAutomatic(survey, owner: owner)
+            finalizeAutomatic(survey, owner: owner)
         }
-        do {
-            try await archive.end(owner: owner, reason: reason, mayResume: mayResume)
-            if !mayResume {
-                await service.updateFuelEstimate()
-                await service.refresh()
-            }
-        } catch { storageError = error.localizedDescription }
     }
 }

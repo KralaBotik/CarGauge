@@ -51,6 +51,8 @@ public struct SupplementaryRecovery: Sendable {
     private var initialCoolant: Reading?
     public private(set) var adapterIdentification: String?
     public private(set) var lastCommand: String?
+    private var requestStartedAt: Date?
+    private var observedProtocol: DiagnosticProtocol?
     public private(set) var latestDriveReadings: [DriveSignal: DriveReading] = [:]
 
     public init(transport: any OBDTransport) { self.transport = transport }
@@ -61,6 +63,7 @@ public struct SupplementaryRecovery: Sendable {
         initialCoolant = nil
         latestDriveReadings.removeAll()
         adapterIdentification = nil
+        observedProtocol = nil
         self.voltageSource = voltageSource
         rpmSupported = true
         voltageSupported = true
@@ -148,6 +151,7 @@ public struct SupplementaryRecovery: Sendable {
                     voltage = reading
                     latestDriveReadings[.adapterVoltage] = DriveReading(signal: .adapterVoltage, value: value,
                         bytes: Array(response.utf8), timestamp: reading.timestamp, monotonic: DriveClock.now)
+                    latestDriveReadings[.adapterVoltage]?.requestedAt = requestStartedAt
                 } catch OBDError.unsupported {
                     voltageSupported = false
                 } catch let error as OBDError where error.isMissingSample {
@@ -162,11 +166,14 @@ public struct SupplementaryRecovery: Sendable {
     func exchangeDiagnostic(_ request: DiagnosticRequest) async throws -> String {
         try beginSequence()
         defer { sequenceInProgress = false }
-        return try await exchange(request.wire, timeout: 2)
+        let response = try await exchange(request.wire, timeout: 2)
+        if request == .protocolNumber { observedProtocol = try? DiagnosticProtocol.identify(response) }
+        return response
     }
 
     private func exchange(_ command: String, timeout: TimeInterval) async throws -> String {
         lastCommand = command
+        requestStartedAt = .now
         return try await transport.exchange(command, timeout: timeout)
     }
 
@@ -195,7 +202,10 @@ public struct SupplementaryRecovery: Sendable {
         let monotonic = DriveClock.now
         let quality: DriveReading.Quality
         do {
-            return try DriveReading.decode(signal, response: response, timestamp: now, monotonic: monotonic)
+            var decoded = try DriveReading.decode(signal, response: response, timestamp: now, monotonic: monotonic)
+            decoded.requestedAt = requestStartedAt
+            decoded.protocolID = observedProtocol?.rawValue
+            return decoded
         } catch OBDError.noData {
             quality = .noData
         } catch OBDError.unsupported {
@@ -205,10 +215,13 @@ public struct SupplementaryRecovery: Sendable {
         } catch OBDError.ambiguousResponse {
             quality = .ambiguous
         } catch DiagnosticWireError.negative {
-            quality = .unsupported
+            quality = .noData
         }
-        return DriveReading(signal: signal, value: nil, bytes: Array(response.utf8), timestamp: now,
-                            monotonic: monotonic, quality: quality)
+        var reading = DriveReading(signal: signal, value: nil, bytes: Array(response.utf8), timestamp: now,
+                                   monotonic: monotonic, quality: quality)
+        reading.requestedAt = requestStartedAt
+        reading.protocolID = observedProtocol?.rawValue
+        return reading
     }
 
     private func readPrimary(_ pid: OBDPID, signal: DriveSignal, timeout: TimeInterval) async throws -> Reading {
@@ -229,6 +242,8 @@ public struct SupplementaryRecovery: Sendable {
             latestDriveReadings[signal] = DriveReading(signal: signal, value: value, bytes: Array(response.utf8),
                 timestamp: received, monotonic: monotonic, quality: .ambiguous)
         }
+        latestDriveReadings[signal]?.requestedAt = requestStartedAt
+        latestDriveReadings[signal]?.protocolID = observedProtocol?.rawValue
         return Reading(value, at: received)
     }
 }

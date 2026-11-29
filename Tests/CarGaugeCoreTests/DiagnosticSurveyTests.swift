@@ -58,8 +58,11 @@ import Testing
     let client = ELM327Client(transport: fixture)
     let work = DiagnosticSurvey(firstObservedCoolantAt: nil, adapterName: nil)
     for _ in 0..<20 { try await work.performNext(with: client) }
-    #expect(work.report.state == .completed)
+    #expect(work.report.state == .partial)
     #expect(fixture.sent == ["ATDPN","0100","0101","020200","0105"])
+    for command in ["03", "07", "0A"] {
+        #expect(work.report.exchanges.first { $0.command == command }?.outcome == .notChecked)
+    }
     #expect(work.report.codes.isEmpty)
     #expect(work.report.freezeCauses.isEmpty)
     #expect(work.report.exchanges.first(where: { $0.command == "020200" })?.outcome == .noData)

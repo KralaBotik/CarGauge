@@ -7,6 +7,10 @@ struct DriveDashboardReadings: View {
     @Environment(\.gaugePalette) private var palette
 
     var body: some View {
+        if drive.discoveryDegraded || !drive.degradedSignals.isEmpty {
+            Text("Часть параметров задерживается или недоступна. Подробности — в диагностике.")
+                .font(.caption).foregroundStyle(palette.muted)
+        }
         if !drive.supported.isEmpty {
             GaugeSection(title: "Расход топлива") {
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
@@ -51,7 +55,8 @@ struct DriveDashboardReadings: View {
         case 1: "Условия замкнутого контура ещё не выполнены"
         case 2: "Замкнутый контур"
         case 4: "Открытый контур · режим движения"
-        case 8, 16: "Ограниченный режим"
+        case 8: "Открытый контур из-за неисправности"
+        case 16: "Замкнутый контур с неисправностью датчика кислорода"
         default: "Неясный статус"
         }
     }
@@ -332,6 +337,12 @@ struct DriveSettingsSection: View {
 
     var body: some View {
         GaugeSection(title: "Показания автомобиля") {
+            Toggle("Hyundai Elantra HD 2011 · G4FC · МКПП", isOn: Binding(
+                get: { drive.confirmedVehicleProfile == .elantraHD2011G4FCManual },
+                set: { drive.confirmedVehicleProfile = $0 ? .elantraHD2011G4FCManual : nil }
+            ))
+            Text("Подтвердите модель автомобиля для расчёта по профилю двигателя. Базовые показания доступны при подключении.")
+                .font(.footnote).foregroundStyle(.secondary)
             DisclosureGroup("Выбрать показания на приборах") {
                 ForEach(DriveSignal.allCases.filter { ![.coolant, .rpm, .ecuVoltage, .adapterVoltage].contains($0) }) { signal in
                     Toggle(signal.title, isOn: Binding(get: { drive.visibleSignals.contains(signal) }, set: { enabled in

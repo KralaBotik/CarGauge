@@ -327,6 +327,9 @@ private struct DTCFindingSheet: View {
     private func historyTitle(_ kind: String) -> String {
         switch kind {
         case "first_seen": "Первый ответ"
+        case "anonymous_seen": "Код в новом ответе, блок не установлен"
+        case "legacy_unattributed_absence": "Прежнее отсутствие кода · блок не подтверждён"
+        case "legacy_unattributed_reappearance": "Прежний повтор · блок не подтверждён"
         case "reappeared": "Код снова получен"
         case "not_reported": "В ответе отсутствует"
         default: "Получен"

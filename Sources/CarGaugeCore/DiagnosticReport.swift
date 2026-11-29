@@ -157,7 +157,7 @@ public struct DiagnosticMeasurement: Codable, Sendable, Equatable {
 
 public struct DiagnosticExchange: Codable, Sendable, Equatable {
     public enum Outcome: String, Codable, Sendable {
-        case received, noData, unsupported, negative, malformed, timeout, transportError, cancelled
+        case received, noData, unsupported, negative, malformed, timeout, transportError, cancelled, notChecked, notApplicable
 
         public var title: String {
             switch self {
@@ -169,6 +169,8 @@ public struct DiagnosticExchange: Codable, Sendable, Equatable {
             case .timeout: "Тайм-аут"
             case .transportError: "Ошибка связи или адаптера"
             case .cancelled: "Запрос прерван"
+            case .notChecked: "Чтение не выполнено"
+            case .notApplicable: "Неприменимо к протоколу"
             }
         }
     }
@@ -184,7 +186,7 @@ public struct DiagnosticExchange: Codable, Sendable, Equatable {
 
 public struct DiagnosticReport: Codable, Sendable {
     public enum State: String, Codable, Sendable {
-        case running, completed, interrupted
+        case running, completed, partial, interrupted
     }
 
     public struct CodeGroup: Codable, Sendable {

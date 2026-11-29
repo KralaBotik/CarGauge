@@ -60,6 +60,14 @@ struct GaugeDiagnosticsView: View {
                         .accessibilityIdentifier("coolant-pid")
                     LabeledContent("Обороты", value: "PID 010C")
                     LabeledContent("Напряжение", value: voltageSource)
+                    if model.drive.discoveryDegraded {
+                        Text("Получены не все страницы поддержки. Чтение повторяется ограниченное число раз.")
+                            .font(.footnote).foregroundStyle(palette.warning)
+                    }
+                    if !model.drive.degradedSignals.isEmpty {
+                        diagnosticField("Пропущены сроки опроса", model.drive.degradedSignals
+                            .sorted { $0.rawValue < $1.rawValue }.map(\.title).joined(separator: " · "))
+                    }
                     diagnosticField("Маски поддержки PID", model.pidSupportSummary)
                         .accessibilityIdentifier("pid-support-summary")
                 }

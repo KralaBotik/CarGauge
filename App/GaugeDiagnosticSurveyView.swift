@@ -179,6 +179,7 @@ struct GaugeDiagnosticSurveyView: View {
         case .running: "Чтение данных…"
         case .interrupted: "Обследование прервано"
         case .completed: "Обследование завершено"
+        case .partial: "Обследование неполное"
         }
     }
 

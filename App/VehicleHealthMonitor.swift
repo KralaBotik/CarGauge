@@ -29,6 +29,7 @@ import UserNotifications
     private var saveDeferredUntil = 0.0
     private var deferredSave: Task<Void, Never>?
     private var pending: [MonitoringEvent] = []
+    private var lostJournalEvents = false
     private var activeOwner: UUID?
     private var scan: (UUID, DiagnosticReport, Double)?
     private var freshZero: Double?
@@ -43,7 +44,7 @@ import UserNotifications
         do {
             let checkpoint = try await archive.monitoringCheckpoint()
             let reference = try await archive.voltageReference()
-            engine = MonitoringEngine(rules: rules, checkpoint: checkpoint)
+            if let checkpoint { engine.restore(checkpoint) }
             voltageReference = reference
             ready = true
             refreshCheckpointState()
@@ -62,7 +63,7 @@ import UserNotifications
         update = nil
     }
 
-    func interrupt(owner: UUID) async {
+    func interrupt(owner: UUID) {
         guard activeOwner == owner else { return }
         activeOwner = nil
         freshZero = nil
@@ -70,7 +71,7 @@ import UserNotifications
         scan = nil
         engine.interrupt()
         update = nil
-        if ready { await persist(at: DriveClock.now, force: true) }
+        Task { await persist(at: DriveClock.now, force: true) }
     }
 
     func enabled(_ rule: MonitoringRule) -> Bool { enabledOverrides[rule.id] ?? rule.enabledByDefault }
@@ -104,10 +105,8 @@ import UserNotifications
     }
 
     func evaluate(owner: UUID, readings: [DriveSignal: DriveReading], telemetry: TripFrame,
-                  tripID: Int64?, thresholds: ThermalThresholds) async {
+                  tripID: Int64?, thresholds: ThermalThresholds) {
         guard activeOwner == owner else { return }
-        await prepare()
-        guard ready, activeOwner == owner else { return }
         let now = telemetry.monotonic
         let freshRPM = readings[.rpm].flatMap { $0.isFresh(at: now, within: 3) ? $0 : nil }
         let explicitStart: Bool
@@ -125,20 +124,45 @@ import UserNotifications
         }
         let freshScan = scan.flatMap { $0.0 == owner && now - $0.2 <= 20 * 60 ? $0.1 : nil }
         let codes = Set(freshScan?.codes.flatMap { $0.replyGroups.flatMap { $0 } } ?? [])
-        let positive = Set(freshScan?.codes.filter { $0.replyGroups.count == 1 }.map(\.status) ?? [])
-        let knownCoverage = freshScan?.state == .completed && positive.contains(.stored) && positive.contains(.pending)
         let frame = MonitoringFrame(timestamp: telemetry.timestamp, monotonic: now, readings: readings, tripID: tripID,
                                     engineStartObserved: explicitStart, activeDTCs: codes,
                                     fuelLitresPer100km: telemetry.fuel?.litresPer100km(speed: telemetry.speed),
-                                    thermalThresholds: thresholds, dtcCoverageKnown: knownCoverage,
+                                    thermalThresholds: thresholds, dtcCoverageKnown: false,
                                     adapterVoltageOffset: voltageReference?.offset)
         let state = engine.evaluate(frame)
         update = state
-        if !state.events.isEmpty {
-            pending += state.events
+        publish(state.events, at: now)
+    }
+
+    func observeCoolant(owner: UUID, reading: DriveReading, thresholds: ThermalThresholds) {
+        guard activeOwner == owner else { return }
+        let time = DriveClock.now
+        let frame = MonitoringFrame(timestamp: reading.timestamp, monotonic: time,
+                                    readings: [.coolant: reading], thermalThresholds: thresholds)
+        publish(engine.observeCoolant(frame), at: time)
+    }
+
+    private func publish(_ events: [MonitoringEvent], at time: Double) {
+        if !events.isEmpty {
+            let accepted = events.prefix(max(0, 256 - pending.count))
+            pending.append(contentsOf: accepted)
+            if accepted.count != events.count {
+                lostJournalEvents = true
+                errorMessage = "Не все события удалось сохранить. Живые предупреждения продолжают работать."
+            }
             refreshCheckpointState()
+            if notifyDiagnostics {
+                for event in events where event.kind == .problem && event.shouldNotify
+                    && !event.ruleID.hasPrefix("coolant.") && (!criticalOnly || event.severity == .critical) {
+                    Task { await send(id: "health-rule-\(event.issueID.uuidString)",
+                                      title: rules.first { $0.id == event.ruleID }?.title ?? event.ruleID,
+                                      message: "Подтверждено условие правила. Подробности в CarGauge.") }
+                }
+            }
         }
-        await persist(at: now, force: !state.events.isEmpty)
+        if !saving && (!events.isEmpty || (lastSave.map { time - $0 >= 60 } ?? true)) {
+            Task { await persist(at: time, force: !events.isEmpty) }
+        }
     }
 
     func recordedScan(_ report: DiagnosticReport, owner: UUID?) async {
@@ -193,6 +217,12 @@ import UserNotifications
                 Task { await persist(at: DriveClock.now, force: true) }
             }
         }
+        if !ready { await prepare() }
+        guard ready else {
+            saveDeferredUntil = DriveClock.now + 5
+            if mayDefer { scheduleDeferredSave() }
+            return
+        }
         let batch = pending
         let checkpoint = engine.checkpoint
         do {
@@ -200,21 +230,24 @@ import UserNotifications
             let ids = Set(batch.map(\.id))
             pending.removeAll { ids.contains($0.id) }
             lastSave = now
-            errorMessage = nil
-            if notifyDiagnostics {
-                for event in batch where event.kind == .problem && event.shouldNotify
-                    && event.ruleID != "coolant.critical" && event.ruleID != "coolant.warning"
-                    && (!criticalOnly || event.severity == .critical) {
-                    await post(id: "health-rule-\(event.issueID.uuidString)",
-                        title: rules.first { $0.id == event.ruleID }?.title ?? event.ruleID,
-                        message: "Подтверждено условие правила. Подробности в CarGauge.")
-                }
-            }
+            if !lostJournalEvents { errorMessage = nil }
         } catch {
             errorMessage = error.localizedDescription
             saveDeferredUntil = DriveClock.now + 5
             if force && mayDefer { scheduleDeferredSave() }
         }
+    }
+
+    private func send(id: String, title: String, message: String) async {
+        let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = message
+        content.sound = .default
+        do { try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) }
+        catch { errorMessage = error.localizedDescription }
     }
 
     private func post(id: String, title: String, message: String) async {

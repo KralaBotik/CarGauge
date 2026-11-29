@@ -93,6 +93,35 @@ public struct MonitoringEngine: Sendable {
         closedLoopSince = nil
     }
 
+    /// Import durable state without rolling back observations made while storage
+    /// was opening or unavailable. Timing remains tied to the live session.
+    public mutating func restore(_ saved: MonitoringCheckpoint) {
+        guard saved.schemaVersion == 1 else { return }
+        for issue in saved.openIssues where issue.kind == .problem {
+            let key = "\(issue.ruleID)@\(issue.ruleVersion)"
+            if open[key] == nil { open[key] = issue }
+        }
+        enabledOverrides.merge(saved.enabledOverrides) { live, _ in live }
+        notices.merge(saved.notices) { live, stored in live.occurredAt >= stored.occurredAt ? live : stored }
+        baseline = saved.baseline
+    }
+
+    /// Critical temperature is evaluated as soon as 0105 arrives. A later
+    /// telemetry frame still evaluates the rest of the rules with full context.
+    public mutating func observeCoolant(_ frame: MonitoringFrame) -> [MonitoringEvent] {
+        guard frame.monotonic.isFinite,
+              frame.readings[.coolant]?.isFresh(at: frame.monotonic, within: 5) == true else { return [] }
+        let evaluator = MonitoringEvaluation(frame: frame, regime: classify(frame), context: run,
+                                             baseline: baseline, bucket: nil, history: history,
+                                             regimeSince: regimeSince ?? frame.monotonic, closedLoopSince: closedLoopSince)
+        var events: [MonitoringEvent] = []
+        for rule in rules where rule.id == "coolant.critical" || rule.id == "coolant.warning" {
+            let (_, event) = evaluate(rule: rule, using: evaluator)
+            if let event { events.append(event) }
+        }
+        return events
+    }
+
     public mutating func evaluate(_ frame: MonitoringFrame) -> MonitoringUpdate {
         guard frame.monotonic.isFinite,
               frame.timestamp.timeIntervalSinceReferenceDate.isFinite else {
@@ -291,9 +320,22 @@ public struct MonitoringEngine: Sendable {
         }
         if run == nil {
             let nearStart = current(.runTime, at: frame, age: 15).map { (0...15).contains($0) } ?? false
-            run = MonitoringRunContext(observedSince: frame.monotonic, witnessed: frame.engineStartObserved && nearStart,
+            run = MonitoringRunContext(observedSince: frame.monotonic,
+                                       witnessed: frame.engineStartObserved && nearStart,
+                                       startTransitionObserved: frame.engineStartObserved,
                                        initialCoolant: current(.coolant, at: frame, age: 5),
                                        initialAmbient: current(.ambient, at: frame, age: 75))
+        } else if let context = run, context.startTransitionObserved,
+                  frame.monotonic - context.observedSince <= 15 {
+            if let sample = frame.readings[.runTime], sample.monotonic >= context.observedSince,
+               sample.isFresh(at: frame.monotonic, within: 5), let seconds = sample.value,
+               (0...15).contains(seconds), abs(seconds - (sample.monotonic - context.observedSince)) <= 5 {
+                run?.witnessed = true
+            }
+            if context.initialAmbient == nil,
+               let ambient = current(.ambient, at: frame, age: 15) {
+                run?.initialAmbient = ambient
+            }
         }
         if let coolant = current(.coolant, at: frame, age: 5),
            coolant >= Double(frame.thermalThresholds.operating) {

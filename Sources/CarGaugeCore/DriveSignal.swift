@@ -106,6 +106,17 @@ public enum DriveSignal: UInt8, CaseIterable, Codable, Sendable, Identifiable {
         }
     }
 
+    public var pollDeadline: Double {
+        switch self {
+        case .coolant: 5
+        case .rpm, .map, .speed: 3
+        case .fuelStatus: 5
+        case .intake: 25
+        case .runTime, .commandedLambda: 12
+        default: displayLifetime
+        }
+    }
+
     static let extra = allCases.filter { ![.coolant, .rpm, .ecuVoltage, .adapterVoltage].contains($0) }
 }
 
@@ -114,6 +125,8 @@ public struct DriveReading: Codable, Equatable, Sendable {
     public let signal: DriveSignal
     public let value: Double?
     public let bytes: [UInt8]
+    public var requestedAt: Date? = nil
+    public var protocolID: String? = nil
     public let timestamp: Date
     public let monotonic: Double
     public let quality: Quality
@@ -145,6 +158,10 @@ public struct VehiclePollPlan: Sendable {
     public static let referenceMasks: [UInt8: UInt32] = [0x00: 0xBE3EB813, 0x20: 0x80058011, 0x40: 0xBC000000]
     public private(set) var masks: [UInt8: UInt32] = [:]
     private var last: [DriveSignal: Double] = [:]
+    private var eligibleSince: [DriveSignal: Double] = [:]
+    private var costs: [DriveSignal: Double] = [:]
+    public private(set) var overdue: Set<DriveSignal> = []
+    public private(set) var deferredByBudget: Set<DriveSignal> = []
 
     public init() {}
 
@@ -168,40 +185,62 @@ public struct VehiclePollPlan: Sendable {
 
     public mutating func record(page: OBDSupportPage, bits: UInt32) { masks[page.base] = bits }
 
-    public mutating func next(at now: Double, background: Bool) -> [DriveSignal] {
-        let priority: [DriveSignal] = [.speed, .map, .fuelStatus, .intake, .runTime, .commandedLambda]
-        let urgent = Array(priority.prefix(2)).filter { supports($0) && isDue($0, at: now, background: background) }
-        let regular = DriveSignal.extra.filter { signal in
-            supports(signal) && !priority.prefix(2).contains(signal)
-                && (!background || priority.contains(signal))
-                && isDue(signal, at: now, background: background)
+    /// Selects a small turn on the serial wire. Due channels gain urgency as
+    /// they wait, even if they have never been sampled.
+    public mutating func next(at now: Double, background: Bool,
+                              excluding: Set<DriveSignal> = [], timeBudget: Double = .infinity) -> [DriveSignal] {
+        let permitted = DriveSignal.extra.filter { signal in
+            supports(signal) && (!background || [.speed, .map, .intake, .fuelStatus, .runTime, .commandedLambda].contains(signal))
         }
-        // Reserve one non-critical slot so slow channels eventually get serviced.
-        let extra = regular.max { lhs, rhs in
-            waitScore(lhs, at: now, priority: priority) < waitScore(rhs, at: now, priority: priority)
+        for signal in permitted where eligibleSince[signal] == nil { eligibleSince[signal] = now }
+        let due = permitted.filter { signal in
+            !excluding.contains(signal) && (last[signal].map { now - $0 >= signal.cadence } ?? true)
         }
-        let requests = urgent + (extra.map { [$0] } ?? [])
-        for signal in requests { last[signal] = now }
+        let ordered = due.sorted { a, b in
+            let priorityA = dispatchPriority(a, at: now)
+            let priorityB = dispatchPriority(b, at: now)
+            if priorityA != priorityB { return priorityA > priorityB }
+            let left = dueDate(a)
+            let right = dueDate(b)
+            return left == right ? a.rawValue < b.rawValue : left < right
+        }
+        var remaining = timeBudget
+        var requests: [DriveSignal] = []
+        for signal in ordered where requests.count < 3 {
+            let cost = costs[signal] ?? 0.20
+            guard cost <= remaining else { continue }
+            remaining -= cost
+            requests.append(signal)
+            last[signal] = now
+        }
+        deferredByBudget = Set(due).subtracting(requests)
+        overdue = Set(permitted.filter { signal in
+            let observed = last[signal] ?? eligibleSince[signal] ?? now
+            return now - observed >= signal.pollDeadline || excluding.contains(signal)
+        })
         return requests
     }
 
-    private func isDue(_ signal: DriveSignal, at now: Double, background: Bool) -> Bool {
-        guard let time = last[signal] else { return true }
-        let factor = background && signal != .fuelStatus && signal != .intake ? 2.0 : 1.0
-        return now - time >= signal.cadence * factor
+    public mutating func observedCost(_ seconds: Double, for signal: DriveSignal) {
+        guard seconds.isFinite, seconds > 0 else { return }
+        let bounded = min(seconds, 2)
+        costs[signal] = costs[signal].map { 0.7 * $0 + 0.3 * bounded } ?? bounded
     }
 
-    private func waitScore(_ signal: DriveSignal, at now: Double, priority: [DriveSignal]) -> Double {
-        // Refresh the model gates before their expiry instead of sharing their deadline
-        // with equally overdue slow measurements. The command budget stays at three.
-        if isTargetProfile {
-            let age = last[signal].map { now - $0 } ?? .infinity
-            if signal == .intake && age >= 18 { return 30 }
-            if signal == .fuelStatus && age >= 2 { return 20 }
-        }
-        guard let time = last[signal] else { return priority.contains(signal) ? 8 : 3 }
-        return (now - time) / signal.cadence
+    private func dispatchPriority(_ signal: DriveSignal, at now: Double) -> Int {
+        if signal == .speed || signal == .map { return 4 }
+        let age = now - (last[signal] ?? eligibleSince[signal] ?? now)
+        if signal == .fuelStatus && (age >= 4 || last[signal] == nil) { return 3 }
+        if signal == .intake && (age >= 19 || last[signal] == nil) { return 2 }
+        if [.runTime, .commandedLambda].contains(signal) && age >= 13 { return 2 }
+        return 1
     }
+
+    private func dueDate(_ signal: DriveSignal) -> Double {
+        let origin = last[signal] ?? eligibleSince[signal] ?? 0
+        return origin + signal.pollDeadline - (costs[signal] ?? 0.20)
+    }
+
 }
 
 /// Time since this process first used the recorder. Values are never compared across launches.
@@ -226,4 +265,43 @@ public struct OptionalPollCooldown: Sendable {
     public mutating func timedOut(_ command: String, at time: Double) {
         deferred[command] = time + 60
     }
+}
+
+/// Page failures do not imply unsupported PIDs. A bounded per-page delay
+/// survives a transport rebuild made necessary by a timed-out query.
+public struct VehicleSupportDiscovery: Sendable {
+    private struct Failure: Sendable {
+        var attempts = 0
+        var nextAttempt = 0.0
+    }
+    private var failures: [OBDSupportPage: Failure] = [:]
+    public private(set) var page: OBDSupportPage? = .pids01To20
+    public init() {}
+
+    public mutating func resetLink() { page = .pids01To20 }
+
+    public func due(at time: Double) -> OBDSupportPage? {
+        guard let page else { return nil }
+        let failure = failures[page] ?? Failure()
+        return failure.attempts < 3 && time >= failure.nextAttempt ? page : nil
+    }
+
+    public mutating func failed(_ page: OBDSupportPage, at time: Double) {
+        var failure = failures[page] ?? Failure()
+        failure.attempts += 1
+        failure.nextAttempt = time + Double(failure.attempts * 3)
+        failures[page] = failure
+    }
+
+    public mutating func completed(_ page: OBDSupportPage, hasMore: Bool) {
+        failures[page] = nil
+        guard hasMore else { self.page = nil; return }
+        self.page = switch page {
+        case .pids01To20: .pids21To40
+        case .pids21To40: .pids41To60
+        case .pids41To60: nil
+        }
+    }
+
+    public var isDegraded: Bool { page.map { (failures[$0]?.attempts ?? 0) > 0 } ?? false }
 }

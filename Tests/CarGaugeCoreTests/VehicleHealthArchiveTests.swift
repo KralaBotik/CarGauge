@@ -32,13 +32,16 @@ private func survey(at second: Double, stored: [[String]]? = nil,
     try await archive.saveDiagnostic(survey(at: 50, stored: [[]]))
     #expect(try await archive.dtcFindings().first { $0.status == .stored }?.notReportedAt == nil)
     try await archive.saveDiagnostic(survey(at: 60, stored: [[]]))
-    #expect(try await archive.dtcFindings().first { $0.status == .stored }?.notReportedAt?.timeIntervalSince1970 == 60)
+    #expect(try await archive.dtcFindings().first { $0.status == .stored }?.notReportedAt == nil)
     try await archive.saveDiagnostic(survey(at: 55, stored: [["P0133"]]))
     #expect(try await archive.dtcFindings().first { $0.status == .stored }?.appearances == 1)
     try await archive.saveDiagnostic(survey(at: 70, stored: [["P0133"]]))
     let findings = try await archive.dtcFindings()
-    #expect(findings.first { $0.status == .stored }?.appearances == 2)
+    #expect(findings.first { $0.status == .stored }?.appearances == 1)
     #expect(findings.first { $0.status == .pending }?.appearances == 1)
+    let history = try await archive.dtcHistory()
+    #expect(history.filter { $0.kind == "anonymous_seen" }.count == 2)
+    #expect(history.allSatisfy { $0.kind != "not_reported" && $0.kind != "reappeared" })
 }
 
 @Test func migrationFromActualV1SchemaPreservesTripsReadingsAndCalibrationAndBacksUpWAL() async throws {

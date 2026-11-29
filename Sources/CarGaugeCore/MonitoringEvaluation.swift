@@ -2,9 +2,10 @@ import Foundation
 
 struct MonitoringRunContext {
     let observedSince: Double
-    let witnessed: Bool
+    var witnessed: Bool
+    let startTransitionObserved: Bool
     let initialCoolant: Double?
-    let initialAmbient: Double?
+    var initialAmbient: Double?
     var reachedOperating = false
 
     var witnessedColdStart: Bool? {

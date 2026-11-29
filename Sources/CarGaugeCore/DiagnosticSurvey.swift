@@ -73,7 +73,10 @@ enum DiagnosticRequest: Equatable, Sendable {
         // ISO 15031-5 only defines permanent DTC retrieval on ISO 15765-4.
         while case .codes(let status)? = remaining.first,
               report.transportProtocol == nil || (status == .permanent && report.transportProtocol?.usesCAN != true) {
-            remaining.removeFirst()
+            let request = remaining.removeFirst()
+            let unavailable = report.transportProtocol == nil
+            record(request, since: .now, clock: .now, outcome: unavailable ? .notChecked : .notApplicable,
+                   raw: nil, detail: unavailable ? "Протокол не подтверждён" : "Статус не предусмотрен этим протоколом")
         }
         guard !remaining.isEmpty else {
             complete()
@@ -127,7 +130,8 @@ enum DiagnosticRequest: Equatable, Sendable {
 
     private func complete() {
         guard report.state == .running else { return }
-        report.state = .completed
+        let available = Set(report.codes.map(\.status))
+        report.state = available.contains(.stored) && available.contains(.pending) ? .completed : .partial
         report.finishedAt = .now
     }
 

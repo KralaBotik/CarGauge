@@ -134,59 +134,39 @@ extension TelemetryArchive {
         let status = group.status.rawValue
         let scan = report.id.uuidString
         let time = report.startedAt.timeIntervalSince1970
-        var older: (Double, String)?
-        try db.query("SELECT last_valid_utc,framing FROM dtc_scope WHERE status=?", [.text(status)]) { row in
-            if let mode = DriveSQL.string(row, 1) { older = (sqlite3_column_double(row, 0), mode) }
-        }
-        guard older.map({ time >= $0.0 }) ?? true else { return }
         let codes = Set(group.replyGroups.flatMap { $0 })
-        let coverage = "\(framing)#\(group.replyGroups.count)"
-        var previous: [String: (absent: Bool, coverage: String)] = [:]
-        try db.query("SELECT code,absent_utc,last_scope FROM dtc_finding WHERE status=?", [.text(status)]) { row in
-            if let code = DriveSQL.string(row, 0), let scope = DriveSQL.string(row, 2) {
-                previous[code] = (DriveSQL.number(row, 1) != nil, scope)
-            }
-        }
-        let observedScope = report.state == .completed ? coverage : "partial"
+        let scope = "anonymous:" + framing
         for code in codes.sorted() {
-            let kind = previous[code].map { $0.absent ? "reappeared" : "seen" } ?? "first_seen"
+            // This table is a summary of anonymous observations for the UI.
+            // Individual reports stay separate, with their raw responder groups.
+            let new = try db.scalar("SELECT 1 FROM dtc_finding WHERE status=? AND code=?",
+                                    [.text(status), .text(code)]) == nil
             try db.run("""
                 INSERT INTO dtc_finding(status,code,first_utc,last_utc,appearances,last_trip,last_scope) VALUES(?,?,?,?,1,?,?)
                 ON CONFLICT(status,code) DO UPDATE SET
-                last_utc=excluded.last_utc,appearances=dtc_finding.appearances+(dtc_finding.absent_utc IS NOT NULL),
-                absent_utc=NULL,last_trip=excluded.last_trip,last_scope=excluded.last_scope
-                """, [.text(status), .text(code), .real(time), .real(time), trip, .text(observedScope)])
+                    first_utc=MIN(dtc_finding.first_utc,excluded.first_utc),
+                    last_trip=CASE WHEN excluded.last_utc >= dtc_finding.last_utc THEN excluded.last_trip ELSE dtc_finding.last_trip END,
+                    last_utc=MAX(dtc_finding.last_utc,excluded.last_utc)
+                """, [.text(status), .text(code), .real(time), .real(time), trip, .text(scope)])
             try db.run("INSERT INTO dtc_history(scan,status,code,kind) VALUES(?,?,?,?)",
-                       [.text(scan), .text(status), .text(code), .text(kind)])
+                       [.text(scan), .text(status), .text(code), .text(new ? "first_seen" : "anonymous_seen")])
         }
-        // Never interpret silence or an ambiguous collection of respondents as a recovery.
-        if group.replyGroups.count == 1, report.state == .completed, older?.1 == coverage {
-            for (code, finding) in previous where !finding.absent && finding.coverage == coverage && !codes.contains(code) {
-                try db.run("UPDATE dtc_finding SET absent_utc=? WHERE status=? AND code=?",
-                           [.real(time), .text(status), .text(code)])
-                try db.run("INSERT INTO dtc_history(scan,status,code,kind) VALUES(?,?,?,?)",
-                           [.text(scan), .text(status), .text(code), .text("not_reported")])
-            }
-        }
-        try db.run("""
-            INSERT INTO dtc_scope(status,last_valid_utc,framing) VALUES(?,?,?)
-            ON CONFLICT(status) DO UPDATE SET last_valid_utc=excluded.last_valid_utc,framing=excluded.framing
-            """, [.text(status), .real(time), .text(report.state == .completed ? coverage : "partial")])
+
     }
 
     public func dtcFindings() throws -> [DTCFinding] {
         var result: [DTCFinding] = []
         try database().query("""
             SELECT code,status,first_utc,last_utc,absent_utc,appearances,last_trip FROM dtc_finding
-            ORDER BY absent_utc IS NOT NULL,last_utc DESC,code,status
+            ORDER BY last_utc DESC,code,status
             """) { row in
             guard let code = DriveSQL.string(row, 0), let key = DriveSQL.string(row, 1),
                   let status = DiagnosticCodeStatus(rawValue: key) else { return }
             result.append(DTCFinding(code: code, status: status,
                 firstSeen: Date(timeIntervalSince1970: sqlite3_column_double(row, 2)),
                 lastSeen: Date(timeIntervalSince1970: sqlite3_column_double(row, 3)),
-                notReportedAt: DriveSQL.number(row, 4).map(Date.init(timeIntervalSince1970:)),
-                appearances: Int(sqlite3_column_int64(row, 5)),
+                notReportedAt: nil,
+                appearances: 1,
                 lastTrip: sqlite3_column_type(row, 6) == SQLITE_NULL ? nil : sqlite3_column_int64(row, 6)))
         }
         return result
@@ -203,10 +183,18 @@ extension TelemetryArchive {
                   let status = DiagnosticCodeStatus(rawValue: statusText), let code = DriveSQL.string(row, 3),
                   let kind = DriveSQL.string(row, 4) else { return }
             result.append(DTCHistoryEntry(scan: scan, timestamp: Date(timeIntervalSince1970: sqlite3_column_double(row, 1)),
-                status: status, code: code, kind: kind,
+                status: status, code: code, kind: Self.reportedHistoryKind(kind),
                 tripID: sqlite3_column_type(row, 5) == SQLITE_NULL ? nil : sqlite3_column_int64(row, 5)))
         }
         return result
+    }
+
+    private static func reportedHistoryKind(_ value: String) -> String {
+        switch value {
+        case "not_reported": "legacy_unattributed_absence"
+        case "reappeared": "legacy_unattributed_reappearance"
+        default: value
+        }
     }
 
     public func recordedSurvey(_ id: String) throws -> DiagnosticReport? {
@@ -215,6 +203,10 @@ extension TelemetryArchive {
             if let bytes = DriveSQL.data(row, 0) { survey = try JSONDecoder().decode(DiagnosticReport.self, from: bytes) }
         }
         return survey
+    }
+
+    public func lastManualSurvey() throws -> DiagnosticReport? {
+        try surveys(limit: 1, manualOnly: true).first
     }
 
     public func lastSurvey() throws -> DiagnosticReport? {

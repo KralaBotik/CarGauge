@@ -32,6 +32,10 @@ struct DashboardView: View {
                     } else {
                         VStack(spacing: GaugeSpacing.medium) {
                             TemperatureInstrument(value: coolant, thresholds: model.thresholds, alert: model.level)
+                            if model.coolantSourceAmbiguous {
+                                Text("Источник температуры неоднозначен")
+                                    .font(.caption).foregroundStyle(palette.warning)
+                            }
                             GaugeRule()
                             metrics(at: now)
                             if model.phase == .failed || model.phase == .stopped { retryButton }
