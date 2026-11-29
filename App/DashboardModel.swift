@@ -45,8 +45,9 @@ enum MeasurementPhase: Hashable {
     #endif
     @Published private(set) var diagnosticReport: DiagnosticReport?
     @Published private(set) var diagnosticStorageMessage: String?
-    private let diagnosticStore = DiagnosticLocalStore()
-    private var surveyMigration: Task<Void, Error>?
+    private let diagnosticStore = DiagnosticLocalStore(
+        directory: URL.applicationSupportDirectory.appending(path: "VehicleDiagnostics", directoryHint: .isDirectory))
+    private var backupRestoreInProgress = false
     private var lastSurveyCheckpoint: ContinuousClock.Instant?
     private var survey: DiagnosticSurvey?
     private var surveyOwner: UUID?
@@ -249,27 +250,23 @@ enum MeasurementPhase: Hashable {
         publishSurvey(survey)
     }
 
-    /// Joins the one-time migration so a new backup cannot omit a supported
-    /// manual report written by a previous installation.
     func ensurePersistedPreviousSurveys() async throws {
-        if let surveyMigration { return try await surveyMigration.value }
-        let archive = drive.archive
-        let store = diagnosticStore
-        let migration = Task {
-            var incompatibility = false
-            for url in try await store.legacyURLs() {
-                let report: DiagnosticReport
-                do { report = try await store.recover(url) }
-                catch { incompatibility = true; continue }
-                try await archive.saveDiagnostic(report)
-                try await store.markImported(report.id)
-            }
-            if incompatibility { throw DiagnosticLocalStore.StoreError.incompatible }
-        }
-        surveyMigration = migration
-        do { try await migration.value }
-        catch {
-            surveyMigration = nil
+        try await diagnosticStore.reconcile(into: drive.archive)
+    }
+
+    func createBackup(at destination: URL) async throws {
+        try await diagnosticStore.createBackup(in: drive.archive, at: destination,
+                                               preferences: .init(defaults: .standard))
+    }
+
+    func installBackup(_ backup: StagedVehicleBackup) async throws -> URL? {
+        guard !isRunning, !backupRestoreInProgress else { throw VehicleBackupError.activeSession }
+        backupRestoreInProgress = true
+        do {
+            try await ensurePersistedPreviousSurveys()
+            return try await drive.archive.installVehicleBackup(backup, retaining: .init(defaults: .standard))
+        } catch {
+            backupRestoreInProgress = false
             throw error
         }
     }
@@ -385,6 +382,7 @@ enum MeasurementPhase: Hashable {
     }
 
     func start(preservingHistory: Bool = false) {
+        guard !backupRestoreInProgress else { return }
         let previousLevel = level
         let previousMonitor = monitor
         let targetID = pendingAdapterID ?? adapterPreferences.preferredID

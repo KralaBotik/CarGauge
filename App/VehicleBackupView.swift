@@ -16,7 +16,7 @@ struct VehicleBackupView: View {
     @State private var confirmsRestore = false
     @State private var requiresRestart = false
     @State private var rollbackLink: URL?
-    @State private var retainedIssueCount = 0
+    @State private var recoveryIssues: [ArchiveRecoveryIssue] = []
 
     private var archive: TelemetryArchive { model.drive.archive }
 
@@ -53,7 +53,7 @@ struct VehicleBackupView: View {
             ExportShareController(url: lease.url, complete: finishSharing)
         }
         .task {
-            retainedIssueCount = (try? await archive.recoveryIssues().count) ?? 0
+            recoveryIssues = (try? await archive.recoveryIssues()) ?? []
         }
         .fileImporter(isPresented: $showsFiles, allowedContentTypes: [.data]) { result in
             Task { await choose(result) }
@@ -87,9 +87,20 @@ struct VehicleBackupView: View {
             GaugeSection(title: "Сохранить данные") {
                 Text("Создайте один файл и сохраните его вне CarGauge, чтобы перенести историю на другое устройство.")
                     .foregroundStyle(palette.muted)
-                if retainedIssueCount > 0 {
-                    Text("Архив сохранил старые записи для проверки: \(retainedIssueCount). Исходные данные входят в копию.")
+                if !recoveryIssues.isEmpty {
+                    Text("Записей, требующих проверки: \(recoveryIssues.count). Файлы в карантине входят в копию.")
                         .foregroundStyle(palette.warning)
+                    if recoveryIssues.contains(where: { $0.kind == "legacy_diagnostic_external" }) {
+                        Text("Слишком большие или нестандартные старые файлы остаются в исходном каталоге.")
+                            .foregroundStyle(palette.warning)
+                    }
+                    DisclosureGroup("Сохранённые исходники отчётов") {
+                        ForEach(recoveryIssues.filter { $0.kind == "legacy_diagnostic_quarantine" }) { issue in
+                            Button("Извлечь отчёт \(issue.reference.prefix(8))") {
+                                Task { await shareQuarantined(issue) }
+                            }
+                        }
+                    }
                 }
                 Button("Создать копию") { confirmsExport = true }
                     .buttonStyle(GaugeActionStyle())
@@ -128,8 +139,8 @@ struct VehicleBackupView: View {
             exportLease = nil
             let lease = try await TemporaryExportStore.shared.reserve(filename: "CarGauge-backup.cargauge")
             prepared = lease
-            try await model.ensurePersistedPreviousSurveys()
-            try await archive.exportVehicleBackup(at: lease.url, preferences: .init(defaults: .standard))
+            try await model.createBackup(at: lease.url)
+            recoveryIssues = try await archive.recoveryIssues()
             try await TemporaryExportStore.shared.protect(lease)
             exportLease = lease
         } catch {
@@ -143,17 +154,32 @@ struct VehicleBackupView: View {
         if await TemporaryExportStore.shared.beginSharing(exportLease) {
             sharing = exportLease
         } else {
-            finishSharing()
+            self.exportLease = nil
+            await TemporaryExportStore.shared.release(exportLease)
             errorMessage = "Временная копия истекла. Создайте новый файл."
         }
     }
 
     private func finishSharing() {
+        guard let lease = sharing else { return }
         sharing = nil
-        if let lease = exportLease {
-            exportLease = nil
-            Task { await TemporaryExportStore.shared.release(lease) }
-        }
+        if exportLease?.id == lease.id { exportLease = nil }
+        Task { await TemporaryExportStore.shared.release(lease) }
+    }
+
+    private func shareQuarantined(_ issue: ArchiveRecoveryIssue) async {
+        do {
+            guard let data = try await archive.quarantinedDiagnostic(reference: issue.reference) else { return }
+            let lease = try await TemporaryExportStore.shared.reserve(filename: "CarGauge-recovered-report.json")
+            do {
+                try await TemporaryExportStore.shared.write(data, to: lease)
+                if await TemporaryExportStore.shared.beginSharing(lease) { sharing = lease }
+                else { await TemporaryExportStore.shared.release(lease) }
+            } catch {
+                await TemporaryExportStore.shared.release(lease)
+                throw error
+            }
+        } catch { errorMessage = error.localizedDescription }
     }
 
     private func choose(_ result: Result<URL, Error>) async {
@@ -175,10 +201,7 @@ struct VehicleBackupView: View {
         errorMessage = nil
         defer { busy = false }
         do {
-            guard !model.isRunning else { throw VehicleBackupError.activeSession }
-            try await model.ensurePersistedPreviousSurveys()
-            guard !model.isRunning else { throw VehicleBackupError.activeSession }
-            rollbackLink = try await archive.installVehicleBackup(backup, retaining: .init(defaults: .standard))
+            rollbackLink = try await model.installBackup(backup)
             staged = nil
             requiresRestart = true
         } catch {

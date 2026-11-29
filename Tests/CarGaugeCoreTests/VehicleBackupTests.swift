@@ -207,3 +207,59 @@ private struct BackupFixture {
     let snapshot = try DriveSQL(url: destination, readOnly: true)
     #expect(try snapshot.scalar("SELECT COUNT(*) FROM fuel_calibration_audit") == 0)
 }
+
+@Test func backupIncludesHealthyAndQuarantinedLegacyReportsAfterRepeatedReconciliation() async throws {
+    let fixture = try BackupFixture()
+    defer { fixture.clean() }
+    let journalPath = fixture.file("diagnostics")
+    let store = DiagnosticLocalStore(directory: journalPath)
+    let archive = TelemetryArchive(url: fixture.file("history.sqlite3"))
+    let legacy = DiagnosticReport(startedAt: .init(timeIntervalSince1970: 100), firstObservedCoolantAt: nil,
+                                  adapterName: "iCar", adapterIdentification: nil, source: .vehicle,
+                                  stationaryConfirmedByUser: true)
+    try await store.save(legacy)
+    let id = UUID()
+    let bad = Data([0xFF, 0, 0xAF, 0x99])
+    try bad.write(to: journalPath.appending(path: id.uuidString + ".json"))
+    try await store.reconcile(into: archive)
+    try await store.reconcile(into: archive)
+    let export = fixture.file("report.cargauge")
+    let prefs = VehicleBackupPreferences(defaults: fixture.defaults)
+    let later = DiagnosticReport(startedAt: .init(timeIntervalSince1970: 200), firstObservedCoolantAt: nil,
+                                 adapterName: "iCar", adapterIdentification: nil, source: .vehicle,
+                                 stationaryConfirmedByUser: true)
+    try await store.save(later)
+    try await store.createBackup(in: archive, at: export, preferences: prefs)
+    let destination = fixture.file("new/History.sqlite3")
+    let fresh = TelemetryArchive(url: destination)
+    let staged = try await fresh.stageVehicleBackup(from: export)
+    _ = try await fresh.installVehicleBackup(staged, retaining: prefs)
+    let reopened = TelemetryArchive(url: destination)
+    #expect(try await reopened.recordedSurvey(legacy.id.uuidString)?.id == legacy.id)
+    #expect(try await reopened.recordedSurvey(later.id.uuidString)?.id == later.id)
+    let issues = try await reopened.recoveryIssues().filter { $0.reference.hasPrefix(id.uuidString + "/") }
+    let issue = try #require(issues.first)
+    #expect(issues.count == 1)
+    #expect(try await reopened.quarantinedDiagnostic(reference: issue.reference) == bad)
+    let db = try DriveSQL(url: destination, readOnly: true)
+    #expect(try db.scalar("SELECT COUNT(*) FROM diagnostic_receipt") == 2)
+}
+
+@Test func restoreBusinessLogicRejectsAnActiveRecordingEvenWithAValidStagedFile() async throws {
+    let fixture = try BackupFixture()
+    defer { fixture.clean() }
+    let archive = TelemetryArchive(url: fixture.file("live/history.sqlite3"))
+    let owner = UUID()
+    let trip = try #require(try await archive.record(owner: owner, frame: .init(timestamp: .now,
+        monotonic: 10, readings: [], rpm: 800, speed: 0, fuel: nil)))
+    let file = fixture.file("same-data.cargauge")
+    let prefs = VehicleBackupPreferences(defaults: fixture.defaults)
+    try await archive.exportVehicleBackup(at: file, preferences: prefs)
+    let staged = try await archive.stageVehicleBackup(from: file)
+    var rejected = false
+    do { _ = try await archive.installVehicleBackup(staged, retaining: prefs) }
+    catch VehicleBackupError.activeSession { rejected = true }
+    #expect(rejected)
+    #expect(try await archive.trip(id: trip)?.finishReason == nil)
+    #expect(FileManager.default.fileExists(atPath: staged.file.path))
+}

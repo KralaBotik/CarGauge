@@ -69,5 +69,7 @@ public struct VehicleBackupPreferences: Codable, Equatable, Sendable {
         defaults.set(verifiedAdapter, forKey: "verifiedOBDAdapter")
         defaults.set(legacyAdapter?.uuidString, forKey: "selectedBLEPeripheral")
         defaults.set(confirmedVehicleProfile?.rawValue, forKey: "confirmedVehicleProfileID")
+        // A confirmed live adapter/protocol belongs to the current installation.
+        defaults.removeObject(forKey: "confirmedVehicleConnection")
     }
 }

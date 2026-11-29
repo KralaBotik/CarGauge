@@ -17,6 +17,9 @@ extension TelemetryArchive {
                 record TEXT NOT NULL,id TEXT NOT NULL,name TEXT NOT NULL,
                 media_type TEXT NOT NULL,bytes BLOB NOT NULL,PRIMARY KEY(record,id)
             ) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS archive_diagnostic_quarantine (
+                reference TEXT PRIMARY KEY, bytes BLOB NOT NULL
+            ) WITHOUT ROWID;
             """)
         if try db.scalar("SELECT COUNT(*) FROM pragma_foreign_key_list('maintenance_attachment')") == 0 {
             try db.execute("""
@@ -66,5 +69,27 @@ extension TelemetryArchive {
             }
         }
         return issues
+    }
+
+    func quarantineDiagnostic(name: String, bytes: Data?) throws {
+        let db = try database()
+        let digest = bytes.map { BackupDigest.bytes($0).map { String(format: "%02x", $0) }.joined() }
+        let reference = digest.map { name + "/" + $0 } ?? name
+        try db.handlingUserWrite {
+            if let bytes {
+                try db.run("INSERT OR IGNORE INTO archive_diagnostic_quarantine(reference,bytes) VALUES(?,?)",
+                           [.text(reference), .blob(bytes)])
+            }
+            try db.run("INSERT OR IGNORE INTO archive_recovery_issue(kind,reference) VALUES(?,?)",
+                       [.text(bytes == nil ? "legacy_diagnostic_external" : "legacy_diagnostic_quarantine"), .text(reference)])
+        }
+    }
+
+    public func quarantinedDiagnostic(reference: String) throws -> Data? {
+        var payload: Data?
+        try database().query("""
+            SELECT bytes FROM archive_diagnostic_quarantine WHERE reference=? AND length(bytes)<=8388608
+            """, [.text(reference)]) { row in payload = DriveSQL.data(row, 0) }
+        return payload
     }
 }

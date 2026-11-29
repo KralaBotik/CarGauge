@@ -25,6 +25,8 @@ public actor TelemetryArchive {
     private var active: Active?
     private var pendingEnd: PendingEnd?
     private var restoreAwaitingRestart = false
+    private var stagingInProgress = false
+    private var stagedBackup: URL?
     // Reject older session tasks that resume after stop or replacement.
     private var endedOwners: [UUID] = []
 
@@ -115,10 +117,15 @@ public actor TelemetryArchive {
         try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
     }
 
-    public nonisolated func stageVehicleBackup(from source: URL) async throws -> StagedVehicleBackup {
+    public func stageVehicleBackup(from source: URL) async throws -> StagedVehicleBackup {
+        guard !stagingInProgress else { throw VehicleBackupError.activeSession }
+        guard stagedBackup == nil else { throw VehicleBackupError.unsafeDestination }
+        stagingInProgress = true
+        defer { stagingInProgress = false }
         let folder = url.deletingLastPathComponent()
         let worker = Task.detached(priority: .utility) {
             try VehicleBackupFile.protectedDirectory(folder)
+            VehicleBackupFile.removeOldStaging(in: folder)
             let staged = try VehicleBackupFile.stage(source: source, into: folder)
             do {
                 let archive = TelemetryArchive(url: staged.file)
@@ -131,7 +138,9 @@ public actor TelemetryArchive {
                 throw error
             }
         }
-        return try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+        let result = try await withTaskCancellationHandler { try await worker.value } onCancel: { worker.cancel() }
+        stagedBackup = result.file
+        return result
     }
 
     private func prepareIncomingBackup(_ preferences: VehicleBackupPreferences?) throws {
@@ -156,12 +165,15 @@ public actor TelemetryArchive {
             connection = nil
             let directory = folder.appending(path: "RestorePoints", directoryHint: .isDirectory)
             try VehicleBackupFile.protectedDirectory(directory)
+            try VehicleBackupFile.excludeFromSystemBackup(directory)
             let safePoint = directory.appending(path: "CarGauge-before-restore-\(UUID().uuidString).cargauge")
             try Self.writeBackup(from: url, at: safePoint, preferences: preferences)
+            VehicleBackupFile.retireOldRestorePoints(in: directory, newest: safePoint)
             rollback = safePoint
         }
         try Task.checkCancellation()
         try VehicleBackupDatabase.replace(url, with: backup.file)
+        stagedBackup = nil
         // SwiftUI owns cached stores and defaults. Require a fresh process before
         // resuming writes so old in-memory state cannot overwrite restored data.
         restoreAwaitingRestart = true
@@ -169,7 +181,10 @@ public actor TelemetryArchive {
     }
 
     public func discardStagedVehicleBackup(_ backup: StagedVehicleBackup) {
-        if ownsStagedFile(backup) { try? FileManager.default.removeItem(at: backup.file) }
+        if ownsStagedFile(backup) {
+            try? FileManager.default.removeItem(at: backup.file)
+            stagedBackup = nil
+        }
     }
 
     public nonisolated static func restorePendingPreferences(databaseAt file: URL, defaults: UserDefaults) throws {
@@ -177,7 +192,8 @@ public actor TelemetryArchive {
     }
 
     private func ownsStagedFile(_ backup: StagedVehicleBackup) -> Bool {
-        backup.file.deletingLastPathComponent().standardizedFileURL == url.deletingLastPathComponent().standardizedFileURL
+        stagedBackup == backup.file
+            && backup.file.deletingLastPathComponent().standardizedFileURL == url.deletingLastPathComponent().standardizedFileURL
             && backup.file.lastPathComponent.hasPrefix(".CarGauge-Restore-")
     }
 
@@ -335,7 +351,9 @@ public actor TelemetryArchive {
     }
 
     public func recentTrips(before id: Int64? = nil, limit: Int = 50) throws -> [RecordedTrip] {
-        try trips(condition: "t.id < ?", bindings: [.integer(id ?? Int64.max), .integer(Int64(max(1, min(limit, 100))))])
+        let count = DriveSQL.Value.integer(Int64(max(1, min(limit, 100))))
+        if let id { return try trips(condition: "t.id < ?", bindings: [.integer(id), count]) }
+        return try trips(condition: "1", bindings: [count])
     }
 
     public func trip(id: Int64) throws -> RecordedTrip? {
@@ -573,16 +591,16 @@ public actor TelemetryArchive {
               OR (started_utc<? AND last_utc>?)
             """, [.time(start), .time(start), .time(end), .time(end)]) ?? 0
         guard crossing == 0 else { return try reject(.unobserved, as: "trip_crosses_fill_boundary") }
-        let first = try db.scalar("SELECT MIN(id) FROM trip WHERE started_utc>=? AND last_utc<=?",
+        let first = try db.integer("SELECT MIN(id) FROM trip WHERE started_utc>=? AND last_utc<=?",
                                   [.time(start), .time(end)])
-        let last = try db.scalar("SELECT MAX(id) FROM trip WHERE started_utc>=? AND last_utc<=?",
+        let last = try db.integer("SELECT MAX(id) FROM trip WHERE started_utc>=? AND last_utc<=?",
                                  [.time(start), .time(end)])
         guard let first, let last, first >= 1, first <= last else {
             return try reject(.coverage, as: "no_recorded_trips")
         }
         let rejected = try db.transaction {
             try Self.commitCalibration(db, start: start, end: end, officialKm: interval.distanceKm, litres: interval.litres,
-                afterTrip: Int64(first) - 1, throughTrip: Int64(last), sources: interval.participants)
+                afterTrip: first - 1, throughTrip: last, sources: interval.participants)
         }
         if let rejected { throw rejected }
         return try calibration()

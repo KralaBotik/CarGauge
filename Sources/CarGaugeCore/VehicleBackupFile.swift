@@ -163,6 +163,45 @@ enum VehicleBackupFile {
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true, attributes: attributes)
     }
 
+    static func excludeFromSystemBackup(_ url: URL) throws {
+        #if os(iOS)
+        var directory = url
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try directory.setResourceValues(values)
+        #endif
+    }
+
+    static func removeOldStaging(in directory: URL, now: Date = .now) {
+        let old = now.addingTimeInterval(-48 * 3600)
+        for entry in managedFiles(in: directory, prefix: ".CarGauge-Restore-",
+                                  suffixes: [".sqlite3", ".sqlite3-wal", ".sqlite3-shm"]) where entry.date < old {
+            try? FileManager.default.removeItem(at: entry.url)
+        }
+    }
+
+    static func retireOldRestorePoints(in directory: URL, newest: URL) {
+        let previous = managedFiles(in: directory, prefix: "CarGauge-before-restore-", suffixes: [".cargauge"])
+            .filter { $0.url.lastPathComponent != newest.lastPathComponent }
+            .sorted { $0.date > $1.date }
+        for entry in previous.dropFirst() { try? FileManager.default.removeItem(at: entry.url) }
+    }
+
+    private static func managedFiles(in directory: URL, prefix: String, suffixes: [String])
+        -> [(url: URL, date: Date)] {
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey]
+        let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys))) ?? []
+        return files.compactMap { url in
+            let name = url.lastPathComponent
+            guard name.hasPrefix(prefix), let suffix = suffixes.first(where: { name.hasSuffix($0) }),
+                  name.count == prefix.count + 36 + suffix.count,
+                  UUID(uuidString: String(name.dropFirst(prefix.count).dropLast(suffix.count))) != nil,
+                  let values = try? url.resourceValues(forKeys: keys), values.isRegularFile == true,
+                  values.isSymbolicLink == false, let date = values.contentModificationDate else { return nil }
+            return (url, date)
+        }
+    }
+
     static func protectLiveDatabase(at database: URL) throws {
         #if os(iOS)
         let files = FileManager.default
