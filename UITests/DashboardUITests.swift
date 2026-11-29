@@ -182,13 +182,14 @@ final class DashboardUITests: XCTestCase {
         search.typeText("ZZZ")
         XCTAssertTrue(app.descendants(matching: .any)["component-no-results"].firstMatch.waitForExistence(timeout: responseTimeout))
         snapshot(app, named: "48-Component-Search")
-        if !close.isHittable {
-            let cancelSearch = app.buttons.matching(NSPredicate(format: "label IN %@", ["Отмена", "Cancel"]))
+        if !close.exists {
+            // The native search replaces the toolbar with its own Close button on iOS 26.
+            let dismissSearch = app.buttons.matching(NSPredicate(format: "label IN %@", ["Закрыть", "Close", "Отмена", "Cancel"]))
                 .allElementsBoundByIndex.first(where: { $0.isHittable })
-            XCTAssertTrue(cancelSearch != nil)
-            cancelSearch?.tap()
+            guard let dismissSearch else { return XCTFail("The native search has no dismiss button") }
+            dismissSearch.tap()
         }
-        XCTAssertTrue(close.isHittable)
+        XCTAssertTrue(close.waitForExistence(timeout: responseTimeout))
         close.tap()
         for _ in 0..<3 where !component.isHittable { app.swipeDown() }
         component.tap()
