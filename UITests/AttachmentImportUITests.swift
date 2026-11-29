@@ -14,7 +14,7 @@ final class AttachmentImportUITests: XCTestCase {
         app.buttons["Масло и масляный фильтр"].firstMatch.tap()
 
         let attachments = app.buttons["Фото и чеки"].firstMatch
-        let importButton = app.buttons["maintenance-import-file"]
+        let importButton = app.buttons["Добавить файл"].firstMatch
         reveal(attachments, in: app)
         attachments.tap()
         reveal(importButton, in: app)
@@ -27,6 +27,10 @@ final class AttachmentImportUITests: XCTestCase {
         complete.tap()
         let photo = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Фото 1.jpg")).firstMatch
         XCTAssertTrue(photo.waitForExistence(timeout: 30))
+        let loaded = XCTAttachment(screenshot: app.screenshot())
+        loaded.name = "49-Attachment-Imported"
+        loaded.lifetime = .keepAlways
+        add(loaded)
         XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 15))
 
         reveal(importButton, in: app)
