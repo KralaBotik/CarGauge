@@ -34,6 +34,7 @@ import UserNotifications
     private var scan: (UUID, DiagnosticReport, Double)?
     private var freshZero: Double?
     private var hadRPM = false
+    private var lastFrame: MonitoringFrame?
 
     init(archive: TelemetryArchive) { self.archive = archive }
 
@@ -44,9 +45,14 @@ import UserNotifications
         do {
             let checkpoint = try await archive.monitoringCheckpoint()
             let reference = try await archive.voltageReference()
-            if let checkpoint { engine.restore(checkpoint) }
+            let reconciled = checkpoint.map { engine.restore($0) } ?? []
             voltageReference = reference
             ready = true
+            if let lastFrame {
+                let current = engine.evaluate(lastFrame)
+                update = current
+                publish(reconciled + current.events, at: DriveClock.now)
+            }
             refreshCheckpointState()
             errorMessage = nil
         } catch {
@@ -56,6 +62,7 @@ import UserNotifications
 
     func begin(owner: UUID) {
         activeOwner = owner
+        lastFrame = nil
         freshZero = nil
         hadRPM = false
         scan = nil
@@ -66,6 +73,7 @@ import UserNotifications
     func interrupt(owner: UUID) {
         guard activeOwner == owner else { return }
         activeOwner = nil
+        lastFrame = nil
         freshZero = nil
         hadRPM = false
         scan = nil
@@ -130,6 +138,7 @@ import UserNotifications
                                     thermalThresholds: thresholds, dtcCoverageKnown: false,
                                     adapterVoltageOffset: voltageReference?.offset)
         let state = engine.evaluate(frame)
+        lastFrame = frame
         update = state
         publish(state.events, at: now)
     }

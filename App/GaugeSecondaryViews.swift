@@ -58,6 +58,8 @@ struct GaugeDiagnosticsView: View {
                 GaugeSection(title: "Параметры OBD-II") {
                     LabeledContent("Температура ОЖ", value: "PID 0105")
                         .accessibilityIdentifier("coolant-pid")
+                    Text("Приборы показывают мгновенное состояние по свежему замеру. Журнал подтверждает проблемы и восстановление по своим выдержкам.")
+                        .font(.footnote).foregroundStyle(palette.muted)
                     LabeledContent("Обороты", value: "PID 010C")
                     LabeledContent("Напряжение", value: voltageSource)
                     if model.drive.discoveryDegraded {

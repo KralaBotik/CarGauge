@@ -175,6 +175,10 @@ struct MaintenanceView: View {
                 if portal.testData { SourceIndicator(source: .simulator) }
                 #endif
                 LabeledContent("Последний пробег", value: estimate(counters.odometerKm, unit: "км", certainty: counters.odometerCertainty))
+                if counters.odometerNeedsReview(at: .now) {
+                    Text("Показание устарело. Сверьте пробег по одометру.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 Button("Записать пробег") { editor = .odometer(nil) }
                     .buttonStyle(GaugeActionStyle())
                     .accessibilityIdentifier("maintenance-add-odometer")

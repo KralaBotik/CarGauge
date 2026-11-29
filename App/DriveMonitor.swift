@@ -129,6 +129,7 @@ import Foundation
 
     func didConnect(owner: UUID, at date: Date, adapterID: UUID?) {
         liveOwner = owner
+        let sameSource = cooldownOwner == owner && self.adapterID == adapterID
         self.adapterID = adapterID
         connectionProfile = nil
         health.begin(owner: owner)
@@ -139,7 +140,8 @@ import Foundation
         }
         plan = VehiclePollPlan()
         fuelModel = FuelModelSession()
-        startTracker = EngineStartTracker()
+        if sameSource { startTracker.interruptLink() }
+        else { startTracker = EngineStartTracker() }
         discovery.resetLink()
         discoveryDegraded = false
         degradedSignals = []

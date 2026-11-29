@@ -223,6 +223,16 @@ public struct EngineStartTracker: Sendable {
 
     public init() {}
 
+    /// Across a gap the previous counter is usable only as a comparison,
+    /// never as a dated estimate or a continuous observation.
+    public mutating func interruptLink() {
+        evidence = EngineStartEvidence()
+        previousZero = nil
+        pendingRestart = false
+        estimate = nil
+        boundary = nil
+    }
+
     /// Returns true after another observation corroborates a low counter after a fall.
     public mutating func update(runtime: DriveReading?, rpm: DriveReading?, at now: Double) -> Bool {
         boundary = nil

@@ -250,9 +250,11 @@ public actor TelemetryArchive {
                                    [.integer(active.id), .time(active.previous.timestamp), .time(frame.timestamp), .text("coverage")])
                     }
                     try db.run("""
-                        UPDATE trip SET last_utc=?, engine_start_utc=COALESCE(engine_start_utc,?),
+                        UPDATE trip SET last_utc=CASE WHEN ? THEN MAX(last_utc,?) ELSE last_utc END,
+                            engine_start_utc=CASE WHEN ? THEN COALESCE(engine_start_utc,?) ELSE engine_start_utc END,
                             finish=CASE WHEN ? THEN 'engine_stopped' ELSE finish END WHERE id=?
-                        """, [.time(frame.timestamp), .time(frame.estimatedEngineStart), .integer(stopped ? 1 : 0), .integer(active.id)])
+                        """, [.integer(calendarTrusted ? 1 : 0), .time(frame.timestamp), .integer(calendarTrusted ? 1 : 0),
+                              .time(frame.estimatedEngineStart), .integer(stopped ? 1 : 0), .integer(active.id)])
                 }
             } catch {
                 self.active?.writeGap = true

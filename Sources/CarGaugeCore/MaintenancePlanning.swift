@@ -7,16 +7,24 @@ public struct MaintenanceCounters: Sendable {
     public var engineHoursCertainty: MaintenanceCertainty
     public var estimatedOdometerKm: Double?
     public var observedEngineHours: Double?
+    public var odometerDate: Date?
 
     public init(odometerKm: Double? = nil, engineHours: Double? = nil,
                 odometerCertainty: MaintenanceCertainty = .exact, engineHoursCertainty: MaintenanceCertainty = .exact,
-                estimatedOdometerKm: Double? = nil, observedEngineHours: Double? = nil) {
+                estimatedOdometerKm: Double? = nil, observedEngineHours: Double? = nil, odometerDate: Date? = nil) {
         self.odometerKm = odometerKm
         self.engineHours = engineHours
         self.odometerCertainty = odometerKm == nil ? .unknown : odometerCertainty
         self.engineHoursCertainty = engineHours == nil ? .unknown : engineHoursCertainty
         self.estimatedOdometerKm = estimatedOdometerKm
         self.observedEngineHours = observedEngineHours
+        self.odometerDate = odometerDate
+    }
+
+    /// Prompt for a current reading after a month without a manual confirmation.
+    /// This is a data freshness rule and does not predict actual distance.
+    public func odometerNeedsReview(at now: Date) -> Bool {
+        odometerDate.map { now < $0 || now.timeIntervalSince($0) > 30 * 86_400 } ?? false
     }
 }
 
@@ -35,7 +43,8 @@ extension MaintenanceLedger {
                                    odometerCertainty: latest?.odometer.certainty ?? .unknown,
                                    engineHoursCertainty: latest?.engineHours.certainty ?? .unknown,
                                    estimatedOdometerKm: estimate,
-                                   observedEngineHours: observed.engineHours.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil })
+                                   observedEngineHours: observed.engineHours.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil },
+                                   odometerDate: latest?.date)
     }
 }
 
@@ -163,6 +172,9 @@ public enum MaintenanceDueEvaluator {
                 value >= (anchor?.odometer.value ?? .infinity) ? limit - value : nil
             }
             if let remainder, remainder > 0, let estimate = current.estimatedOdometerKm, estimate >= limit {
+                return .verifyOdometer
+            }
+            if let remainder, remainder > 0, current.odometerNeedsReview(at: now) {
                 return .verifyOdometer
             }
             return severity(remainder, lead: settings.leadKm,
