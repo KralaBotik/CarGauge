@@ -115,7 +115,7 @@ struct DriveHistorySection: View {
                         Text("За записанный период ≈ " + driveValue(litres, unit: "л")).font(.caption)
                     }
                     if let cost = tripCost(trip) {
-                        Text("Оценка по записи ≈ " + cost.formatted(.currency(code: "RUB"))).font(.caption)
+                        Text("Стоимость записанного топлива ≈ " + cost.formatted(.currency(code: "RUB"))).font(.caption)
                     }
                 }
                 Spacer()

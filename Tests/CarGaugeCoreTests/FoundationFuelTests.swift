@@ -39,14 +39,21 @@ private func density(_ rate: Double, sample: Double, expiry: Double, calibration
         .map: measured(.map, 88, 10), .rpm: measured(.rpm, 2400, 10),
         .intake: measured(.intake, 32, 10), .fuelStatus: measured(.fuelStatus, 2, 10, bytes: [2, 0]),
         .commandedLambda: measured(.commandedLambda, 1, 10),
+        .speed: measured(.speed, 52, 10),
     ]
     var inputs = old
     inputs[.rpm] = measured(.rpm, 850, 11.25)
     #expect(SpeedDensity.evaluate(readings: inputs, at: 11.3, targetProfile: true, previousReadings: old)
         .reason == .fuelInputsTransition)
     inputs[.map] = measured(.map, 28, 11.4)
+    inputs[.speed] = measured(.speed, 14, 12.1)
+    let speedAfterTransition = SpeedDensity.evaluate(readings: inputs, at: 12.15, targetProfile: true,
+                                                      previousReadings: old)
+    #expect(speedAfterTransition.rate != nil)
+    #expect(speedAfterTransition.coherentSpeed == nil)
+    inputs[.speed] = measured(.speed, 14, 11.5)
     #expect(SpeedDensity.evaluate(readings: inputs, at: 11.5, targetProfile: true, previousReadings: old)
-        .rate != nil)
+        .coherentSpeed != nil)
 
     inputs[.commandedLambda] = measured(.commandedLambda, 0.85, 10)
     inputs[.map] = measured(.map, 28, 22.02)

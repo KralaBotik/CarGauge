@@ -130,10 +130,11 @@ public enum SpeedDensity {
         let effectiveSampleTime = max(rpm.monotonic, map.monotonic)
         let provenance = FuelRateProvenance(method: .speedDensity, version: modelVersion,
                                             sampledAt: effectiveSampleTime, useOfCommandedLambda: shouldUseLambda)
-        let speed = readings[.speed].flatMap { sample in
-            sample.isFresh(at: now, within: 3)
-                && abs(sample.monotonic - rpm.monotonic) <= loadSkew
-                && abs(sample.monotonic - map.monotonic) <= loadSkew ? sample : nil
+        let speed = readings[.speed].flatMap { sample -> DriveReading? in
+            let skew = max(abs(sample.monotonic - rpm.monotonic), abs(sample.monotonic - map.monotonic))
+            let maximumSkew = changed(sample, from: previousReadings?[.speed]) ? transientSkew : loadSkew
+            guard sample.isFresh(at: now, within: 3), skew <= maximumSkew else { return nil }
+            return sample
         }
         return .init(rate: FuelRate(litresPerHour: corrected, baseLitresPerHour: base, calibration: calibration,
                                      validUntil: expires, provenance: provenance),
