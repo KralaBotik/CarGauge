@@ -89,6 +89,14 @@ public actor TelemetryArchive {
             ) WITHOUT ROWID
             """)
         try db.execute("CREATE INDEX IF NOT EXISTS event_fuel_diagnostics ON event(id) WHERE kind='fuel_diagnostic'")
+        try db.execute("""
+            CREATE TABLE IF NOT EXISTS unassigned_reading_provenance(
+              owner TEXT NOT NULL,signal INTEGER NOT NULL,tick REAL NOT NULL,requested_utc REAL NOT NULL,
+              protocol_id TEXT,decoder_version INTEGER NOT NULL CHECK(decoder_version>0),
+              PRIMARY KEY(owner,signal,tick),FOREIGN KEY(owner,signal,tick)
+                REFERENCES unassigned_reading(owner,signal,tick) ON DELETE CASCADE
+            ) WITHOUT ROWID
+            """)
     }
 
     public func exportVehicleBackup(at destination: URL, preferences: VehicleBackupPreferences) async throws {
@@ -251,6 +259,15 @@ public actor TelemetryArchive {
                         """, [.text(owner.uuidString), .integer(Int64(sample.signal.rawValue)), .time(sample.timestamp),
                               .real(sample.monotonic), .optional(sample.value), .text(sample.quality.rawValue),
                               .text(sample.bytes.map { String(format: "%02X", $0) }.joined())])
+                    if let requestedAt = sample.requestedAt, requestedAt.timeIntervalSince1970.isFinite {
+                        try db.run("""
+                            INSERT INTO unassigned_reading_provenance(owner,signal,tick,requested_utc,protocol_id,decoder_version)
+                            VALUES(?,?,?,?,?,?) ON CONFLICT(owner,signal,tick) DO NOTHING
+                            """, [.text(owner.uuidString), .integer(Int64(sample.signal.rawValue)),
+                                  .real(sample.monotonic), .time(requestedAt),
+                                  sample.protocolID.map(DriveSQL.Value.text) ?? .null,
+                                  .integer(Int64(sample.vehicleObservation.decoderVersion))])
+                    }
                 }
             }
         }

@@ -25,10 +25,10 @@ import Foundation
     private var discovery = VehicleSupportDiscovery()
     @Published private(set) var degradedSignals: Set<DriveSignal> = []
     @Published private(set) var discoveryDegraded = false
-    @Published var confirmedVehicleProfile = UserDefaults.standard.string(forKey: "confirmedVehicleProfileID")
-        .flatMap(VehicleProfile.init(rawValue:)) {
-        didSet { UserDefaults.standard.set(confirmedVehicleProfile?.rawValue, forKey: "confirmedVehicleProfileID") }
-    }
+    @Published private(set) var connectionProfile: VehicleConnectionProfile?
+    @Published private var confirmedConnection = UserDefaults.standard.data(forKey: "confirmedVehicleConnection")
+        .flatMap { try? JSONDecoder().decode(VehicleConnectionProfile.self, from: $0) }
+    private var adapterID: UUID?
     private var writeQueue: [DriveWrite] = []
     private var historyWriter: Task<Void, Never>?
     private var lastCommittedTrip: (owner: UUID, id: Int64)?
@@ -103,8 +103,19 @@ import Foundation
     #endif
 
     var targetProfileConfirmed: Bool {
-        let profile = isFixture ? VehicleProfile.elantraHD2011G4FCManual : confirmedVehicleProfile
-        return profile?.acceptsAdvertisedCapabilities(plan.masks) == true
+        isFixture ? plan.isTargetProfile : confirmedVehicleProfile != nil
+    }
+
+    var confirmedVehicleProfile: VehicleProfile? {
+        guard let connectionProfile, confirmedConnection == connectionProfile else { return nil }
+        return connectionProfile.profile
+    }
+
+    func confirmVehicleProfile(_ confirmed: Bool) {
+        guard !confirmed || connectionProfile != nil else { return }
+        confirmedConnection = confirmed ? connectionProfile : nil
+        let stored = confirmedConnection.flatMap { try? JSONEncoder().encode($0) }
+        UserDefaults.standard.set(stored, forKey: "confirmedVehicleConnection")
     }
 
     var masks: [OBDSupportPage: String] {
@@ -115,8 +126,10 @@ import Foundation
         return result
     }
 
-    func didConnect(owner: UUID, at date: Date) {
+    func didConnect(owner: UUID, at date: Date, adapterID: UUID?) {
         liveOwner = owner
+        self.adapterID = adapterID
+        connectionProfile = nil
         health.begin(owner: owner)
         if cooldownOwner != owner {
             cooldown = OptionalPollCooldown()
@@ -184,6 +197,8 @@ import Foundation
 
         var linkFailure: Error?
         var optionalCommand: String?
+        var pending = Set<DriveSignal>()
+        var inFlight: (DriveSignal, Double)?
         do {
             if !background, let page = discovery.due(at: DriveClock.now),
                nextCoolantAt - DriveClock.now >= lastSupportCost {
@@ -210,18 +225,23 @@ import Foundation
             let suppressed = Set(DriveSignal.allCases.filter { !cooldown.allows($0.command, at: started) })
             let requests = plan.next(at: started, background: background, excluding: suppressed,
                                      timeBudget: max(0, nextCoolantAt - started))
-            degradedSignals = plan.overdue
+            pending = Set(requests)
             for signal in requests {
+                pending.remove(signal)
                 guard plan.expectedCost(for: signal) <= nextCoolantAt - DriveClock.now else {
                     plan.deferPlanned(signal)
                     continue
                 }
                 optionalCommand = signal.command
                 let requestTime = DriveClock.now
+                plan.started(signal, at: requestTime)
+                inFlight = (signal, requestTime)
                 let reading = try await client.readDriveSignal(signal)
                 guard liveOwner == owner else { return }
                 let elapsed = DriveClock.now - requestTime
                 plan.observedCost(elapsed, for: signal)
+                plan.completed(signal, at: reading.monotonic, received: reading.quality == .received)
+                inFlight = nil
                 otherWireCost = 0.7 * otherWireCost + 0.3 * Self.boundedCost(elapsed)
                 batch.append(reading)
                 updatedReadings[signal] = reading
@@ -236,6 +256,16 @@ import Foundation
         guard liveOwner == owner else { return }
 
         let now = DriveClock.now
+        if let (signal, started) = inFlight {
+            plan.observedCost(now - started, for: signal)
+            plan.completed(signal, at: now, received: false)
+        }
+        for signal in pending { plan.deferPlanned(signal) }
+        plan.refreshFreshness(at: now, background: background)
+        degradedSignals = plan.overdue
+        let linkProfile = VehicleConnectionProfile(profile: .elantraHD2011G4FCManual, adapterID: adapterID,
+                                                  protocolID: client.protocolID, masks: plan.masks)
+        if connectionProfile != linkProfile { connectionProfile = linkProfile }
         let rpm = batch.first { $0.signal == .rpm && $0.isFresh(at: now, within: 3) }
         let speed = batch.first { $0.signal == .speed && $0.quality == .received }
         let runtime = batch.first { $0.signal == .runTime }
@@ -423,6 +453,7 @@ import Foundation
             diagnostic = nil
         }
         liveOwner = nil
+        connectionProfile = nil
         readings = [:]
         fuel = nil
         let interrupted = automatic

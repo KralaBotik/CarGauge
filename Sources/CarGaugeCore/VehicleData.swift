@@ -38,6 +38,8 @@ public struct VehicleParameter: Codable, Equatable, Sendable, Identifiable {
     public let purpose: Purpose
     public let targetInterval: Double?
     public let maximumAge: Double?
+    public let presentationAge: Double?
+    public let fuelInputAge: Double?
     public let interpretationLimit: String
 }
 
@@ -86,7 +88,8 @@ public enum VehicleParameterRegistry {
     private static func unavailable(_ id: VehicleParameterID, _ title: String, _ unit: String) -> VehicleParameter {
         .init(id: id, title: title, meaning: title, unit: unit, module: nil, protocolFamily: nil,
               readCommand: nil, decoding: nil, decoderVersion: 1, validRange: nil, purpose: .inspection,
-              targetInterval: nil, maximumAge: nil, interpretationLimit: "Профиль чтения не подтверждён")
+              targetInterval: nil, maximumAge: nil, presentationAge: nil, fuelInputAge: nil,
+              interpretationLimit: "Профиль чтения не подтверждён")
     }
 
     public static func parameter(_ signal: DriveSignal) -> VehicleParameter {
@@ -115,7 +118,9 @@ public enum VehicleParameterRegistry {
             module: adapter ? "ELM327" : "OBD, ответчик не установлен",
             protocolFamily: adapter ? "ELM327 AT" : "SAE J1979 Mode 01", readCommand: wire,
             decoding: equation, decoderVersion: 1, validRange: range, purpose: signal.purpose,
-            targetInterval: signal.cadence, maximumAge: signal.pollDeadline,
+            targetInterval: signal.cadence, maximumAge: signal.pollDeadline, presentationAge: signal.displayLifetime,
+            fuelInputAge: [.rpm, .map, .intake, .fuelStatus, .commandedLambda, .speed].contains(signal)
+                ? signal.pollDeadline : nil,
             interpretationLimit: adapter ? "Оценка адаптера, не напряжение на клеммах" :
                 (signal == .runTime ? "Время текущего запуска, счётчик насыщается" : "Маска поддержки не удостоверяет ответчика"))
     }
@@ -126,6 +131,23 @@ public enum VehicleParameterRegistry {
             return advertised.map { $0 ? .advertised : .unconfirmed } ?? .notChecked
         }
         return sample.vehicleObservation.availability(at: now, maximumAge: signal.pollDeadline)
+    }
+}
+
+/// A match is compatibility evidence, never proof that this is the same car.
+public struct VehicleConnectionProfile: Codable, Equatable, Sendable {
+    public let profile: VehicleProfile
+    public let adapterID: UUID
+    public let protocolID: String
+    public let masks: [UInt8: UInt32]
+
+    public init?(profile: VehicleProfile, adapterID: UUID?, protocolID: String?, masks: [UInt8: UInt32]) {
+        guard let adapterID, let protocolID, !protocolID.isEmpty,
+              profile.acceptsAdvertisedCapabilities(masks) else { return nil }
+        self.profile = profile
+        self.adapterID = adapterID
+        self.protocolID = protocolID
+        self.masks = masks
     }
 }
 

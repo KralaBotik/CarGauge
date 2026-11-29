@@ -55,13 +55,17 @@ private func inputs(map: Double = 30, intake: Double = 25, rpm: Double = 850) ->
     }
     #expect(plan.isTargetProfile)
     var counts: [DriveSignal: Int] = [:]
+    var lastSpeed: Int?
     for time in 0...300 {
         let cycle = plan.next(at: Double(time), background: false)
         #expect(cycle.count <= 3)
+        if cycle.contains(.speed) { lastSpeed = time }
+        // Under this feasible budget reserve turns for dependent channels
+        // while speed remains inside its documented freshness interval.
+        #expect(lastSpeed.map { Double(time - $0) <= DriveSignal.speed.pollDeadline } == true, "cycle \(time)")
         for signal in cycle { counts[signal, default: 0] += 1 }
     }
     #expect(Set(counts.keys) == Set(DriveSignal.extra.filter(plan.supports)))
-    #expect(counts[.speed] == 301)
     #expect((counts[.ambient] ?? 0) < (counts[.map] ?? 0) / 10)
     #expect(counts[.ecuVoltage] == nil)
 }

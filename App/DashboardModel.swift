@@ -600,7 +600,7 @@ enum MeasurementPhase: Hashable {
                 firstObservedOnLink = nil
                 lastCapturedCoolant = nil
                 if recordsDrive {
-                    drive.didConnect(owner: id, at: connectedAt)
+                    drive.didConnect(owner: id, at: connectedAt, adapterID: targetID)
                     guard !Task.isCancelled, id == runID else { return }
                 }
                 while !Task.isCancelled && id == runID {

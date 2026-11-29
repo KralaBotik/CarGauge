@@ -346,9 +346,10 @@ struct DriveSettingsSection: View {
         GaugeSection(title: "Показания автомобиля") {
             Toggle("Hyundai Elantra HD 2011 · G4FC · МКПП", isOn: Binding(
                 get: { drive.confirmedVehicleProfile == .elantraHD2011G4FCManual },
-                set: { drive.confirmedVehicleProfile = $0 ? .elantraHD2011G4FCManual : nil }
+                set: { drive.confirmVehicleProfile($0) }
             ))
-            Text("Подтвердите модель автомобиля для расчёта по профилю двигателя. Базовые показания доступны при подключении.")
+            .disabled(drive.connectionProfile == nil)
+            Text("Подтвердите модель во время подключения, после проверки протокола и доступных параметров. Базовые показания доступны без подтверждения.")
                 .font(.footnote).foregroundStyle(.secondary)
             DisclosureGroup("Выбрать показания на приборах") {
                 ForEach(DriveSignal.allCases.filter { ![.coolant, .rpm, .ecuVoltage, .adapterVoltage].contains($0) }) { signal in

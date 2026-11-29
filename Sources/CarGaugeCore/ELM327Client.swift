@@ -54,6 +54,8 @@ public struct SupplementaryRecovery: Sendable {
     public private(set) var voltageDeferredForCoolant = false
     private var requestStartedAt: Date?
     private var observedProtocol: DiagnosticProtocol?
+    public var protocolID: String? { observedProtocol?.rawValue }
+    private var voltageCosts: [VoltageSource: Double] = [:]
     public private(set) var latestDriveReadings: [DriveSignal: DriveReading] = [:]
 
     public init(transport: any OBDTransport) { self.transport = transport }
@@ -138,7 +140,9 @@ public struct SupplementaryRecovery: Sendable {
         var voltage: Reading?
         if includeVoltage && voltageSupported && !sensors.contains(.voltage) && (voltageRetryAfter.map { $0 <= Date() } ?? true) {
             if voltageSource == .ecu, canReadVoltage(before: nextCoolantAt) {
+                let started = DriveClock.now
                 let response = try await exchangeOptional(OBDPID.moduleVoltage.rawValue, timeoutFailure: .ecuVoltage)
+                observeVoltageCost(.ecu, started: started)
                 do {
                     voltage = try acceptPrimary(.moduleVoltage, signal: .ecuVoltage, response: response)
                 } catch let error as OBDError where error.isMissingSample || error == .unsupported {
@@ -146,7 +150,9 @@ public struct SupplementaryRecovery: Sendable {
                 }
             }
             if voltageSource == .adapter, canReadVoltage(before: nextCoolantAt) {
+                let started = DriveClock.now
                 let response = try await exchangeOptional("ATRV", timeoutFailure: .adapterVoltage)
+                observeVoltageCost(.adapter, started: started)
                 do {
                     let value = try OBDDecoder.adapterVoltage(response)
                     let reading = Reading(value, at: .now)
@@ -167,9 +173,14 @@ public struct SupplementaryRecovery: Sendable {
 
     private func canReadVoltage(before deadline: Double?) -> Bool {
         guard let deadline else { return true }
-        let canStart = deadline - DriveClock.now >= 0.22
+        let canStart = deadline - DriveClock.now >= max(0.45, (voltageCosts[voltageSource] ?? 0.35) * 1.25)
         if !canStart { voltageDeferredForCoolant = true }
         return canStart
+    }
+
+    private func observeVoltageCost(_ source: VoltageSource, started: Double) {
+        let elapsed = DriveClock.now - started
+        voltageCosts[source] = max(elapsed, (voltageCosts[source] ?? elapsed) * 0.85)
     }
 
     func exchangeDiagnostic(_ request: DiagnosticRequest) async throws -> String {

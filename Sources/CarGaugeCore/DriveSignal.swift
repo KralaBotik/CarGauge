@@ -168,7 +168,10 @@ public struct DriveReading: Codable, Equatable, Sendable {
 public struct VehiclePollPlan: Sendable {
     public static let referenceMasks: [UInt8: UInt32] = [0x00: 0xBE3EB813, 0x20: 0x80058011, 0x40: 0xBC000000]
     public private(set) var masks: [UInt8: UInt32] = [:]
-    private var last: [DriveSignal: Double] = [:]
+    private var plannedAt: [DriveSignal: Double] = [:]
+    private var attemptedAt: [DriveSignal: Double] = [:]
+    private var receivedAt: [DriveSignal: Double] = [:]
+    private var failed: Set<DriveSignal> = []
     private var eligibleSince: [DriveSignal: Double] = [:]
     private var costs: [DriveSignal: Double] = [:]
     private var previousDispatch: [DriveSignal: Double] = [:]
@@ -201,19 +204,15 @@ public struct VehiclePollPlan: Sendable {
     /// they wait, even if they have never been sampled.
     public mutating func next(at now: Double, background: Bool,
                               excluding: Set<DriveSignal> = [], timeBudget: Double = .infinity) -> [DriveSignal] {
-        let permitted = DriveSignal.extra.filter { signal in
-            supports(signal) && (!background || [.speed, .map, .intake, .fuelStatus, .runTime, .commandedLambda].contains(signal))
-        }
+        let permitted = channels(background: background)
         for signal in permitted where eligibleSince[signal] == nil { eligibleSince[signal] = now }
         let due = permitted.filter { signal in
-            !excluding.contains(signal) && (last[signal].map { now - $0 >= signal.cadence } ?? true)
+            let lastTurn = max(attemptedAt[signal] ?? -.infinity, plannedAt[signal] ?? -.infinity)
+            return !excluding.contains(signal) && now - lastTurn + 0.001 >= signal.cadence
         }
         let ordered = due.sorted { a, b in
-            let priorityA = dispatchPriority(a, at: now)
-            let priorityB = dispatchPriority(b, at: now)
-            if priorityA != priorityB { return priorityA > priorityB }
-            let left = dueDate(a)
-            let right = dueDate(b)
+            let left = dueDate(a, at: now)
+            let right = dueDate(b, at: now)
             return left == right ? a.rawValue < b.rawValue : left < right
         }
         previousDispatch = [:]
@@ -224,21 +223,50 @@ public struct VehiclePollPlan: Sendable {
             guard cost <= remaining else { continue }
             remaining -= cost
             requests.append(signal)
-            previousDispatch[signal] = last[signal]
-            last[signal] = now
+            previousDispatch[signal] = plannedAt[signal]
+            plannedAt[signal] = now
         }
         deferredByBudget = Set(due).subtracting(requests)
-        overdue = Set(permitted.filter { signal in
-            let observed = last[signal] ?? eligibleSince[signal] ?? now
-            return now - observed >= signal.pollDeadline || excluding.contains(signal)
-        })
+        refreshFreshness(at: now, background: background)
         return requests
+    }
+
+    private func channels(background: Bool) -> [DriveSignal] {
+        DriveSignal.extra.filter { signal in
+            supports(signal) && (!background || Self.essential.contains(signal))
+        }
+    }
+
+    private static let fuelInputs: Set<DriveSignal> = [.map, .intake, .fuelStatus, .commandedLambda]
+    private static let essential = fuelInputs.union([.speed, .runTime])
+
+    public mutating func started(_ signal: DriveSignal, at time: Double) {
+        attemptedAt[signal] = time
+    }
+
+    public mutating func completed(_ signal: DriveSignal, at time: Double, received: Bool) {
+        if received {
+            receivedAt[signal] = time
+            failed.remove(signal)
+        } else {
+            failed.insert(signal)
+        }
+    }
+
+    public mutating func refreshFreshness(at now: Double, background: Bool) {
+        overdue = Set(channels(background: background).filter { signal in
+            failed.contains(signal) || now - (receivedAt[signal] ?? eligibleSince[signal] ?? now) >= signal.pollDeadline
+        })
+    }
+
+    public var unmetGroups: Set<VehicleParameter.Purpose> {
+        Set(overdue.map(\.purpose))
     }
 
     public func expectedCost(for signal: DriveSignal) -> Double { costs[signal] ?? 0.20 }
 
     public mutating func deferPlanned(_ signal: DriveSignal) {
-        last[signal] = previousDispatch.removeValue(forKey: signal)
+        plannedAt[signal] = previousDispatch.removeValue(forKey: signal)
         deferredByBudget.insert(signal)
     }
 
@@ -248,19 +276,15 @@ public struct VehiclePollPlan: Sendable {
         costs[signal] = costs[signal].map { 0.7 * $0 + 0.3 * bounded } ?? bounded
     }
 
-    private func dispatchPriority(_ signal: DriveSignal, at now: Double) -> Int {
-        if signal == .speed || signal == .map { return 4 }
-        let age = now - (last[signal] ?? eligibleSince[signal] ?? now)
-        if signal == .fuelStatus && (age >= 4 || last[signal] == nil) { return 3 }
-        if signal == .intake && (age >= 19 || last[signal] == nil) { return 2 }
-        if signal == .commandedLambda && age >= 9 { return 2 }
-        if signal == .runTime && age >= 13 { return 2 }
-        return 1
-    }
-
-    private func dueDate(_ signal: DriveSignal) -> Double {
-        let origin = last[signal] ?? eligibleSince[signal] ?? 0
-        return origin + signal.pollDeadline - (costs[signal] ?? 0.20)
+    private func dueDate(_ signal: DriveSignal, at now: Double) -> Double {
+        // Use a served turn for arbitration, including a failed attempt, but
+        // never for freshness. An old absolute deadline eventually wins.
+        let origin = max(receivedAt[signal] ?? -.infinity,
+                         plannedAt[signal] ?? eligibleSince[signal] ?? now)
+        let isMissingFuelInput = Self.fuelInputs.contains(signal) && !failed.contains(signal)
+            && (receivedAt[signal].map { now - $0 >= signal.pollDeadline } ?? (plannedAt[signal] == nil))
+        let groupAdvantage = isMissingFuelInput ? min(2, signal.pollDeadline / 4) : 0
+        return origin + signal.pollDeadline - expectedCost(for: signal) - groupAdvantage
     }
 
 }
@@ -300,7 +324,12 @@ public struct VehicleSupportDiscovery: Sendable {
     public private(set) var page: OBDSupportPage? = .pids01To20
     public init() {}
 
-    public mutating func resetLink() { page = .pids01To20 }
+    public mutating func resetLink() {
+        page = .pids01To20
+        for key in Array(failures.keys) where (failures[key]?.attempts ?? 0) >= 3 {
+            failures[key]?.attempts = 0
+        }
+    }
 
     public func due(at time: Double) -> OBDSupportPage? {
         guard let page else { return nil }
