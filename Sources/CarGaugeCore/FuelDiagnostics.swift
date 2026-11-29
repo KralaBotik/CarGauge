@@ -23,6 +23,14 @@ public struct FuelEvaluation: Sendable {
     public let inputAges: [FuelInputAge]
     public let fuelStatusBytes: [UInt8]?
     public let mapRPMSeparation: Double?
+
+    /// A cached observation expired; no newer contradictory response was received.
+    public var allowsPriorFuelWindow: Bool {
+        reason == .inputsUnavailable && !affectedSignals.isEmpty && affectedSignals.allSatisfy { signal in
+            inputAges.contains { $0.signal == signal && $0.quality == .received && !$0.fresh
+                && ($0.ageSeconds ?? 0) > $0.freshnessLimit }
+        }
+    }
 }
 
 public struct FuelDiagnostic: Codable, Equatable, Sendable {

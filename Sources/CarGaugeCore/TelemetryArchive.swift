@@ -90,6 +90,11 @@ public actor TelemetryArchive {
             """)
         try db.execute("CREATE INDEX IF NOT EXISTS event_fuel_diagnostics ON event(id) WHERE kind='fuel_diagnostic'")
         try db.execute("""
+            CREATE TABLE IF NOT EXISTS frame_stop(
+              frame_id INTEGER PRIMARY KEY REFERENCES frame(id) ON DELETE CASCADE,
+              seconds REAL NOT NULL CHECK(seconds>0))
+            """)
+        try db.execute("""
             CREATE TABLE IF NOT EXISTS unassigned_reading_provenance(
               owner TEXT NOT NULL,signal INTEGER NOT NULL,tick REAL NOT NULL,requested_utc REAL NOT NULL,
               protocol_id TEXT,decoder_version INTEGER NOT NULL CHECK(decoder_version>0),
@@ -216,6 +221,10 @@ public actor TelemetryArchive {
                 try db.transaction {
                     try Self.saveFrame(frame, id: active.id, elapsed: frame.monotonic - active.origin,
                                        delta: delta, interrupted: interrupted, calendarTrusted: calendarTrusted, database: db)
+                    if stopped, !interrupted {
+                        try db.run("INSERT INTO frame_stop(frame_id,seconds) VALUES(?,?)",
+                                   [.integer(db.lastID), .real(elapsed)])
+                    }
                     if clockChanged && active.calendarTrusted {
                         try db.run("INSERT INTO event(trip_id,utc,kind,payload) VALUES (?,?,?,?)",
                                    [.integer(active.id), .time(frame.timestamp), .text("wall_clock_change"), .text("UTC discontinuity")])
@@ -356,9 +365,11 @@ public actor TelemetryArchive {
               t.connected_utc,
               SUM(COALESCE(f.fuel_paired_seconds,CASE WHEN f.paired_litres IS NOT NULL THEN f.observed ELSE 0 END)),
               CASE WHEN COUNT(DISTINCT CASE WHEN f.litres IS NOT NULL THEN COALESCE(f.fuel_method,'legacy-unknown') END)=1
-                THEN MIN(CASE WHEN f.litres IS NOT NULL THEN COALESCE(f.fuel_method,'legacy-unknown') END) END
+                THEN MIN(CASE WHEN f.litres IS NOT NULL THEN COALESCE(f.fuel_method,'legacy-unknown') END) END,
+              SUM(s.seconds)
             FROM (SELECT * FROM trip t WHERE \(condition) ORDER BY id DESC LIMIT ?) t
-              JOIN frame f ON f.trip_id=t.id GROUP BY t.id ORDER BY t.id DESC
+              JOIN frame f ON f.trip_id=t.id LEFT JOIN frame_stop s ON s.frame_id=f.id
+              GROUP BY t.id ORDER BY t.id DESC
             """, bindings) { row in
             trips.append(RecordedTrip(id: sqlite3_column_int64(row, 0),
                 startedAt: Date(timeIntervalSince1970: sqlite3_column_double(row, 1)),
@@ -371,7 +382,7 @@ public actor TelemetryArchive {
                 fuelSeconds: sqlite3_column_double(row, 10), averageLitresPer100km: DriveSQL.number(row, 11),
                 idleSeconds: sqlite3_column_double(row, 12), idleLitres: DriveSQL.number(row, 13),
                 peakSpeed: DriveSQL.number(row, 14), pairedFuelSeconds: DriveSQL.number(row, 16),
-                fuelMethod: DriveSQL.string(row, 17)))
+                fuelMethod: DriveSQL.string(row, 17), confirmedStoppedSeconds: DriveSQL.number(row, 18)))
         }
         return trips
     }
@@ -460,9 +471,11 @@ public actor TelemetryArchive {
         let count = try db.scalar("SELECT COUNT(*) " + filter, args) ?? 0
         let legacy = """
             FROM fill f WHERE NOT EXISTS(SELECT 1 FROM fuel_calibration_audit a WHERE a.fill_id=f.id)
+               OR EXISTS(SELECT 1 FROM fuel_calibration_audit a
+                         WHERE a.fill_id=f.id AND a.decision='accepted' AND a.method!=?)
             """
-        let historicalFactor = try db.scalar("SELECT SUM(f.litres)/NULLIF(SUM(f.base_litres),0) " + legacy)
-        let historicalCount = Int(try db.scalar("SELECT COUNT(*) " + legacy) ?? 0)
+        let historicalFactor = try db.scalar("SELECT SUM(f.litres)/NULLIF(SUM(f.base_litres),0) " + legacy, [.text(SpeedDensity.modelKey)])
+        let historicalCount = Int(try db.scalar("SELECT COUNT(*) " + legacy, [.text(SpeedDensity.modelKey)]) ?? 0)
         var start: (Double, Date)?
         try db.query("SELECT odometer,utc FROM fill_start WHERE id=1") { row in
             start = (sqlite3_column_double(row, 0), Date(timeIntervalSince1970: sqlite3_column_double(row, 1)))
@@ -602,11 +615,13 @@ public actor TelemetryArchive {
             """, [.integer(afterTrip), .integer(throughTrip), .time(start), .time(start), .time(date)]) ?? 0
         guard invalid == 0 else { return try reject(.unobserved, as: "unobserved_engine_boundary") }
 
-        var coverage = (engine: 0.0, fuel: 0.0, km: 0.0, base: 0.0)
+        var coverage = (engine: 0.0, fuel: 0.0, km: 0.0, base: 0.0, unknownStop: 0.0)
         try db.query("""
-            SELECT SUM(x.engine)+SUM(x.before_record), SUM(x.fuel_seconds), SUM(x.paired_km), SUM(x.base)
+            SELECT SUM(x.engine)+SUM(x.before_record), SUM(x.fuel_seconds), SUM(x.paired_km), SUM(x.base),
+              SUM(x.unknown_stop)
             FROM (
-              SELECT MAX(SUM(f.observed),COALESCE(MIN(CASE WHEN f.rpm=0 THEN f.elapsed END),MAX(f.elapsed))) AS engine,
+              SELECT SUM(f.observed) AS engine,
+                MAX(0,COALESCE(MIN(CASE WHEN f.rpm=0 THEN f.elapsed END),MAX(f.elapsed))-SUM(f.observed)) AS unknown_stop,
                 MAX(0,t.started_utc-t.engine_start_utc) AS before_record,
                 SUM(CASE WHEN f.fuel_method=? AND f.base_litres IS NOT NULL
                    THEN COALESCE(f.fuel_paired_seconds,0) ELSE 0 END) AS fuel_seconds,
@@ -618,11 +633,15 @@ public actor TelemetryArchive {
             """, [.text(SpeedDensity.modelKey), .text(SpeedDensity.modelKey), .text(SpeedDensity.modelKey),
                   .integer(afterTrip), .integer(throughTrip)]) { row in
             coverage = (sqlite3_column_double(row, 0), sqlite3_column_double(row, 1),
-                        sqlite3_column_double(row, 2), sqlite3_column_double(row, 3))
+                        sqlite3_column_double(row, 2), sqlite3_column_double(row, 3), sqlite3_column_double(row, 4))
         }
         guard coverage.base > 0, coverage.engine > 0, abs(coverage.fuel - coverage.engine) < 0.000_001,
               (0.90...1.10).contains(coverage.km / officialKm), (litres / coverage.base).isFinite else {
             return try reject(.coverage, as: "insufficient_paired_fuel_coverage",
+                              coverage: (coverage.engine, coverage.fuel, coverage.km))
+        }
+        guard coverage.unknownStop < 0.000_001 else {
+            return try reject(.unobservedStop, as: "unobserved_engine_stop_transition",
                               coverage: (coverage.engine, coverage.fuel, coverage.km))
         }
         try db.run("INSERT INTO fill(start_utc,end_utc,km,litres,base_litres,engine_seconds,fuel_seconds,paired_km) VALUES(?,?,?,?,?,?,?,?)",

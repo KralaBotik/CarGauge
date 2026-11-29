@@ -11,6 +11,7 @@ public struct FuelRateProvenance: Codable, Equatable, Sendable {
     public let version: Int
     public let sampledAt: Double
     public let useOfCommandedLambda: Bool
+    public var modeBoundary: Double? = nil
 
     public var key: String {
         method == .speedDensity ? "g4fc-speed-density-closed-loop-v\(version)" : "\(method.rawValue)-v\(version)"
@@ -42,6 +43,31 @@ public struct FuelRate: Codable, Equatable, Sendable {
     }
 }
 
+/// Holds the most recent fuel-mode boundary independently of the previous frame.
+public struct FuelModelSession: Sendable {
+    private var lastMode: DriveReading?
+    public private(set) var modeBoundary: Double?
+
+    public init() {}
+
+    public mutating func evaluate(readings: [DriveSignal: DriveReading], at time: Double,
+                                  targetProfile: Bool, calibration: Double = 1,
+                                  linkFailure: FuelRejection? = nil,
+                                  previousReadings: [DriveSignal: DriveReading]? = nil,
+                                  commandedLambdaAvailable: Bool? = nil) -> FuelEvaluation {
+        if let status = readings[.fuelStatus], status.monotonic <= time,
+           lastMode.map({ status.monotonic > $0.monotonic }) ?? true {
+            if let lastMode, status.quality != lastMode.quality || status.bytes != lastMode.bytes {
+                modeBoundary = status.monotonic
+            }
+            lastMode = status
+        }
+        return SpeedDensity.evaluate(readings: readings, at: time, targetProfile: targetProfile,
+            calibration: calibration, linkFailure: linkFailure, previousReadings: previousReadings,
+            commandedLambdaAvailable: commandedLambdaAvailable, modeBoundary: modeBoundary)
+    }
+}
+
 public enum SpeedDensity {
     // References from Kılıç & Önler, Applied Sciences 16 (2026), §§2.4–2.5.
     // These are modelling assumptions. VE is not a Hyundai calibration.
@@ -51,14 +77,15 @@ public enum SpeedDensity {
     public static let fuelDensityKGPerLitre = 0.740
     public static let dryAirGasConstant = 287.05
 
-    private static let limits: [(DriveSignal, Double)] = [
-        (.rpm, 3), (.map, 3), (.intake, 25), (.fuelStatus, 5), (.commandedLambda, 12), (.speed, 3)
-    ]
+    private static let limits: [(DriveSignal, Double)] =
+        [DriveSignal.rpm, .map, .intake, .fuelStatus, .commandedLambda, .speed].compactMap { signal in
+            VehicleParameterRegistry.parameter(signal).fuelInputAge.map { (signal, $0) }
+        }
     static let loadSkew = 2.0
     // These conservative software guards describe sampling uncertainty, not Hyundai thresholds.
     static let transientSkew = 0.35
     static let loadTransitionFraction = 0.20
-    public static let modelVersion = 2
+    public static let modelVersion = 3
     public static let modelKey = "g4fc-speed-density-closed-loop-v\(modelVersion)"
 
     public static func estimate(readings: [DriveSignal: DriveReading], at now: Double,
@@ -70,7 +97,8 @@ public enum SpeedDensity {
                                 targetProfile: Bool, calibration: Double = 1,
                                 linkFailure: FuelRejection? = nil,
                                 previousReadings: [DriveSignal: DriveReading]? = nil,
-                                commandedLambdaAvailable: Bool? = nil) -> FuelEvaluation {
+                                commandedLambdaAvailable: Bool? = nil,
+                                modeBoundary: Double? = nil) -> FuelEvaluation {
         let inputs = limits.map { signal, limit in
             let reading = readings[signal]
             return FuelInputAge(signal: signal, pid: signal.command,
@@ -99,10 +127,6 @@ public enum SpeedDensity {
         }
         guard let skew, skew <= loadSkew else { return rejected(.loadSamplesSeparated, signals: [.rpm, .map]) }
         if let previousReadings {
-            let changedMode = previousReadings[.fuelStatus].map { $0.bytes != mode } ?? false
-            if changedMode, let state = readings[.fuelStatus], min(rpm.monotonic, map.monotonic) < state.monotonic {
-                return rejected(.fuelInputsTransition, signals: [.rpm, .map, .fuelStatus])
-            }
             let loadChanged = changed(rpm, from: previousReadings[.rpm]) || changed(map, from: previousReadings[.map])
             if skew > transientSkew && loadChanged {
                 return rejected(.fuelInputsTransition, signals: [.rpm, .map])
@@ -127,13 +151,22 @@ public enum SpeedDensity {
         guard calibration.isFinite, calibration > 0, corrected.isFinite, base > 0 else { return rejected(.invalidValue) }
         let required = limits.prefix(shouldUseLambda ? 5 : 4)
         let expires = required.compactMap { signal, age in readings[signal].map { $0.monotonic + age } }.min()
-        let effectiveSampleTime = max(rpm.monotonic, map.monotonic)
+        let boundary = modeBoundary ?? previousReadings.flatMap { previous -> Double? in
+            guard let old = previous[.fuelStatus], old.bytes != mode else { return nil }
+            return readings[.fuelStatus]?.monotonic
+        }
+        if let boundary {
+            let outdated = required.map(\.0).filter { (readings[$0]?.monotonic ?? -.infinity) < boundary }
+            if !outdated.isEmpty { return rejected(.fuelInputsTransition, signals: outdated) }
+        }
+        let effectiveSampleTime = required.compactMap { readings[$0.0]?.monotonic }.max() ?? now
         let provenance = FuelRateProvenance(method: .speedDensity, version: modelVersion,
-                                            sampledAt: effectiveSampleTime, useOfCommandedLambda: shouldUseLambda)
+                                            sampledAt: effectiveSampleTime, useOfCommandedLambda: shouldUseLambda, modeBoundary: boundary)
         let speed = readings[.speed].flatMap { sample -> DriveReading? in
             let skew = max(abs(sample.monotonic - rpm.monotonic), abs(sample.monotonic - map.monotonic))
             let maximumSkew = changed(sample, from: previousReadings?[.speed]) ? transientSkew : loadSkew
-            guard sample.isFresh(at: now, within: 3), skew <= maximumSkew else { return nil }
+            guard sample.isFresh(at: now, within: DriveSignal.speed.pollDeadline), skew <= maximumSkew,
+                  boundary.map({ sample.monotonic >= $0 }) ?? true else { return nil }
             return sample
         }
         return .init(rate: FuelRate(litresPerHour: corrected, baseLitresPerHour: base, calibration: calibration,

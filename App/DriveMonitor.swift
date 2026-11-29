@@ -6,6 +6,7 @@ import Foundation
     @Published private(set) var readings: [DriveSignal: DriveReading] = [:]
     @Published private(set) var fuel: FuelEvaluation?
     private var fuelJournal = FuelDiagnosticJournal()
+    private var fuelModel = FuelModelSession()
     @Published private(set) var supported: [DriveSignal] = []
     @Published private(set) var storageError: String?
     @Published private(set) var automaticReport: DiagnosticReport?
@@ -137,6 +138,7 @@ import Foundation
             cooldownOwner = owner
         }
         plan = VehiclePollPlan()
+        fuelModel = FuelModelSession()
         startTracker = EngineStartTracker()
         discovery.resetLink()
         discoveryDegraded = false
@@ -273,7 +275,7 @@ import Foundation
             enqueue(.boundary(owner, "runtime_reset", true, nil))
         }
         let failure: FuelRejection? = linkFailure.map { ($0 as? OBDError) == .timeout ? .replyTimeout : .linkLost }
-        let evaluation = SpeedDensity.evaluate(readings: updatedReadings, at: now,
+        let evaluation = fuelModel.evaluate(readings: updatedReadings, at: now,
                                                targetProfile: targetProfileConfirmed, calibration: currentCalibration,
                                                linkFailure: failure, previousReadings: readings,
                                                commandedLambdaAvailable: plan.supports(.commandedLambda))
@@ -285,7 +287,8 @@ import Foundation
         let frame = TripFrame(timestamp: .now, monotonic: now, readings: batch, rpm: rpm?.value,
                               speed: speed?.isFresh(at: now, within: 3) == true ? speed?.value : nil,
                               fuel: evaluation.rate, estimatedEngineStart: startTracker.estimate, connectedAt: connectedAt,
-                              fuelSpeedCoherent: evaluation.coherentSpeed != nil)
+                              fuelSpeedCoherent: evaluation.coherentSpeed != nil,
+                              allowsPriorFuelWindow: evaluation.allowsPriorFuelWindow)
         health.evaluate(owner: owner, readings: readings, telemetry: frame,
                         tripID: lastCommittedTrip.flatMap { $0.owner == owner ? $0.id : nil },
                         thresholds: thresholds)

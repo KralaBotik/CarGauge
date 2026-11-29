@@ -248,12 +248,16 @@ struct DriveTripDetail: View {
             LabeledContent("Средний · совпадающее покрытие", value: driveValue(trip.averageLitresPer100km, unit: "л/100 км"))
             LabeledContent("Холостой ход", value: trip.distanceSeconds > 0 ? driveDuration(trip.idleSeconds) : "—")
             LabeledContent("На холостом ходу · оценка", value: driveVolume(trip.idleLitres))
-            LabeledContent("Покрытие расчёта топлива", value: coverage(trip.fuelCoverage, seconds: trip.fuelSeconds))
+            LabeledContent("Расчёт · вся запись", value: coverage(trip.fuelCoverage, seconds: trip.fuelSeconds))
+            LabeledContent("Расчёт · работа двигателя", value: coverage(trip.observedFuelCoverage, seconds: trip.fuelSeconds))
             LabeledContent("Общее покрытие топлива и расстояния",
                            value: coverage(trip.pairedFuelCoverage, seconds: trip.pairedFuelSeconds))
             LabeledContent("Покрытие расстояния", value: driveDuration(trip.distanceSeconds))
-            if trip.observedEngineSeconds > trip.fuelSeconds {
-                LabeledContent("Топливо неизвестно за", value: driveDuration(trip.observedEngineSeconds - trip.fuelSeconds))
+            if trip.unknownFuelSeconds > 0 {
+                LabeledContent("Топливо неизвестно за", value: driveDuration(trip.unknownFuelSeconds))
+            }
+            if trip.unknownEngineSeconds > 0 {
+                LabeledContent("Состояние двигателя неизвестно", value: driveDuration(trip.unknownEngineSeconds))
             }
             if let start = trip.estimatedEngineStart {
                 LabeledContent("Оценка запуска по 011F", value: start.formatted(date: .omitted, time: .standard))

@@ -127,7 +127,7 @@ private func density(_ rate: Double, sample: Double, expiry: Double, calibration
         INSERT INTO trip(id,owner,started_utc,last_utc,engine_start_utc,finish) VALUES(1,'a',130,230,130,'engine_stopped');
         INSERT INTO frame(trip_id,utc,elapsed,observed,km,base_litres,litres,paired_km,paired_litres,idle,discontinuous,
                           fuel_method,fuel_covered_seconds,fuel_paired_seconds)
-        VALUES(1,230,100,100,50,9,9,50,9,0,0,'g4fc-speed-density-closed-loop-v2',90,90);
+        VALUES(1,230,100,100,50,9,9,50,9,0,0,'\(SpeedDensity.modelKey)',90,90);
         """)
     for coverage in [90.0, 95] {
         try db.run("UPDATE frame SET fuel_covered_seconds=?,fuel_paired_seconds=?", [.real(coverage), .real(coverage)])

@@ -189,7 +189,7 @@ private func survey(at second: Double, stored: [[String]]? = nil,
         VALUES(1,'a',100,600,100,'engine_stopped');
         INSERT INTO frame(trip_id,utc,elapsed,observed,km,base_litres,litres,paired_km,paired_litres,idle,
                           discontinuous,fuel_method,fuel_covered_seconds,fuel_paired_seconds)
-        VALUES(1,600,500,500,298,20,20,298,20,0,0,'g4fc-speed-density-closed-loop-v2',500,500);
+        VALUES(1,600,500,500,298,20,20,298,20,0,0,'\(SpeedDensity.modelKey)',500,500);
         """)
     await #expect(throws: FuelCalibrationError.self) {
         try await archive.calibrateFromJournal(startID: start.id, endID: finish.id, attestsCoverage: false)

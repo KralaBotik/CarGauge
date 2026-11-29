@@ -8,11 +8,13 @@ public struct TripFrame: Sendable {
     public let speed: Double?
     public let fuel: FuelRate?
     public let fuelSpeedCoherent: Bool
+    public let allowsPriorFuelWindow: Bool
     public let estimatedEngineStart: Date?
     public let connectedAt: Date?
 
     public init(timestamp: Date, monotonic: Double, readings: [DriveReading], rpm: Double?, speed: Double?,
-                fuel: FuelRate?, estimatedEngineStart: Date? = nil, connectedAt: Date? = nil, fuelSpeedCoherent: Bool = true) {
+                fuel: FuelRate?, estimatedEngineStart: Date? = nil, connectedAt: Date? = nil, fuelSpeedCoherent: Bool = true,
+                allowsPriorFuelWindow: Bool = false) {
         self.timestamp = timestamp
         self.monotonic = monotonic
         self.readings = readings
@@ -20,6 +22,7 @@ public struct TripFrame: Sendable {
         self.speed = speed
         self.fuel = fuel
         self.fuelSpeedCoherent = fuelSpeedCoherent
+        self.allowsPriorFuelWindow = allowsPriorFuelWindow
         self.estimatedEngineStart = estimatedEngineStart
         self.connectedAt = connectedAt
     }
@@ -52,7 +55,8 @@ public struct TripInterval: Equatable, Sendable {
         if let x = a.fuel, let y = b.fuel, x.calibration == y.calibration, x.modelKey == y.modelKey {
             var parts: [ClosedRange<Double>] = []
             if let sampledA = x.provenance, let sampledB = y.provenance,
-               sampledA.useOfCommandedLambda == sampledB.useOfCommandedLambda {
+               sampledA.useOfCommandedLambda == sampledB.useOfCommandedLambda,
+               sampledA.modeBoundary == sampledB.modeBoundary {
                 parts = coveredParts(a.monotonic...b.monotonic, first: x, second: y,
                                      sampleA: sampledA.sampledAt, sampleB: sampledB.sampledAt)
                 for part in parts {
@@ -82,6 +86,13 @@ public struct TripInterval: Equatable, Sendable {
                 interval.pairedLitres = fuel
                 if interval.idleSeconds > 0 { interval.idleLitres = fuel }
             }
+        } else if b.fuel == nil, b.allowsPriorFuelWindow,
+                  let prior = a.fuel, let observation = prior.provenance, let expiry = prior.validUntil,
+                  observation.sampledAt <= a.monotonic, expiry.isFinite, expiry > a.monotonic {
+            let seconds = min(b.monotonic, expiry) - a.monotonic
+            interval.fuelCoveredSeconds = seconds
+            interval.baseLitres = prior.baseLitresPerHour * seconds / 3600
+            interval.litres = prior.litresPerHour * seconds / 3600
         }
         return interval
     }
@@ -140,9 +151,22 @@ public struct RecordedTrip: Codable, Identifiable, Sendable {
     public let peakSpeed: Double?
     public let pairedFuelSeconds: Double?
     public let fuelMethod: String?
+    public var confirmedStoppedSeconds: Double? = nil
 
     public var fuelCoverage: Double? {
+        elapsedSeconds > 0 ? min(1, fuelSeconds / elapsedSeconds) : nil
+    }
+
+    public var observedFuelCoverage: Double? {
         observedEngineSeconds > 0 ? min(1, fuelSeconds / observedEngineSeconds) : nil
+    }
+
+    public var unknownEngineSeconds: Double {
+        max(0, elapsedSeconds - observedEngineSeconds - (confirmedStoppedSeconds ?? 0))
+    }
+
+    public var unknownFuelSeconds: Double {
+        max(0, elapsedSeconds - fuelSeconds - (confirmedStoppedSeconds ?? 0))
     }
 
     public var pairedFuelCoverage: Double? {
@@ -175,6 +199,7 @@ public struct FuelCalibrationState: Sendable {
 
 public enum FuelCalibrationError: LocalizedError {
     case invalid, coverage, alreadyStarted, noStart, activeEngine, unobserved, alreadyCalibrated, previousEpoch
+    case unobservedStop
     public var errorDescription: String? {
         switch self {
         case .invalid: "Проверьте литры и показания одометра полной заправки."
@@ -183,6 +208,7 @@ public enum FuelCalibrationError: LocalizedError {
         case .noStart: "Сначала отметьте полную заправку."
         case .activeEngine: "Завершите текущую запись с остановленным двигателем."
         case .unobserved: "В интервале есть поездки с неизвестной границей работы двигателя."
+        case .unobservedStop: "Неизвестен расход между последним замером работающего двигателя и первым нулевым RPM. Интервал исключён из калибровки."
         case .previousEpoch: "Этот интервал закончился до сброса. Для него нужно отдельное подтверждение."
         case .alreadyCalibrated: "Этот период пересекается с уже учтённой заправкой."
         }
