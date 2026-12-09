@@ -49,6 +49,7 @@ public struct SupplementaryRecovery: Sendable {
     private var voltageRetryAfter: Date?
     private var sequenceInProgress = false
     private var initialCoolant: Reading?
+    public private(set) var lastCommand: String?
     public private(set) var adapterIdentification: String?
     public private(set) var latestDriveReadings: [DriveSignal: DriveReading] = [:]
 
@@ -67,7 +68,7 @@ public struct SupplementaryRecovery: Sendable {
         voltageRetryAfter = nil
         for command in Self.initializationCommands {
             try Task.checkCancellation()
-            let response = try await transport.exchange(command, timeout: 5)
+            let response = try await exchange(command, timeout: 5)
             let lines = try OBDDecoder.lines(response, echo: command)
             if command == "ATZ" {
                 guard let banner = lines.first(where: { $0.contains("ELM327") }) else {
@@ -97,7 +98,7 @@ public struct SupplementaryRecovery: Sendable {
     public func probeSupport(_ page: OBDSupportPage) async throws -> OBDSupportMask? {
         try beginSequence()
         defer { sequenceInProgress = false }
-        let response = try await transport.exchange(page.rawValue, timeout: 2)
+        let response = try await exchange(page.rawValue, timeout: 2)
         try Task.checkCancellation()
         do {
             return try OBDDecoder.supportMask(page, response: response)
@@ -161,12 +162,17 @@ public struct SupplementaryRecovery: Sendable {
     func exchangeDiagnostic(_ request: DiagnosticRequest) async throws -> String {
         try beginSequence()
         defer { sequenceInProgress = false }
-        return try await transport.exchange(request.wire, timeout: 2)
+        return try await exchange(request.wire, timeout: 2)
+    }
+
+    private func exchange(_ command: String, timeout: TimeInterval) async throws -> String {
+        lastCommand = command
+        return try await transport.exchange(command, timeout: timeout)
     }
 
     private func exchangeOptional(_ command: String, timeoutFailure: SupplementaryTimeout) async throws -> String {
         do {
-            return try await transport.exchange(command, timeout: 3)
+            return try await exchange(command, timeout: 3)
         } catch OBDError.timeout {
             // A timeout invalidates the link. Any fallback starts after a fresh handshake.
             throw timeoutFailure
@@ -183,7 +189,7 @@ public struct SupplementaryRecovery: Sendable {
         guard DriveSignal.extra.contains(signal), Self.allowedCommands.contains(signal.command) else { throw OBDError.unsupported }
         try beginSequence()
         defer { sequenceInProgress = false }
-        let response = try await transport.exchange(signal.command, timeout: 2)
+        let response = try await exchange(signal.command, timeout: 2)
         try Task.checkCancellation()
         let now = Date()
         let monotonic = DriveClock.now
@@ -206,7 +212,7 @@ public struct SupplementaryRecovery: Sendable {
     }
 
     private func readPrimary(_ pid: OBDPID, signal: DriveSignal, timeout: TimeInterval) async throws -> Reading {
-        let response = try await transport.exchange(pid.rawValue, timeout: timeout)
+        let response = try await exchange(pid.rawValue, timeout: timeout)
         try Task.checkCancellation()
         return try acceptPrimary(pid, signal: signal, response: response)
     }

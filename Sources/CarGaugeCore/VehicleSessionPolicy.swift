@@ -2,7 +2,18 @@ import Foundation
 
 public enum VehicleSessionPolicy {
     public static let maximumBackgroundTime: TimeInterval = 30 * 60
+    public static let maximumActivityBackgroundTime: TimeInterval = 130 * 60
     public static let maximumSessionTime: TimeInterval = 4 * 60 * 60
+
+    public static func backgroundTime(hasLiveActivity: Bool, supportsActivityBluetooth: Bool) -> TimeInterval {
+        hasLiveActivity && supportsActivityBluetooth ? maximumActivityBackgroundTime : maximumBackgroundTime
+    }
+
+    public static func allowsBackgroundReconnect(hasLiveActivity: Bool, supportsActivityBluetooth: Bool,
+                                                  hasVerifiedTarget: Bool, observedOnSession: Bool,
+                                                  selectingAdapter: Bool) -> Bool {
+        hasLiveActivity && supportsActivityBluetooth && hasVerifiedTarget && observedOnSession && !selectingAdapter
+    }
 
     public static func pollInterval(inBackground: Bool) -> Duration {
         inBackground ? .seconds(2) : .seconds(1)
@@ -12,20 +23,31 @@ public enum VehicleSessionPolicy {
 public struct VehicleRetryBudget: Sendable {
     private var failures = 0
     private var healthyCycles = 0
+    private var backgroundFailures = 0
 
     public init() {}
 
     public mutating func didCompleteCycle() {
         guard failures > 0 else { return }
         healthyCycles += 1
-        if healthyCycles >= 10 { failures = 0 }
+        if healthyCycles >= 10 {
+            failures = 0
+            backgroundFailures = 0
+        }
     }
 
-    public mutating func nextDelay(inForeground: Bool) -> TimeInterval? {
+    public mutating func nextDelay(inForeground: Bool, allowsBackgroundRecovery: Bool = false) -> TimeInterval? {
         let delays: [TimeInterval] = [1, 2, 4, 8]
         healthyCycles = 0
         failures += 1
-        guard inForeground, failures <= delays.count else { return nil }
+        guard failures <= delays.count else { return nil }
+        if !inForeground {
+            guard allowsBackgroundRecovery else { return nil }
+            backgroundFailures += 1
+            if backgroundFailures == 1 { return 2 }
+            if backgroundFailures == 2 { return 8 }
+            return nil
+        }
         return delays[failures - 1]
     }
 }

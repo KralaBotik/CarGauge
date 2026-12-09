@@ -115,6 +115,7 @@ struct GaugeSettingsView: View {
     let showAdapter: () -> Void
     let showDiagnostics: () -> Void
     @State private var confirmsReset = false
+    @State private var showsCarPlayLog = false
 
     var body: some View {
         GaugePage(spacing: GaugeSpacing.section) {
@@ -173,6 +174,15 @@ struct GaugeSettingsView: View {
                 Toggle("Автоматическая Live Activity", isOn: $model.autoLiveActivity)
                     .tint(palette.operating)
                     .accessibilityIdentifier("auto-live-activity")
+                Toggle("Диагностика CarPlay", isOn: $model.carPlayDiagnosticsEnabled)
+                    .tint(palette.operating)
+                    .accessibilityIdentifier("carplay-diagnostics-mode")
+                Button("Журнал CarPlay") { showsCarPlayLog = true }
+                    .buttonStyle(GaugeActionStyle())
+                    .accessibilityIdentifier("carplay-journal")
+                    .sheet(isPresented: $showsCarPlayLog) {
+                        CarPlayDiagnosticsView(journal: model.carPlayJournal, session: model.carPlayDiagnosticSession)
+                    }
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     Button(model.activityIsRunning ? "Завершить Live Activity" : "Начать Live Activity") {
                         model.toggleActivity()

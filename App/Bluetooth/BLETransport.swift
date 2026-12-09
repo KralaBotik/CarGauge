@@ -70,6 +70,7 @@ enum BLEDiagnostic: Equatable {
     @Published private(set) var selectedID: UUID?
     private var selectedName: String?
     var connectedName: String? { selectedName ?? BLEAdvertisementName.clean(peripheral?.name) }
+    var didReportBluetoothError: ((Int) -> Void)?
     var radioDidPowerOn: (@MainActor () -> Void)?
     var radioIsPoweredOn: Bool { manager?.state == .poweredOn }
 
@@ -408,8 +409,17 @@ enum BLEDiagnostic: Equatable {
         }
     }
 
+    private func reportBluetoothError(_ error: Error?) {
+        guard let error else { return }
+        let failure = error as NSError
+        if failure.domain == CBErrorDomain || failure.domain == CBATTErrorDomain {
+            didReportBluetoothError?(failure.code)
+        }
+    }
+
     private func fail(_ error: Error, detail: BLEDiagnostic? = nil) {
         guard !closed else { return }
+        reportBluetoothError(error)
         closed = true
         ready = false
         if discovering { finishDiscovery(state: .finished) }
@@ -527,6 +537,7 @@ extension BLETransport: @preconcurrency CBCentralManagerDelegate {
     func centralManager(_ central: CBCentralManager, didFailToConnect device: CBPeripheral, error: Error?) {
         guard central === manager, device === peripheral, !closed else { return }
         if retrievalDeadline != nil && connectWaiter != nil {
+            reportBluetoothError(error)
             abandonRetrievedDevice(device)
         } else {
             fail(error ?? OBDError.disconnected)
@@ -536,6 +547,7 @@ extension BLETransport: @preconcurrency CBCentralManagerDelegate {
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral device: CBPeripheral, error: Error?) {
         guard central === manager, device === peripheral, !closed else { return }
         if retrievalDeadline != nil && connectWaiter != nil {
+            reportBluetoothError(error)
             abandonRetrievedDevice(device)
         } else {
             fail(error ?? OBDError.disconnected, detail: error == nil ? .disconnected : nil)

@@ -1,5 +1,8 @@
 # Установка и обновление CarGauge 0.9.0 с Windows
 
+Для ветки CarPlay 0.9.1 (17) скачайте единственный `CarGauge.ipa` с проверенного запуска GitHub Actions. Продолжайте обновление с 0.9.0 тем же Apple ID и bundle ID, сохранив расширение. Перед переустановкой или переходом с более поздней ветки сохраните пользовательские данные. [Проверка CarPlay и журнал](CARPLAY_091.md)
+
+
 Выпускается один неподписанный `CarGauge.ipa` с WidgetKit и Live Activity. Нужен iPhone arm64 с iOS 18.0 или новее. Bundle ID до подписи приложения `com.cargauge.prototype`, расширения `com.cargauge.prototype.widgets`. Владелец подтвердил показ Live Activity на физическом iPhone для предыдущей версии. Обмен с виджетом зависит от подписи App Groups.
 
 ## Обновление установленного CarGauge

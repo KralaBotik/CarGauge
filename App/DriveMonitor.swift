@@ -96,7 +96,8 @@ import Foundation
     func settingCalibration(_ calibration: FuelCalibrationState) { currentCalibration = calibration.factor }
 
     func capture(owner: UUID, client: ELM327Client, background: Bool, thermal: ThermalLevel,
-                 thresholds: ThermalThresholds) async throws {
+                 thresholds: ThermalThresholds, engineStopped: Bool,
+                 allowBackgroundDiscovery: Bool, onDisplayFuel: (CarPlayFuelReading?) -> Void) async throws {
         guard liveOwner == owner else { return }
         var batch = Array(client.latestDriveReadings.values)
         if client.latestDriveReadings[.rpm] == nil {
@@ -112,7 +113,7 @@ import Foundation
         var linkFailure: Error?
         var optionalCommand: String?
         do {
-            if !background, let page = nextPage, cooldown.allows(page.rawValue, at: DriveClock.now) {
+            if !engineStopped, (!background || allowBackgroundDiscovery), let page = nextPage, cooldown.allows(page.rawValue, at: DriveClock.now) {
                 optionalCommand = page.rawValue
                 let result = try await client.probeSupport(page)
                 guard liveOwner == owner else { return }
@@ -129,7 +130,7 @@ import Foundation
                     supported = DriveSignal.allCases.filter(plan.supports)
                 }
             }
-            let requests = plan.next(at: DriveClock.now, background: background)
+            let requests = engineStopped ? [] : plan.next(at: DriveClock.now, background: background)
             for signal in requests where cooldown.allows(signal.command, at: DriveClock.now) {
                 optionalCommand = signal.command
                 let reading = try await client.readDriveSignal(signal)
@@ -155,20 +156,25 @@ import Foundation
         let rpm = batch.first { $0.signal == .rpm && $0.quality == .received }
         let speed = batch.first { $0.signal == .speed && $0.quality == .received }
         let runtime = batch.first { $0.signal == .runTime }
+        let estimate = linkFailure == nil
+            ? SpeedDensity.estimate(readings: readings, at: now, targetProfile: plan.isTargetProfile,
+                                   calibration: currentCalibration)
+            : nil
+        fuel = estimate
+        onDisplayFuel(CarPlayFuelReading.display(rate: estimate, speed: readings[.speed],
+                                                 at: .now, monotonic: now))
+
         if startTracker.update(runtime: runtime, rpm: rpm, at: now) {
             do { try await archive.end(owner: owner, reason: "runtime_reset", mayResume: true) }
             catch { storageError = error.localizedDescription }
             guard liveOwner == owner, !Task.isCancelled else { return }
         }
-        let estimate = linkFailure == nil && batch.contains { $0.signal == .map && $0.quality == .received }
-            ? SpeedDensity.estimate(readings: readings, at: now, targetProfile: plan.isTargetProfile,
-                                   calibration: currentCalibration)
-            : nil
-        fuel = estimate
-
+        // Retain the history integration contract while refreshing the display
+        // from the same model if its latest inputs are still eligible.
+        let volumeRate = batch.contains { $0.signal == .map && $0.quality == .received } ? estimate : nil
         let frame = TripFrame(timestamp: .now, monotonic: now, readings: batch, rpm: rpm?.value,
                               speed: speed?.isFresh(at: now, within: 3) == true ? speed?.value : nil,
-                              fuel: estimate, estimatedEngineStart: startTracker.estimate, connectedAt: connectedAt)
+                              fuel: volumeRate, estimatedEngineStart: startTracker.estimate, connectedAt: connectedAt)
         do {
             let trip = try await archive.record(owner: owner, frame: frame)
             if liveOwner == owner {
