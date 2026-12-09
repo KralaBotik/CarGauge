@@ -54,8 +54,8 @@ struct GlanceActivityInstrument: View {
         let chartReadingHeight: CGFloat? = showCharts ? (tall ? 42 : 36) : nil
         let temperatureWidth = max(0, (size.width - 15) * 0.46)
         let fuelWidth = max(0, size.width - 15 - temperatureWidth)
-        let temperatureTint = temperature == nil ? Color.secondary : palette.tone(for: state.level)
-        let fuelTint = fuel == nil ? Color.secondary : palette.fuel
+        let temperatureTint = temperature == nil ? palette.reading.opacity(0.82) : palette.tone(for: state.level)
+        let fuelTint = fuel == nil ? palette.reading.opacity(0.82) : palette.fuel
         let temperatureTitle = narrow ? "Темп. ОЖ" : "Температура ОЖ"
 
         return VStack(alignment: .leading, spacing: 2) {
@@ -100,7 +100,7 @@ struct GlanceActivityInstrument: View {
                     .font(.system(size: 10, weight: .semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                    .foregroundStyle(alert == nil ? Color.secondary : temperatureTint)
+                    .foregroundStyle(alert == nil ? palette.reading.opacity(0.82) : temperatureTint)
             }
             if let diagnostics = state.diagnostics {
                 smallDiagnostics(diagnostics, noData: noData, test: test,
@@ -109,10 +109,10 @@ struct GlanceActivityInstrument: View {
         }
     }
 
-    private func smallTitle(_ title: String, accessibility: String, tint: Color = .secondary) -> some View {
+    private func smallTitle(_ title: String, accessibility: String, tint: Color? = nil) -> some View {
         Text(title)
             .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(tint)
+            .foregroundStyle(tint ?? palette.reading.opacity(0.82))
             .lineLimit(1)
             .minimumScaleFactor(0.65)
             .accessibilityLabel(accessibility)
@@ -133,7 +133,7 @@ struct GlanceActivityInstrument: View {
         }
         .font(.system(size: 10))
         .monospacedDigit()
-        .foregroundStyle(.secondary)
+        .foregroundStyle(palette.reading.opacity(0.82))
         .lineLimit(1)
         .minimumScaleFactor(0.65)
     }
