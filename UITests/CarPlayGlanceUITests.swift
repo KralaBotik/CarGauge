@@ -20,6 +20,10 @@ final class CarPlayGlanceUITests: XCTestCase {
             XCTAssertFalse(card.label.contains("Замер"))
             XCTAssertFalse(card.label.contains("BLE"))
         }
+        XCTAssertTrue(tall.label.contains("График температуры"))
+        XCTAssertTrue(tall.label.contains("График расхода"))
+        XCTAssertFalse(narrow.label.contains("График температуры"))
+        XCTAssertFalse(narrow.label.contains("График расхода"))
         capture(app, "50-CarPlay-Temperature-Priority")
         tap("carplay-concept-equal", in: app)
         capture(app, "51-CarPlay-Equal-Columns")
@@ -47,6 +51,8 @@ final class CarPlayGlanceUITests: XCTestCase {
         tap("carplay-state-stale", in: app)
         XCTAssertTrue(wide.label.contains("Нет свежих данных"))
         XCTAssertFalse(wide.label.contains("92"))
+        XCTAssertFalse(tall.label.contains("График температуры"))
+        XCTAssertFalse(tall.label.contains("График расхода"))
         capture(app, "56-CarPlay-Lost-Link")
         tap("carplay-state-diagnosis", in: app)
         for card in [wide, narrow, tall] {
@@ -55,6 +61,8 @@ final class CarPlayGlanceUITests: XCTestCase {
             XCTAssertTrue(card.label.contains("OBD"))
             XCTAssertTrue(card.label.contains("л/100 км"))
         }
+        XCTAssertFalse(tall.label.contains("График температуры"))
+        XCTAssertFalse(tall.label.contains("График расхода"))
         capture(app, "57-CarPlay-Diagnostics")
     }
 
@@ -62,9 +70,12 @@ final class CarPlayGlanceUITests: XCTestCase {
         let app = launch("light")
         let wide = app.descendants(matching: .any)["carplay-card-wide"].firstMatch
         let narrow = app.descendants(matching: .any)["carplay-card-narrow"].firstMatch
+        let tall = app.descendants(matching: .any)["carplay-card-tall"].firstMatch
         XCTAssertTrue(wide.waitForExistence(timeout: 20))
         XCTAssertTrue(narrow.waitForExistence(timeout: 20))
         XCTAssertTrue(narrow.label.contains("л/100 км"))
+        XCTAssertTrue(tall.label.contains("График температуры"))
+        XCTAssertTrue(tall.label.contains("График расхода"))
         capture(app, "58-CarPlay-Light")
         tap("carplay-state-fuelExpired", in: app)
         for card in [wide, narrow] {
@@ -72,6 +83,8 @@ final class CarPlayGlanceUITests: XCTestCase {
             XCTAssertTrue(card.label.contains("—"))
             XCTAssertFalse(card.label.contains("л/100 км"))
         }
+        XCTAssertTrue(tall.label.contains("График температуры"))
+        XCTAssertFalse(tall.label.contains("График расхода"))
         capture(app, "59-CarPlay-Fuel-Expired")
     }
 
