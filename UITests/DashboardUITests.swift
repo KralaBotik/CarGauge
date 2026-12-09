@@ -376,7 +376,7 @@ final class DashboardUITests: XCTestCase {
     @MainActor func testReleaseIgnoresTestLaunchFlags() {
         let app = XCUIApplication()
         app.launchArguments = ["--telemetry-history-fixture", "--diagnostic-survey-fixture", "--simulation-scenario", "overheat", "--adapter-list-fixture", "--adapter-waiting-fixture",
-                               "--glance-preview-fixture", "--connected-dashboard-fixture"]
+                               "--glance-preview-fixture", "--carplay-layout-fixture", "--connected-dashboard-fixture"]
         app.launch()
         XCTAssertTrue(app.buttons["find-adapter"].waitForExistence(timeout: responseTimeout))
         XCTAssertFalse(app.staticTexts["coolant-value"].exists)
@@ -388,7 +388,7 @@ final class DashboardUITests: XCTestCase {
     @MainActor func testReleaseUpgradeRetainsPreferences() {
         let app = XCUIApplication()
         app.launchArguments = ["--telemetry-history-fixture", "--diagnostic-survey-fixture", "--simulation-scenario", "overheat", "--adapter-list-fixture", "--adapter-waiting-fixture",
-                               "--glance-preview-fixture", "--connected-dashboard-fixture"]
+                               "--glance-preview-fixture", "--carplay-layout-fixture", "--connected-dashboard-fixture"]
         app.launch()
         XCTAssertTrue(app.buttons["retry-connection"].waitForExistence(timeout: responseTimeout))
         XCTAssertFalse(app.staticTexts["coolant-value"].exists)
@@ -419,8 +419,8 @@ final class DashboardUITests: XCTestCase {
     }
 }
 
-private extension XCUIElement {
-    @MainActor func waitForTemperature(_ degrees: Int, timeout: TimeInterval) -> Bool {
+extension XCUIElement {
+    @MainActor fileprivate func waitForTemperature(_ degrees: Int, timeout: TimeInterval) -> Bool {
         let temperature = "\(degrees) °C"
         return wait(for: NSPredicate(format: "exists == YES AND (value == %@ OR label CONTAINS %@)", temperature, temperature), timeout: timeout)
     }
