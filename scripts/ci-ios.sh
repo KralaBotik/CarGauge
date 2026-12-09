@@ -11,6 +11,7 @@ if [[ "${1:-full}" != full ]]; then
   echo "Usage: scripts/ci-ios.sh [full]" >&2
   exit 2
 fi
+simulator_arch="$(uname -m)"
 scheme=CarGauge
 test_target=CarGaugeUITests
 ipa=CarGauge.ipa
@@ -39,7 +40,7 @@ if simulator="$(printf '%s\n' "$devices" | python3 scripts/select_simulator.py)"
   run_debug_ui() {
     local result="$1" log="$2"
     xcodebuild -project CarGauge.xcodeproj -scheme "$scheme" \
-      -destination "platform=iOS Simulator,arch=arm64,id=$simulator" \
+      -destination "platform=iOS Simulator,arch=$simulator_arch,id=$simulator" \
       -derivedDataPath "$derived" -parallel-testing-enabled NO ONLY_ACTIVE_ARCH=YES \
       -resultBundlePath "$output/$result.xcresult" test 2>&1 | tee "$output/$log"
   }
@@ -53,7 +54,7 @@ if simulator="$(printf '%s\n' "$devices" | python3 scripts/select_simulator.py)"
   fi
   if [[ "$status" -eq 0 ]]; then
     if ! xcodebuild -project CarGauge.xcodeproj -scheme "$scheme" -configuration Release \
-      -destination "platform=iOS Simulator,arch=arm64,id=$simulator" \
+      -destination "platform=iOS Simulator,arch=$simulator_arch,id=$simulator" \
       -derivedDataPath "$derived" -parallel-testing-enabled NO ONLY_ACTIVE_ARCH=YES \
       -resultBundlePath "$output/CarGauge-ReleaseUI.xcresult" \
       "-only-testing:$test_target/DashboardUITests/testReleaseIgnoresTestLaunchFlags" test \

@@ -2,6 +2,7 @@
 set -euo pipefail
 
 simulator="$1"
+simulator_arch="$(uname -m)"
 output="$2"
 derived="$3"
 old="$output/Legacy"
@@ -12,7 +13,7 @@ mkdir -p "$old"
 git archive "$base" | tar -xf - -C "$old"
 (cd "$old" && xcodegen generate --spec project.yml)
 xcodebuild -project "$old/CarGauge.xcodeproj" -scheme CarGauge -configuration Release \
-  -destination "platform=iOS Simulator,arch=arm64,id=$simulator" \
+  -destination "platform=iOS Simulator,arch=$simulator_arch,id=$simulator" \
   -derivedDataPath "$old/DerivedData" ONLY_ACTIVE_ARCH=YES build
 
 # Reuse only the disposable simulator created by CI. Install the old product first.
@@ -138,7 +139,7 @@ PY
 xcrun simctl terminate "$simulator" "$bundle"
 
 xcodebuild -project CarGauge.xcodeproj -scheme CarGauge -configuration Release \
-  -destination "platform=iOS Simulator,arch=arm64,id=$simulator" \
+  -destination "platform=iOS Simulator,arch=$simulator_arch,id=$simulator" \
   -derivedDataPath "$derived" -parallel-testing-enabled NO ONLY_ACTIVE_ARCH=YES \
   -resultBundlePath "$output/CarGauge-ReleaseUpgrade.xcresult" \
   -only-testing:CarGaugeUITests/DashboardUITests/testReleaseUpgradeRetainsPreferences test
