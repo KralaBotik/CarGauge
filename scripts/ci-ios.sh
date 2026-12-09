@@ -78,6 +78,11 @@ else
   status=1
 fi
 
+if [[ "$status" -ne 0 ]]; then
+  echo "Simulator checks failed. Diagnostics: $output"
+  exit "$status"
+fi
+
 if xcodebuild -project CarGauge.xcodeproj -scheme "$scheme" -configuration Release \
   -destination 'generic/platform=iOS' -derivedDataPath "$derived" \
   -resultBundlePath "$output/CarGauge-Device.xcresult" CODE_SIGNING_ALLOWED=NO build \

@@ -213,7 +213,7 @@ struct GlancePreviewFixture: View {
         let displayed = mode != .noGroup && sample.isCurrent(at: evaluationDate) ? sample : nil
         let state = CarGaugeAttributes.ContentState(coolant: sample.temperature, sampleDate: sampleDate, level: .normal)
 
-        ScrollView {
+        return ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Проверка экранов").font(.title2.bold())
                 HStack {
