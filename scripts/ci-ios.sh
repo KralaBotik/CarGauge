@@ -91,6 +91,7 @@ if xcodebuild -project CarGauge.xcodeproj -scheme "$scheme" -configuration Relea
     fi
     python3 scripts/package_ipa.py --flavor full --app "$app" "$output/$ipa" \
       2>&1 | tee -a "$output/CarGauge-Device.log"
+    python3 scripts/record_build.py "$output/$ipa" "$runtime"
   fi
 else
   status=1
