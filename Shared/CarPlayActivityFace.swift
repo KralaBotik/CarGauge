@@ -18,18 +18,124 @@ struct GlanceActivityInstrument: View {
 
     var body: some View {
         Group {
-            if let evaluationDate {
-                content(at: evaluationDate)
-            } else {
-                TimelineView(.explicit(state.redrawDates(from: .now))) { context in
-                    content(at: context.date)
+            if isSmall {
+                GeometryReader { geometry in
+                    withEvaluationDate { date in smallContent(at: date, size: geometry.size) }
+                        .frame(width: geometry.size.width, height: geometry.size.height, alignment: .leading)
                 }
+            } else {
+                withEvaluationDate { date in content(at: date) }
             }
         }
         .padding(.horizontal, isSmall ? 7 : 12)
         .padding(.vertical, isSmall ? 5 : 9)
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private func withEvaluationDate<Content: View>(@ViewBuilder make: @escaping (Date) -> Content) -> some View {
+        if let evaluationDate {
+            make(evaluationDate)
+        } else {
+            TimelineView(.explicit(state.redrawDates(from: .now))) { context in make(context.date) }
+        }
+    }
+
+    private func smallContent(at date: Date, size: CGSize) -> some View {
+        let temperature = state.temperature(at: date, systemIsStale: isStale)
+        let fuel = state.currentFuel(at: date, systemIsStale: isStale)
+        let noData = temperature == nil && fuel == nil
+        let alert = temperature.flatMap { _ in state.level.glanceTitle }
+        let diagnostic = state.diagnostics != nil
+        let test = source == .simulator
+        let narrow = size.width < 190
+        let tall = size.height >= 84
+        let showCharts = !narrow && !diagnostic && size.height >= (alert != nil || test ? 84 : 64)
+        let chartReadingHeight: CGFloat? = showCharts ? (tall ? 42 : 36) : nil
+        let temperatureWidth = max(0, (size.width - 15) * 0.46)
+        let fuelWidth = max(0, size.width - 15 - temperatureWidth)
+        let temperatureTint = temperature == nil ? Color.secondary : palette.tone(for: state.level)
+        let fuelTint = fuel == nil ? Color.secondary : palette.fuel
+        let temperatureTitle = narrow ? "Темп. ОЖ" : "Температура ОЖ"
+
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .top, spacing: 7) {
+                VStack(alignment: .leading, spacing: 1) {
+                    if diagnostic, let alert {
+                        smallTitle(alert, accessibility: "Температура ОЖ, \(alert)", tint: temperatureTint)
+                    } else {
+                        smallTitle(temperatureTitle, accessibility: "Температура ОЖ")
+                    }
+                    SmallMetric(value: temperature.map(String.init) ?? "—", unit: "°C",
+                                size: diagnostic ? 22 : narrow ? 28 : tall ? 35 : 30, tint: temperatureTint)
+                        .frame(height: chartReadingHeight, alignment: .bottomLeading)
+                    if showCharts, temperature != nil, !state.temperaturePoints.isEmpty {
+                        CarPlaySparkline(points: state.temperaturePoints, window: Int(CarPlayActivityState.temperatureWindow),
+                                          minimumSpan: 18, tint: temperatureTint, height: tall ? 13 : 10,
+                                          accessibilityTitle: "График температуры")
+                    }
+                }
+                .frame(width: temperatureWidth, alignment: .leading)
+                Rectangle().fill(Color.primary.opacity(0.14))
+                    .frame(width: 1, height: diagnostic ? 24 : 34)
+                    .padding(.top, 2)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    smallTitle("Мгн. расход", accessibility: "Мгновенный расход")
+                    SmallMetric(value: fuel.map { $0.approximation(locale: locale) } ?? "—", unit: fuel?.unit.title,
+                                size: diagnostic ? 19 : narrow ? 22 : tall ? 27 : 24, tint: fuelTint,
+                                stacksUnit: narrow && !diagnostic && fuel?.unit == .litresPer100km)
+                        .frame(height: chartReadingHeight, alignment: .bottomLeading)
+                    if showCharts, let fuel, !state.fuelPoints.isEmpty {
+                        CarPlaySparkline(points: state.fuelPoints, window: Int(CarPlayActivityState.fuelWindow),
+                                          minimumSpan: fuel.unit == .litresPerHour ? 1.5 : 6, tint: fuelTint,
+                                          height: tall ? 13 : 10, accessibilityTitle: "График расхода")
+                    }
+                }
+                .frame(width: fuelWidth, alignment: .leading)
+            }
+            if !diagnostic, noData || alert != nil || test {
+                let status = noData ? "Нет свежих данных" : alert ?? ""
+                Text([status, test ? "Тестовые данные" : ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.system(size: 10, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .foregroundStyle(alert == nil ? Color.secondary : temperatureTint)
+            }
+            if let diagnostics = state.diagnostics {
+                smallDiagnostics(diagnostics, noData: noData, test: test,
+                                 temperatureWidth: temperatureWidth, fuelWidth: fuelWidth)
+            }
+        }
+    }
+
+    private func smallTitle(_ title: String, accessibility: String, tint: Color = .secondary) -> some View {
+        Text(title)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(tint)
+            .lineLimit(1)
+            .minimumScaleFactor(0.65)
+            .accessibilityLabel(accessibility)
+    }
+
+    private func smallDiagnostics(_ value: CarPlayActivityDiagnostics, noData: Bool, test: Bool,
+                                  temperatureWidth: CGFloat, fuelWidth: CGFloat) -> some View {
+        let moment = state.sampleDate.map { $0.formatted(.dateTime.hour().minute().second().locale(locale)) } ?? "—"
+        let observation = "Замер ОЖ \(moment) · #\(value.publication)" + (test ? " · Тестовые данные" : "")
+        return VStack(alignment: .leading, spacing: 1) {
+            Text(observation)
+            HStack(spacing: 15) {
+                Text("BLE: \(value.ble)").frame(width: temperatureWidth, alignment: .leading)
+                Text("OBD: \(noData ? "нет данных" : value.obd)")
+                    .accessibilityLabel(noData ? "OBD: Нет свежих данных" : "OBD: \(value.obd)")
+                    .frame(width: fuelWidth, alignment: .leading)
+            }
+        }
+        .font(.system(size: 10))
+        .monospacedDigit()
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+        .minimumScaleFactor(0.65)
     }
 
     private func content(at now: Date) -> some View {
@@ -173,6 +279,47 @@ private extension CarPlayFuelReading {
     }
 }
 
+private struct SmallMetric: View {
+    let value: String
+    let unit: String?
+    let size: CGFloat
+    let tint: Color
+    var stacksUnit = false
+
+    var body: some View {
+        Group {
+            if stacksUnit {
+                VStack(alignment: .leading, spacing: 0) {
+                    digits
+                    units
+                }
+            } else {
+                HStack(alignment: .firstTextBaseline, spacing: 3) {
+                    digits
+                    units
+                }
+            }
+        }
+        .foregroundStyle(tint)
+    }
+
+    private var digits: some View {
+        Text(value)
+            .font(.system(size: size, weight: .semibold))
+            .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
+    }
+
+    @ViewBuilder private var units: some View {
+        if let unit {
+            Text(unit)
+                .font(.system(size: 10, weight: .medium))
+                .fixedSize()
+        }
+    }
+}
+
 private struct CarPlayMetric: View {
     let value: String
     let unit: String?
@@ -216,6 +363,7 @@ private struct CarPlaySparkline: View {
     let minimumSpan: Double
     let tint: Color
     var height: CGFloat = 15
+    var accessibilityTitle: String? = nil
 
     var body: some View {
         Canvas { context, size in
@@ -246,7 +394,9 @@ private struct CarPlaySparkline: View {
             context.stroke(stroke, with: .color(tint), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
         }
         .frame(height: height)
-        .accessibilityHidden(true)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityTitle ?? "")
+        .accessibilityHidden(accessibilityTitle == nil)
     }
 }
 
