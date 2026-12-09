@@ -155,10 +155,7 @@ final class DashboardUITests: XCTestCase {
         XCTAssertTrue(odometer.waitForNonExistence(timeout: responseTimeout))
         XCTAssertTrue(app.buttons["maintenance-add-odometer"].waitForExistence(timeout: responseTimeout))
 
-        let journal = app.buttons["Журнал"]
-        XCTAssertTrue(journal.wait(for: \.isHittable, toEqual: true, timeout: responseTimeout))
-        journal.tap()
-        XCTAssertTrue(journal.wait(for: \.isSelected, toEqual: true, timeout: responseTimeout))
+        selectMaintenanceSection("Журнал", in: app)
         let add = app.buttons["maintenance-add-record"]
         XCTAssertTrue(add.waitForExistence(timeout: responseTimeout))
         snapshot(app, named: "19-Maintenance-Journal")
@@ -168,10 +165,7 @@ final class DashboardUITests: XCTestCase {
         snapshot(app, named: "20-Maintenance-Editor")
         closeEditor.tap()
         XCTAssertTrue(closeEditor.waitForNonExistence(timeout: responseTimeout))
-        let fuelTab = app.buttons["Топливо"]
-        XCTAssertTrue(fuelTab.wait(for: \.isHittable, toEqual: true, timeout: responseTimeout))
-        fuelTab.tap()
-        XCTAssertTrue(fuelTab.wait(for: \.isSelected, toEqual: true, timeout: responseTimeout))
+        selectMaintenanceSection("Топливо", in: app)
         XCTAssertTrue(app.buttons["maintenance-add-fill"].waitForExistence(timeout: responseTimeout))
         snapshot(app, named: "21-Maintenance-Fuel")
         app.buttons["maintenance-add-fill"].tap()
@@ -179,10 +173,7 @@ final class DashboardUITests: XCTestCase {
         snapshot(app, named: "27-Refuel-Editor")
         closeEditor.tap()
         XCTAssertTrue(closeEditor.waitForNonExistence(timeout: responseTimeout))
-        let catalog = app.buttons["Каталог"]
-        XCTAssertTrue(catalog.wait(for: \.isHittable, toEqual: true, timeout: responseTimeout))
-        catalog.tap()
-        XCTAssertTrue(catalog.wait(for: \.isSelected, toEqual: true, timeout: responseTimeout))
+        selectMaintenanceSection("Каталог", in: app)
         let engine = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Двигатель")).firstMatch
         XCTAssertTrue(engine.waitForExistence(timeout: responseTimeout))
         engine.tap()
@@ -193,6 +184,15 @@ final class DashboardUITests: XCTestCase {
         app.buttons["prepare-report-json"].tap()
         XCTAssertTrue(app.buttons["share-report-file"].waitForExistence(timeout: responseTimeout))
         snapshot(app, named: "23-Maintenance-Export")
+    }
+
+    @MainActor private func selectMaintenanceSection(_ title: String, in app: XCUIApplication) {
+        let segment = app.buttons[title]
+        XCTAssertTrue(segment.wait(for: \.isHittable, toEqual: true, timeout: responseTimeout))
+        // A standard XCTest tap sometimes left the old segment selected after
+        // a sheet dismissal on Intel. Exercise the visible segment directly.
+        segment.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(segment.wait(for: \.isSelected, toEqual: true, timeout: responseTimeout))
     }
 
     @MainActor func testMonitoringRuleDetailsAndReadOnlyHistory() {
