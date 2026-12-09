@@ -18,7 +18,9 @@ import Foundation
     static let shared = AutonomousStartProbe()
     private static let identifier = "CarGauge.autonomous-probe.v1"
     private static let consentKey = "carGauge.autonomous-probe-consent"
-    private static let ticketKey = "carGauge.autonomous-probe-ticket"
+    private static let ticketFile = URL.applicationSupportDirectory
+        .appending(path: "CarPlayAutonomy", directoryHint: .isDirectory)
+        .appending(path: "Trial.json", directoryHint: .notDirectory)
 
     @Published private(set) var hasConsent = UserDefaults.standard.bool(forKey: consentKey)
     @Published private(set) var isEngaged = false
@@ -42,10 +44,11 @@ import Foundation
 
     func resumePendingAtLaunch() {
         guard central == nil, !isEngaged,
-              let data = UserDefaults.standard.data(forKey: Self.ticketKey),
+              let data = try? Data(contentsOf: Self.ticketFile),
               let saved = try? JSONDecoder().decode(AutonomousStartTicket.self, from: data) else { return }
         guard hasConsent, verifiedID == saved.adapter else {
-            UserDefaults.standard.removeObject(forKey: Self.ticketKey)
+            // Recover only to close the last OS operation after consent or the adapter changes.
+            begin(saved.consuming(for: saved.adapter) ?? saved)
             return
         }
         begin(saved)
@@ -54,8 +57,10 @@ import Foundation
     func arm() {
         guard hasConsent, !isEngaged, let verifiedID else { return }
         let ticket = AutonomousStartTicket(adapter: verifiedID)
-        guard let data = try? JSONEncoder().encode(ticket) else { return }
-        UserDefaults.standard.set(data, forKey: Self.ticketKey)
+        guard save(ticket) else {
+            status = "Не удалось записать испытание"
+            return
+        }
         begin(ticket)
         record(.autonomyArmed, ticket: ticket)
     }
@@ -79,7 +84,6 @@ import Foundation
     }
 
     private func finish(_ message: String) {
-        UserDefaults.standard.removeObject(forKey: Self.ticketKey)
         ticket = nil
         observation?.cancel()
         deadline?.cancel()
@@ -94,18 +98,15 @@ import Foundation
         peripheral = nil
         central = nil
         link = nil
+        try? FileManager.default.removeItem(at: Self.ticketFile)
         isEngaged = false
         status = message
     }
 
     private func resolve(_ manager: CBCentralManager) {
         guard let ticket, manager.state == .poweredOn, link == nil else { return }
-        guard verifiedID == ticket.adapter else {
-            finish("Сохранённый адаптер изменился")
-            return
-        }
         let cached = peripheral ?? manager.retrievePeripherals(withIdentifiers: [ticket.adapter]).first
-        if ticket.isConsumed {
+        if ticket.isConsumed || !hasConsent || verifiedID != ticket.adapter {
             peripheral = cached
             record(.autonomyCancelled, ticket: ticket, reason: .interrupted)
             finish("Прерванное испытание закрыто")
@@ -139,12 +140,11 @@ import Foundation
               AutonomousStartProbePolicy.matches(armed: ticket.adapter, verified: verifiedID,
                                                  observed: device.identifier) else { return }
         // Unarm before I/O, including across crashes and system process eviction.
-        guard let consumed = ticket.consuming(for: device.identifier),
-              let data = try? JSONEncoder().encode(consumed) else {
-            finish("Испытание уже было использовано")
+        guard let consumed = ticket.consuming(for: device.identifier), save(consumed) else {
+            record(.autonomyInconclusive, ticket: ticket, reason: .interrupted)
+            finish("Не удалось зафиксировать завершение ожидания")
             return
         }
-        UserDefaults.standard.set(data, forKey: Self.ticketKey)
         self.ticket = consumed
         let transport = BLETransport(targetID: ticket.adapter)
         guard transport.adoptConnectedPeripheral(device, central: manager) else {
@@ -194,6 +194,21 @@ import Foundation
                             reason: (error as? OBDError == .timeout || error is SupplementaryTimeout) ? .timeout : .transport)
                 self.finish("Связь прервалась до подтверждения показаний")
             }
+        }
+    }
+
+    private func save(_ ticket: AutonomousStartTicket) -> Bool {
+        do {
+            var directory = Self.ticketFile.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            try directory.setResourceValues(values)
+            try JSONEncoder().encode(ticket)
+                .write(to: Self.ticketFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            return true
+        } catch {
+            return false
         }
     }
 

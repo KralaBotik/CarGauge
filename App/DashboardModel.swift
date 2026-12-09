@@ -494,6 +494,7 @@ enum MeasurementPhase {
             endActivity()
             return
         }
+        guard systemControlDeadline == nil else { return }
         startActivity(automatically: false)
     }
 
@@ -547,7 +548,7 @@ enum MeasurementPhase {
                 failure = .interrupted
                 throw CancellationError()
             }
-            guard runID == owner, isRunning else {
+            guard runID == owner, isRunning, !isAdapterSetupOpen else {
                 failure = .noData
                 throw MonitoringControlError.noTelemetry
             }
