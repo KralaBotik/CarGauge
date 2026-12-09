@@ -197,6 +197,8 @@ struct GaugeSettingsView: View {
             }
             #endif
 
+            AutonomousStartSettings(model: model)
+
             GaugeSection(title: "Уведомления") {
                 Button("Разрешить предупреждения о температуре") {
                     Task { await model.requestWarningNotifications() }

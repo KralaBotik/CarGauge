@@ -17,6 +17,18 @@ struct BLEDevice: Identifiable {
     }
 }
 
+struct BLEAdvertisingEvidence: Equatable {
+    let name: String?
+    let services: [String]
+    let company: UInt16?
+
+    var text: String {
+        let serviceList = services.isEmpty ? "не объявлены" : services.joined(separator: ", ")
+        let manufacturer = company.map { String(format: "0x%04X", $0) } ?? "не объявлен"
+        return "Имя в рекламе — \(name ?? "не объявлено"). Сервисы — \(serviceList). Company ID — \(manufacturer)."
+    }
+}
+
 enum BLEScanState: Equatable {
     case idle
     case scanning
@@ -65,6 +77,8 @@ enum BLEDiagnostic: Equatable {
     private static let profiles = [Profile("18F0", "2AF0", "2AF1"), Profile("FFF0", "FFF1", "FFF2"), Profile("FFE0", "FFE1", "FFE1")]
     @Published private(set) var devices: [BLEDevice] = []
     @Published private(set) var scanState: BLEScanState = .idle
+    @Published private(set) var advertisingEvidence: BLEAdvertisingEvidence?
+    private var evidenceTarget: UUID?
     @Published private(set) var diagnostic = "Адаптер не выбран"
     @Published private(set) var diagnosticDetail: BLEDiagnostic = .noSelection
     @Published private(set) var selectedID: UUID?
@@ -88,6 +102,9 @@ enum BLEDiagnostic: Equatable {
     private var discoveredPeripherals: [UUID: CBPeripheral] = [:]
     private var advertisementNames: [UUID: String] = [:]
     private var discoveryRSSI: [UUID: Int] = [:]
+    var allowsSelectionScanning = true
+    private var adoptedPeripheral: CBPeripheral?
+    private var usesBorrowedManager = false
     private var peripheral: CBPeripheral?
     private var writeCharacteristic: CBCharacteristic?
     private var notifyCharacteristic: CBCharacteristic?
@@ -141,10 +158,12 @@ enum BLEDiagnostic: Equatable {
         return true
     }
 
-    func discover(extended: Bool = false) {
+    func discover(extended: Bool = false, evidenceTarget: UUID? = nil) {
         guard !closed, connectWaiter == nil, !ready else { return }
         if discovering { finishDiscovery(state: .idle) }
         devices = []
+        self.evidenceTarget = evidenceTarget
+        advertisingEvidence = nil
         discoveredPeripherals.removeAll()
         advertisementNames.removeAll()
         discoveryRSSI.removeAll()
@@ -202,6 +221,17 @@ enum BLEDiagnostic: Equatable {
         devices.sort {
             $0.hasOBDName == $1.hasOBDName ? $0.rssi > $1.rssi : $0.hasOBDName
         }
+    }
+
+    /// Hand off a system-established link without opening a second central.
+    func adoptConnectedPeripheral(_ device: CBPeripheral, central: CBCentralManager) -> Bool {
+        guard manager == nil, !closed, device.identifier == selectedID,
+              central.state == .poweredOn, device.state == .connected else { return false }
+        manager = central
+        central.delegate = self
+        adoptedPeripheral = device
+        usesBorrowedManager = true
+        return true
     }
 
     func connect() async throws {
@@ -299,6 +329,15 @@ enum BLEDiagnostic: Equatable {
               let manager, let selectedID else { return }
         switch manager.state {
         case .poweredOn:
+            if let device = adoptedPeripheral {
+                adoptedPeripheral = nil
+                guard device.state == .connected else {
+                    fail(OBDError.disconnected, detail: .disconnected)
+                    return
+                }
+                attach(device, retrieved: false)
+                return
+            }
             let retrieved = manager.retrievePeripherals(withIdentifiers: [selectedID])
             let connected = manager.retrieveConnectedPeripherals(withServices: Self.profiles.map(\.service))
             if let device = connected.first(where: { $0.identifier == selectedID })
@@ -325,6 +364,10 @@ enum BLEDiagnostic: Equatable {
 
     private func scanForSelection() {
         guard connectWaiter != nil, !closed, let selectedID else { return }
+        guard allowsSelectionScanning else {
+            fail(OBDError.disconnected, detail: .disconnected)
+            return
+        }
         retrievalDeadline?.cancel()
         retrievalDeadline = nil
         scanningForSelection = true
@@ -436,8 +479,11 @@ enum BLEDiagnostic: Equatable {
             peripheral.delegate = nil
             manager?.cancelPeripheralConnection(peripheral)
         }
+        if let adoptedPeripheral { manager?.cancelPeripheralConnection(adoptedPeripheral) }
+        adoptedPeripheral = nil
         // A powered-off manager can report the next radio-on edge without scanning.
-        if detail != .poweredOff { manager?.delegate = nil }
+        if detail != .poweredOff || usesBorrowedManager { manager?.delegate = nil }
+        if usesBorrowedManager { manager = nil }
         discoveredPeripherals.removeAll()
         advertisementNames.removeAll()
         discoveryRSSI.removeAll()
@@ -517,6 +563,20 @@ extension BLETransport: @preconcurrency CBCentralManagerDelegate {
         }
         guard discovering else { return }
         let id = device.identifier
+        if id == evidenceTarget {
+            let identifiers = (advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? [])
+            let manufacturerData = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data
+            let company = manufacturerData.flatMap { bytes -> UInt16? in
+                guard bytes.count >= 2 else { return nil }
+                return UInt16(bytes[bytes.startIndex]) | UInt16(bytes[bytes.startIndex + 1]) << 8
+            }
+            let name = BLEAdvertisementName.clean(advertisementData[CBAdvertisementDataLocalNameKey] as? String)
+            let previous = advertisingEvidence
+            let evidence = BLEAdvertisingEvidence(name: name ?? previous?.name,
+                services: Array(Set(identifiers.map(\.uuidString) + (previous?.services ?? [])).sorted().prefix(12)),
+                company: company ?? previous?.company)
+            if previous != evidence { advertisingEvidence = evidence }
+        }
         if let oldDevice = discoveredPeripherals[id], oldDevice !== device {
             oldDevice.delegate = nil
         }

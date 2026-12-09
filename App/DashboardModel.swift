@@ -8,6 +8,7 @@ enum MeasurementPhase {
 }
 
 @MainActor final class DashboardModel: ObservableObject {
+    static let shared = DashboardModel()
     @Published private(set) var coolant: Reading?
     @Published private(set) var supplementary: TelemetrySnapshot?
     @Published private(set) var history: [WarmupHistory.Point] = []
@@ -117,12 +118,7 @@ enum MeasurementPhase {
 
     let drive = DriveMonitor()
     private let presentation = TelemetryPresentation()
-    let carPlayJournal = CarPlayDiagnosticJournal(
-        directory: URL.applicationSupportDirectory.appending(path: "CarPlayDiagnostics", directoryHint: .isDirectory),
-        appVersion: [Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
-                     Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String]
-            .compactMap { $0 }.joined(separator: "+"),
-        osVersion: ProcessInfo.processInfo.operatingSystemVersionString)
+    let carPlayJournal = CarPlayRuntimeJournal.journal
     var carPlayDiagnosticSession: UUID { runID }
     private var sceneJournalPhase: CarPlayDiagnosticJournal.Kind?
     private var didObserveEngineSession = false
@@ -142,6 +138,11 @@ enum MeasurementPhase {
     private var runID = UUID()
     private var monitor = OverheatMonitor()
     private var warmup = WarmupHistory()
+    private var didPreparePresentation = false
+    private var systemControlDeadline: ContinuousClock.Instant?
+    private var systemControlRunningSample: Date?
+    private var unverifiedControlOwner: UUID?
+    private var isAwaitingSystemControl: Bool { systemControlDeadline.map { .now < $0 } ?? false }
     private var started = false
     private var sceneIsActive = false
     private var backgroundSince: ContinuousClock.Instant?
@@ -201,6 +202,7 @@ enum MeasurementPhase {
         sceneIsActive = active
         presentation.isForeground = active
         ble.allowsUnfilteredScan = active
+        if active { ble.allowsSelectionScanning = true }
         let scene: CarPlayDiagnosticJournal.Kind = active ? .foreground : (background ? .background : .inactive)
         if scene != sceneJournalPhase {
             sceneJournalPhase = scene
@@ -210,7 +212,7 @@ enum MeasurementPhase {
         if background {
             discoveryBLE.cancelDiscovery()
             if source == .vehicle, isRunning, (phase == .connecting || phase == .retrying),
-               !canRecoverInBackground {
+               !canRecoverInBackground, !isAwaitingSystemControl {
                 if pendingAdapterID != nil {
                     pendingAdapterID = nil
                     pendingAdapterName = nil
@@ -223,7 +225,7 @@ enum MeasurementPhase {
         if !started {
             guard active else { return }
             started = true
-            presentation.cleanUpPreviousRun()
+            preparePresentationOnce()
             #if DEBUG
             if waitingFixture {
                 hasConfiguredAdapter = true
@@ -232,7 +234,8 @@ enum MeasurementPhase {
                 return
             }
             #endif
-            if source == .simulator || (autoConnect && adapterPreferences.preferredID != nil) { start() }
+            if !isRunning, !AutonomousStartProbe.shared.isEngaged,
+               source == .simulator || (autoConnect && adapterPreferences.preferredID != nil) { start() }
             Task { await refreshNotificationPermission() }
             return
         }
@@ -253,7 +256,8 @@ enum MeasurementPhase {
             presentation.markTemperatureUnavailable()
         }
         if source == .vehicle, adapterPreferences.preferredID != nil, !isAdapterSetupOpen,
-           autoConnect, !manuallyStopped, !isRunning, (phase != .parked || returningFromBackground) {
+           autoConnect, !manuallyStopped, !isRunning, !AutonomousStartProbe.shared.isEngaged,
+           (phase != .parked || returningFromBackground) {
             start(preservingHistory: true)
         } else {
             startAutomaticActivityIfPossible()
@@ -326,6 +330,7 @@ enum MeasurementPhase {
 
     func openAdapterSetup() {
         guard !isAdapterSetupOpen else { return }
+        AutonomousStartProbe.shared.cancel()
         isAdapterSetupOpen = true
         adapterSetupMessage = nil
         discoverAdapters()
@@ -338,7 +343,8 @@ enum MeasurementPhase {
         #endif
         guard source == .vehicle else { return }
         adapterSetupMessage = nil
-        discoveryBLE.discover(extended: extended)
+        let evidenceTarget = AutonomousStartProbe.shared.hasConsent ? adapterPreferences.verifiedID : nil
+        discoveryBLE.discover(extended: extended, evidenceTarget: evidenceTarget)
     }
 
     func leaveAdapterSetup() {
@@ -367,6 +373,9 @@ enum MeasurementPhase {
     }
 
     func start(preservingHistory: Bool = false) {
+        AutonomousStartProbe.shared.cancel()
+        systemControlRunningSample = nil
+        unverifiedControlOwner = nil
         let previousLevel = level
         let previousMonitor = monitor
         let targetID = pendingAdapterID ?? adapterPreferences.preferredID
@@ -389,6 +398,7 @@ enum MeasurementPhase {
             resetHistory()
         }
         if source == .vehicle && (ble.isClosed || ble.selectedID != targetID) { replaceBLE() }
+        ble.allowsSelectionScanning = sceneIsActive || !isAwaitingSystemControl
         let id = runID
         presentation.measurementSession = id
         didObserveEngineSession = false
@@ -405,6 +415,7 @@ enum MeasurementPhase {
     }
 
     func stop() {
+        AutonomousStartProbe.shared.cancel()
         manuallyStopped = true
         pendingAdapterID = nil
         pendingAdapterName = nil
@@ -415,6 +426,7 @@ enum MeasurementPhase {
     private func replaceBLE() {
         let replacement = BLETransport(targetID: pendingAdapterID ?? adapterPreferences.preferredID)
         replacement.allowsUnfilteredScan = sceneIsActive
+        replacement.allowsSelectionScanning = sceneIsActive || !isAwaitingSystemControl
         ble = replacement
         observeRadioPower()
     }
@@ -485,9 +497,103 @@ enum MeasurementPhase {
         startActivity(automatically: false)
     }
 
+    func armAutonomousProbe() {
+        let probe = AutonomousStartProbe.shared
+        guard sceneIsActive, source == .vehicle, probe.hasConsent, !probe.isEngaged,
+              adapterPreferences.verifiedID != nil, !isAdapterSetupOpen, systemControlDeadline == nil else { return }
+        manuallyStopped = true
+        stopSession()
+        probe.arm()
+    }
+
+    private func preparePresentationOnce() {
+        guard !didPreparePresentation else { return }
+        didPreparePresentation = true
+        presentation.cleanUpPreviousRun()
+    }
+
+    /// The sole caller is the system-performed LiveActivityIntent. The
+    /// request stays inside this invocation, without a reusable background grant.
+    func startFromSystemControl() async throws {
+        guard source == .vehicle, adapterPreferences.verifiedID != nil, !isAdapterSetupOpen else {
+            throw MonitoringControlError.adapterRequired
+        }
+        preparePresentationOnce()
+        if presentation.hasActiveHandle { return }
+        guard systemControlDeadline == nil else { throw MonitoringControlError.inProgress }
+        let limit = ContinuousClock.now.advanced(by: .seconds(AutonomousStartProbePolicy.observationLimit))
+        systemControlDeadline = limit
+        systemControlRunningSample = nil
+        let startedHere = !isRunning
+        if startedHere {
+            start(preservingHistory: true)
+            unverifiedControlOwner = runID
+            if !sceneIsActive { backgroundSince = .now }
+        }
+        let owner = runID
+        var succeeded = false
+        var failure: CarPlayDiagnosticJournal.Reason = .timeLimit
+        logCarPlay(.monitoringControlInvoked)
+        defer {
+            systemControlDeadline = nil
+            systemControlRunningSample = nil
+            if !succeeded {
+                logCarPlay(.monitoringControlFailed, session: owner, reason: failure)
+                if startedHere, runID == owner { pauseSession("Мониторинг не начался", journalReason: .interrupted) }
+            }
+        }
+        while ContinuousClock.now < limit {
+            if Task.isCancelled {
+                failure = .interrupted
+                throw CancellationError()
+            }
+            guard runID == owner, isRunning else {
+                failure = .noData
+                throw MonitoringControlError.noTelemetry
+            }
+            if presentation.hasActiveHandle {
+                succeeded = true
+                return
+            }
+            if let coolant, coolant.timestamp == systemControlRunningSample,
+               coolant.isFresh(at: .now), presentation.canRequestFromSystemControl {
+                do {
+                    try presentation.requestFromSystemControl(coolant: coolant, level: level)
+                } catch {
+                    failure = TelemetryPresentation.controlFailureReason(error)
+                    throw error
+                }
+                if unverifiedControlOwner == owner { unverifiedControlOwner = nil }
+                attemptedAutoActivity = true
+                activityWasAutomatic = false
+                refreshActivityState()
+                succeeded = true
+                return
+            }
+            do { try await Task.sleep(for: .milliseconds(120)) }
+            catch {
+                failure = .interrupted
+                throw error
+            }
+        }
+        throw MonitoringControlError.noTelemetry
+    }
+
+    private enum MonitoringControlError: LocalizedError {
+        case adapterRequired, noTelemetry, inProgress
+        var errorDescription: String? {
+            switch self {
+            case .adapterRequired: "Сначала настройте OBD‑II адаптер в CarGauge."
+            case .noTelemetry: "Свежие показания работающего двигателя не получены. Проверьте зажигание и адаптер."
+            case .inProgress: "CarGauge уже запускает приборы."
+            }
+        }
+    }
+
     private func startAutomaticActivityIfPossible() {
         #if !CARGAUGE_BASIC
         guard autoLiveActivity, !attemptedAutoActivity, !manuallyEndedActivity, sceneIsActive,
+              systemControlDeadline == nil,
               !presentation.hasActivity, coolant?.isFresh(at: Date()) == true else { return }
         attemptedAutoActivity = true
         startActivity(automatically: true)
@@ -669,7 +775,8 @@ enum MeasurementPhase {
                         supplementaryRecovery.allowRPMRetry()
                         rpmRetryAt = nil
                     }
-                    let readVoltage = !recordsDrive || drive.shouldReadVoltage(at: DriveClock.now)
+                    let readVoltage = !isAwaitingSystemControl
+                        && (!recordsDrive || drive.shouldReadVoltage(at: DriveClock.now))
                     var snapshot = try await client.readSupplementary(source: source, coolant: reading,
                         skipping: supplementaryRecovery.skippedSensors, includeVoltage: readVoltage)
                     guard !Task.isCancelled, id == runID else { return }
@@ -678,6 +785,12 @@ enum MeasurementPhase {
                         snapshot.voltageSource = previous.voltageSource
                     }
                     supplementary = snapshot
+                    if isAwaitingSystemControl,
+                       client.latestDriveReadings[.coolant]?.quality == .received,
+                       client.latestDriveReadings[.rpm]?.quality == .received,
+                       AutonomousStartProbePolicy.classify(coolant: reading, rpm: snapshot.rpm, at: .now) == .running {
+                        systemControlRunningSample = reading.timestamp
+                    }
                     let engineSample: (rpm: Reading?, at: Date)
                     let pollDelay: Duration
                     #if DEBUG
@@ -699,7 +812,7 @@ enum MeasurementPhase {
                     #endif
                     let shouldPark = engine.shouldPark(after: engineSample.rpm, at: engineSample.at)
                     retryBudget.didCompleteCycle()
-                    if recordsDrive {
+                    if recordsDrive, unverifiedControlOwner != id {
                         lastCapturedCoolant = reading.timestamp
                         try await drive.capture(owner: id, client: client, background: !sceneIsActive,
                                                 thermal: level, thresholds: thresholds, engineStopped: shouldPark,
@@ -721,7 +834,7 @@ enum MeasurementPhase {
                         defer { publishSurvey(survey) }
                         try await survey.performNext(with: client)
                         guard !Task.isCancelled, id == runID else { return }
-                    } else if recordsDrive && sceneIsActive {
+                    } else if recordsDrive, sceneIsActive, unverifiedControlOwner != id {
                         try await drive.advanceDiagnostics(owner: id, client: client, adapter: configuredName,
                                                            firstObservation: firstObservedOnLink, source: source)
                     }
@@ -750,7 +863,7 @@ enum MeasurementPhase {
                 transport = nil
                 finishSurvey(error.localizedDescription)
                 if recordsDrive {
-                    if let accepted, accepted.timestamp != lastCapturedCoolant,
+                    if unverifiedControlOwner != id, let accepted, accepted.timestamp != lastCapturedCoolant,
                        client.latestDriveReadings[.coolant]?.timestamp == accepted.timestamp {
                         await drive.captureInterruptedPrimary(owner: id, client: client)
                     }

@@ -1,8 +1,18 @@
 import CarGaugeCore
 import Foundation
 import SwiftUI
+import UIKit
+
+@MainActor final class CarGaugeLaunchObserver: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        AutonomousStartProbe.shared.resumePendingAtLaunch()
+        return true
+    }
+}
 
 @main struct CarGaugeApp: App {
+    @UIApplicationDelegateAdaptor(CarGaugeLaunchObserver.self) private var launchObserver
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
     @AppStorage("appearance") private var appearance: GaugeAppearance = .system
@@ -19,7 +29,7 @@ import SwiftUI
         }
         #endif
         fixtureDate = nil
-        _model = StateObject(wrappedValue: DashboardModel())
+        _model = StateObject(wrappedValue: DashboardModel.shared)
     }
 
     var body: some Scene {

@@ -10,11 +10,14 @@ public actor CarPlayDiagnosticJournal {
         case activityStarted, activityPublished, activityUpdateReturned, activityStale, activityEnded
         case pollStopped, retryScheduled, retryExhausted, backgroundBudgetExhausted, sessionBudgetExhausted
         case incident
+        case autonomyArmed, autonomyRestored, autonomyAdapterConnected, autonomyEngineObserved
+        case autonomyEngineStopped, autonomyInconclusive, autonomyActivityNeedsUserAction, autonomyCancelled
+        case monitoringControlInvoked, monitoringControlFailed
     }
 
     public enum Reason: String, Codable, Sendable {
         case manual, engineOff, bluetoothUnavailable, transport, coreBluetooth, timeout, invalidResponse
-        case noData, outOfRange, background, stale, timeLimit, denied, interrupted, unknown
+        case noData, outOfRange, background, stale, timeLimit, denied, interrupted, unknown, activityVisibility
     }
 
     public struct Event: Codable, Equatable, Sendable {

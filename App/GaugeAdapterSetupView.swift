@@ -77,6 +77,12 @@ private struct AdapterList: View {
                     .accessibilityIdentifier("validating-adapter")
             } else {
                 discoveryStatus
+                if let evidence = ble.advertisingEvidence {
+                    DisclosureGroup("Реклама сохранённого адаптера") {
+                        Text(evidence.text).font(.footnote).foregroundStyle(palette.muted)
+                        ShareLink(item: evidence.text) { Label("Поделиться сведениями", systemImage: "square.and.arrow.up") }
+                    }
+                }
                 deviceGroup("Вероятные OBD-II адаптеры", devices: nearby.filter(\.hasOBDName), id: "likely-adapters")
                 deviceGroup("Другие устройства", devices: nearby.filter { !$0.hasOBDName }, id: "other-devices")
                 if scanState == .finished || scanState == .idle {

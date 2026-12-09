@@ -96,6 +96,24 @@ import WidgetKit
         }
     }
 
+    var canRequestFromSystemControl: Bool { lifecycle == nil && !hasActivity }
+
+    static func controlFailureReason(_ error: Error) -> CarPlayDiagnosticJournal.Reason {
+        if case .visibility? = error as? ActivityAuthorizationError { return .activityVisibility }
+        if case .activitiesDisabled? = error as? PresentationError { return .denied }
+        return .unknown
+    }
+
+    func requestFromSystemControl(coolant: Reading, level: ThermalLevel) throws {
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { throw PresentationError.activitiesDisabled }
+        guard coolant.isFresh(at: .now) else { throw PresentationError.noFreshData }
+        guard canRequestFromSystemControl, startGate.reserve(hasActiveHandle: hasActiveHandle) else {
+            throw PresentationError.interrupted
+        }
+        defer { startGate.release() }
+        try request(source: .vehicle, coolant: coolant, level: level)
+    }
+
     func endActivity() {
         generation += 1
         pendingUpdateID = nil
