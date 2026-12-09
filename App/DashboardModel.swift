@@ -40,6 +40,12 @@ enum MeasurementPhase {
             }
         }
     }
+    @Published var carPlayDiagnosticsEnabled = UserDefaults.standard.bool(forKey: "carPlayDiagnosticsEnabled") {
+        didSet {
+            UserDefaults.standard.set(carPlayDiagnosticsEnabled, forKey: "carPlayDiagnosticsEnabled")
+            presentation.showsDiagnostics = carPlayDiagnosticsEnabled
+        }
+    }
     var widgetContainerAvailable: Bool { presentation.groupIsAvailable }
     #endif
     @Published private(set) var diagnosticReport: DiagnosticReport?
@@ -111,6 +117,18 @@ enum MeasurementPhase {
 
     let drive = DriveMonitor()
     private let presentation = TelemetryPresentation()
+    let carPlayJournal = CarPlayDiagnosticJournal(
+        directory: URL.applicationSupportDirectory.appending(path: "CarPlayDiagnostics", directoryHint: .isDirectory),
+        appVersion: [Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+                     Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String]
+            .compactMap { $0 }.joined(separator: "+"),
+        osVersion: ProcessInfo.processInfo.operatingSystemVersionString)
+    var carPlayDiagnosticSession: UUID { runID }
+    private var sceneJournalPhase: CarPlayDiagnosticJournal.Kind?
+    private var didObserveEngineSession = false
+    private var lastLoggedTelemetry: ContinuousClock.Instant?
+    private var lastLoggedThermal: ThermalLevel?
+    private var lastLoggedFuel: Bool?
     private let adapterPreferences: AdapterPreferences
     #if DEBUG
     private let launchScenario: SimulationScenario?
@@ -155,6 +173,21 @@ enum MeasurementPhase {
         thresholds = saved ?? .standard
         monitor.apply(thresholds)
         if source == .vehicle { diagnosticReport = diagnosticStore.latest() }
+        #if !CARGAUGE_BASIC
+        presentation.showsDiagnostics = carPlayDiagnosticsEnabled
+        #endif
+        presentation.onEvent = { [weak self] event, publication, id in
+            guard let self else { return }
+            let kind: CarPlayDiagnosticJournal.Kind
+            switch event {
+            case .started: kind = .activityStarted
+            case .updated: kind = .activityPublished
+            case .stale: kind = .activityStale
+            case .ended: kind = .activityEnded
+            }
+            self.logCarPlay(kind, session: id, publication: publication)
+            self.refreshActivityState()
+        }
         observeRadioPower()
     }
 
@@ -167,16 +200,22 @@ enum MeasurementPhase {
         sceneIsActive = active
         presentation.isForeground = active
         ble.allowsUnfilteredScan = active
+        let scene: CarPlayDiagnosticJournal.Kind = active ? .foreground : (background ? .background : .inactive)
+        if scene != sceneJournalPhase {
+            sceneJournalPhase = scene
+            logCarPlay(scene)
+        }
         if !active { finishSurvey("Приложение перестало быть активным") }
         if background {
             discoveryBLE.cancelDiscovery()
-            if source == .vehicle, isRunning, phase == .connecting || phase == .retrying {
+            if source == .vehicle, isRunning, (phase == .connecting || phase == .retrying),
+               !canRecoverInBackground {
                 if pendingAdapterID != nil {
                     pendingAdapterID = nil
                     pendingAdapterName = nil
                     adapterSetupMessage = "Проверка прервана. Обновите список и выберите адаптер снова."
                 }
-                pauseSession("Подключение приостановлено")
+                pauseSession("Подключение приостановлено", journalReason: .background)
             }
         }
 
@@ -201,11 +240,15 @@ enum MeasurementPhase {
         refreshActivityState()
         Task { await refreshNotificationPermission() }
         if expiredInBackground && source == .vehicle && isRunning && !isCheckingSelection {
-            pauseSession("Измерения в фоне приостановлены")
+            logCarPlay(.backgroundBudgetExhausted, reason: .timeLimit)
+            pauseSession("Измерения в фоне приостановлены", journalReason: .timeLimit)
         }
-        let sessionNeedsRecovery = !isRunning || (phase == .streaming && coolant?.isFresh(at: Date()) != true)
+        if isRunning, phase == .streaming, coolant?.isFresh(at: .now) != true {
+            presentation.setLinkStatus(ble: "Подключён", obd: "Нет свежего ответа")
+            presentation.markActivityStale()
+        }
         if source == .vehicle, adapterPreferences.preferredID != nil, !isAdapterSetupOpen,
-           autoConnect, !manuallyStopped, sessionNeedsRecovery, (phase != .parked || returningFromBackground) {
+           autoConnect, !manuallyStopped, !isRunning, (phase != .parked || returningFromBackground) {
             start(preservingHistory: true)
         } else {
             startAutomaticActivityIfPossible()
@@ -342,6 +385,11 @@ enum MeasurementPhase {
         }
         if source == .vehicle && (ble.isClosed || ble.selectedID != targetID) { replaceBLE() }
         let id = runID
+        presentation.measurementSession = id
+        didObserveEngineSession = false
+        lastLoggedTelemetry = nil
+        lastLoggedThermal = nil
+        lastLoggedFuel = nil
         isRunning = true
         phase = .connecting
         status = "Подключение…"
@@ -355,6 +403,7 @@ enum MeasurementPhase {
         manuallyStopped = true
         pendingAdapterID = nil
         pendingAdapterName = nil
+        logCarPlay(.pollStopped, reason: .manual)
         stopSession()
     }
 
@@ -367,6 +416,9 @@ enum MeasurementPhase {
 
     private func observeRadioPower() {
         let observedLink = ble
+        observedLink.didReportBluetoothError = { [weak self] code in
+            self?.logCarPlay(.bleError, reason: .coreBluetooth, code: code)
+        }
         observedLink.radioDidPowerOn = { [weak self, weak observedLink] in
             guard let self, let observedLink, ble === observedLink else { return }
             recoverAfterRadioPowerOn()
@@ -408,6 +460,7 @@ enum MeasurementPhase {
         level = .normal
         presentation.clearWidget()
         endActivity()
+        presentation.resetMeasurements()
     }
 
     private func resetHistory() {
@@ -496,6 +549,7 @@ enum MeasurementPhase {
         let startedAt = ContinuousClock.now
         var engine = EngineIdleMonitor()
         var lastCapturedCoolant: Date?
+        var missingTemperatureReplies = 0
         var rpmRetryAt: ContinuousClock.Instant? =
             supplementaryRecovery.skippedSensors.contains(.rpm) ? .now.advanced(by: .seconds(30)) : nil
         #if DEBUG
@@ -521,29 +575,56 @@ enum MeasurementPhase {
                 phase = .connecting
                 status = "Подключение…"
                 adapterStage = "Связь по Bluetooth"
+                logCarPlay(.bleConnecting)
+                presentation.setLinkStatus(ble: "Подключение", obd: "Ожидание")
                 try await link.connect()
                 guard !Task.isCancelled, id == runID else { return }
                 let connectedAt = Date()
+                logCarPlay(didObserveEngineSession ? .bleRestored : .bleConnected)
+                presentation.setLinkStatus(ble: "Подключён", obd: "Ожидание")
                 adapterStage = "Проверка ELM327 и ЭБУ"
                 try await client.initialize(voltageSource: supplementaryRecovery.initialVoltageSource)
                 guard !Task.isCancelled, id == runID else { return }
                 adapterIdentification = client.adapterIdentification
                 firstObservedOnLink = nil
                 lastCapturedCoolant = nil
+                missingTemperatureReplies = 0
                 if recordsDrive {
                     await drive.didConnect(owner: id, at: connectedAt)
                     guard !Task.isCancelled, id == runID else { return }
                 }
                 while !Task.isCancelled && id == runID {
                     if source == .vehicle, startedAt.duration(to: .now) >= .seconds(VehicleSessionPolicy.maximumSessionTime) {
-                        pauseSession("Длительный сеанс завершён")
+                        logCarPlay(.sessionBudgetExhausted, reason: .timeLimit)
+                        pauseSession("Длительный сеанс завершён", journalReason: .timeLimit)
                         return
                     }
                     if source == .vehicle, backgroundBudgetExpired {
-                        pauseSession("Измерения в фоне приостановлены")
+                        logCarPlay(.backgroundBudgetExhausted, reason: .timeLimit)
+                        pauseSession("Измерения в фоне приостановлены", journalReason: .timeLimit)
                         return
                     }
-                    let reading = try await client.readCoolant()
+                    let reading: Reading
+                    do {
+                        reading = try await client.readCoolant()
+                        missingTemperatureReplies = 0
+                    } catch let error as OBDError where source == .vehicle && !ble.isClosed
+                        && (error == .noData || error == .malformedResponse || error == .ambiguousResponse
+                            || error == .unsupported) && missingTemperatureReplies < 3 {
+                        guard !Task.isCancelled, id == runID else { return }
+                        missingTemperatureReplies += 1
+                        logCarPlay(.obdError, command: client.lastCommand,
+                                   reason: error == .noData ? .noData : .invalidResponse)
+                        presentation.setLinkStatus(ble: "Подключён", obd: "Нет данных")
+                        presentation.markActivityStale()
+                        coolant = nil
+                        supplementary = nil
+                        status = "Нет свежего ответа ЭБУ"
+                        warmup.interrupt()
+                        engine.interrupt()
+                        try await Task.sleep(for: VehicleSessionPolicy.pollInterval(inBackground: !sceneIsActive))
+                        continue
+                    }
                     guard !Task.isCancelled, id == runID else { return }
                     let receivedAt = Date()
                     guard reading.isFresh(at: receivedAt) else { throw OBDError.noData }
@@ -567,12 +648,16 @@ enum MeasurementPhase {
                     pendingAdapterID = nil
                     pendingAdapterName = nil
                     phase = .streaming
+                    didObserveEngineSession = true
+                    presentation.setLinkStatus(ble: "Подключён", obd: "Есть ответ")
                     if selectedNewAdapter { completedAdapterSelection = UUID() }
                     adapterStage = "ELM327 и ЭБУ отвечают"
                     status = "Получены данные температуры"
                     accept(reading, source: source)
-                    startAutomaticActivityIfPossible()
                     presentation.publish(coolant: reading, source: source, level: level)
+                    startAutomaticActivityIfPossible()
+                    logTelemetry(reading, level: level)
+                    if level != .normal { presentation.publishActivityIfDue() }
                     refreshActivityState()
                     if let retryAt = rpmRetryAt, ContinuousClock.now >= retryAt {
                         supplementaryRecovery.allowRPMRetry()
@@ -590,10 +675,17 @@ enum MeasurementPhase {
                     retryBudget.didCompleteCycle()
                     if recordsDrive {
                         lastCapturedCoolant = reading.timestamp
-                        try await drive.capture(owner: id, client: client, background: !sceneIsActive, thermal: level, thresholds: thresholds)
+                        try await drive.capture(owner: id, client: client, background: !sceneIsActive,
+                                                thermal: level, thresholds: thresholds,
+                                                allowBackgroundDiscovery: canRecoverInBackground) { [weak self] fuel in
+                            guard let self, self.runID == id else { return }
+                            self.presentation.recordFuel(fuel)
+                            self.logFuel(fuel)
+                        }
                         guard !Task.isCancelled, id == runID else { return }
                         supportResponses = drive.masks
                     }
+                    presentation.publishActivityIfDue()
                     let engineSample: (rpm: Reading?, at: Date)
                     let pollDelay: Duration
                     #if DEBUG
@@ -614,7 +706,8 @@ enum MeasurementPhase {
                     pollDelay = VehicleSessionPolicy.pollInterval(inBackground: backgroundSince != nil)
                     #endif
                     if engine.shouldPark(after: engineSample.rpm, at: engineSample.at) {
-                        pauseSession("Обороты двигателя упали до нуля", engineStopped: true)
+                        pauseSession("Обороты двигателя упали до нуля", engineStopped: true,
+                                     journalReason: .engineOff)
                         return
                     }
                     if sceneIsActive, let survey {
@@ -629,6 +722,17 @@ enum MeasurementPhase {
                 }
             } catch {
                 guard !Task.isCancelled, id == runID else { return }
+                let timeout = error as? OBDError == .timeout || error is SupplementaryTimeout
+                if let command = client.lastCommand {
+                    logCarPlay(timeout ? .obdTimeout : .obdError, command: command,
+                               reason: timeout ? .timeout : .transport)
+                } else {
+                    logCarPlay(.bleError, reason: timeout ? .timeout : .transport)
+                }
+                logCarPlay(.bleDisconnected, reason: timeout ? .timeout : .transport)
+                presentation.setLinkStatus(ble: "Нет связи", obd: "Нет данных")
+                presentation.markActivityStale()
+                logFuel(nil)
                 finishSurvey(error.localizedDescription)
                 if recordsDrive {
                     if let accepted = coolant, accepted.timestamp != lastCapturedCoolant,
@@ -657,14 +761,16 @@ enum MeasurementPhase {
                 let shouldRetry = autoConnect && pendingAdapterID == nil && targetID != nil
                 #endif
                 guard shouldRetry, source == .simulator || ble.permitsAutomaticRetry,
-                      let seconds = retryBudget.nextDelay(inForeground: sceneIsActive) else {
+                      let seconds = retryBudget.nextDelay(inForeground: sceneIsActive,
+                                                          allowsBackgroundRecovery: canRecoverInBackground) else {
+                    logCarPlay(.retryExhausted, reason: sceneIsActive ? .transport : .background)
                     finishFailure(error)
                     return
                 }
                 phase = .retrying
                 status = "\(error.localizedDescription). Повтор через \(Int(seconds)) с"
+                logCarPlay(.retryScheduled, reason: .transport, code: Int(seconds))
                 let hadActivity = activityIsRunning
-                presentation.markActivityStale()
                 refreshActivityState()
                 if hadActivity, !activityIsRunning, activityWasAutomatic {
                     attemptedAutoActivity = false
@@ -672,7 +778,7 @@ enum MeasurementPhase {
                 }
                 do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
                 guard !Task.isCancelled, id == runID else { return }
-                if !sceneIsActive || (source == .vehicle && !autoConnect) {
+                if (!sceneIsActive && !canRecoverInBackground) || (source == .vehicle && !autoConnect) {
                     finishFailure(error)
                     return
                 }
@@ -681,14 +787,64 @@ enum MeasurementPhase {
         }
     }
 
-    private var backgroundBudgetExpired: Bool {
-        backgroundSince.map { $0.duration(to: .now) >= .seconds(VehicleSessionPolicy.maximumBackgroundTime) } ?? false
+    private var supportsActivityBluetooth: Bool {
+        if #available(iOS 26, *) { return true }
+        return false
     }
 
-    private func pauseSession(_ message: String, engineStopped: Bool = false) {
+    private var canRecoverInBackground: Bool {
+        VehicleSessionPolicy.allowsBackgroundReconnect(hasLiveActivity: presentation.hasActiveHandle,
+            supportsActivityBluetooth: supportsActivityBluetooth,
+            hasVerifiedTarget: adapterPreferences.verifiedID != nil && ble.selectedID == adapterPreferences.verifiedID,
+            observedOnSession: didObserveEngineSession, selectingAdapter: pendingAdapterID != nil || isAdapterSetupOpen)
+    }
+
+    private var backgroundBudgetExpired: Bool {
+        let seconds = VehicleSessionPolicy.backgroundTime(hasLiveActivity: presentation.hasActiveHandle,
+                                                          supportsActivityBluetooth: supportsActivityBluetooth)
+        return backgroundSince.map { $0.duration(to: .now) >= .seconds(seconds) } ?? false
+    }
+
+    private func pauseSession(_ message: String, engineStopped: Bool = false,
+                              journalReason: CarPlayDiagnosticJournal.Reason) {
+        logCarPlay(.pollStopped, reason: journalReason)
         stopSession(engineStopped: engineStopped)
         if engineStopped { phase = .parked }
         status = message
+    }
+
+    private func logTelemetry(_ reading: Reading, level: ThermalLevel) {
+        let now = ContinuousClock.now
+        if lastLoggedTelemetry.map({ $0.duration(to: now) >= .seconds(10) }) ?? true {
+            lastLoggedTelemetry = now
+            logCarPlay(.telemetry, sampleDate: reading.timestamp)
+        }
+        if lastLoggedThermal != level {
+            lastLoggedThermal = level
+            logCarPlay(.temperatureState, sampleDate: reading.timestamp, temperature: level)
+        }
+    }
+
+    private func logFuel(_ reading: CarPlayFuelReading?) {
+        let available = reading != nil
+        guard available != lastLoggedFuel else { return }
+        lastLoggedFuel = available
+        logCarPlay(.fuelState, sampleDate: reading?.observedAt, fuelCurrent: available)
+    }
+
+    private func logCarPlay(_ kind: CarPlayDiagnosticJournal.Kind, session: UUID? = nil,
+                            command: String? = nil, reason: CarPlayDiagnosticJournal.Reason? = nil,
+                            code: Int? = nil, sampleDate: Date? = nil, temperature: ThermalLevel? = nil,
+                            fuelCurrent: Bool? = nil, publication: UInt64? = nil) {
+        guard source == .vehicle else { return }
+        let id = session ?? runID
+        let time = Date()
+        Task {
+            await carPlayJournal.record(kind, session: id, at: time, command: command, reason: reason,
+                                        code: code, sampleDate: sampleDate, temperature: temperature,
+                                        fuelCurrent: fuelCurrent, publication: publication)
+            if kind == .background || kind == .pollStopped { try? await carPlayJournal.flush() }
+        }
     }
 
     private func finishFailure(_ error: Error) {

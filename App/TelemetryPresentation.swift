@@ -11,8 +11,20 @@ import WidgetKit
     private var generation = 0
     private var deferredStartCompletion: (@MainActor (Error?) -> Void)?
     private var pendingUpdateID: UUID?
-    private var lastActivityUpdate: Date?
-    private var lastActivityLevel: ThermalLevel?
+    private var buffer = CarPlayActivityBuffer()
+    private var clock = CarPlayPublicationClock()
+    private var publications = CarPlayPublicationSequence()
+    private var linkIsInterrupted = true
+    private var bleStatus = "Нет связи"
+    private var obdStatus = "Нет данных"
+    private var lastLevel: ThermalLevel = .normal
+    private var stateObserver: Task<Void, Never>?
+    enum Event { case started, updated, stale, ended }
+    var measurementSession = UUID()
+    var onEvent: ((Event, UInt64, UUID) -> Void)?
+    var showsDiagnostics = false {
+        didSet { if oldValue != showsDiagnostics { publishActivityIfDue(force: true) } }
+    }
     private var lastWidgetAttempt: Date?
     private var lastWidgetReload: Date?
     private var lastPublishedLevel: ThermalLevel?
@@ -21,15 +33,23 @@ import WidgetKit
     var groupIsAvailable: Bool { WidgetSnapshotStore.containerIsAvailable }
 
     var hasActivity: Bool {
-        deferredStartCompletion != nil || activity?.activityState == .active || activity?.activityState == .stale
+        deferredStartCompletion != nil || hasActiveHandle
+    }
+
+    var hasActiveHandle: Bool { activity?.activityState == .active || activity?.activityState == .stale }
+
+    func setLinkStatus(ble: String, obd: String) {
+        bleStatus = ble
+        obdStatus = obd
     }
 
     func cleanUpPreviousRun() {
         generation += 1
         pendingUpdateID = nil
         activity = nil
-        lastActivityUpdate = nil
-        lastActivityLevel = nil
+        stateObserver?.cancel()
+        stateObserver = nil
+        clock.resetSpacing()
         cancelDeferredStart()
         let previous = Activity<CarGaugeAttributes>.activities
         enqueue {
@@ -50,13 +70,7 @@ import WidgetKit
             guard let (coolant, level) = latestSample(), coolant.isFresh(at: Date()) else {
                 throw PresentationError.noFreshData
             }
-            activity = try Activity.request(
-                attributes: CarGaugeAttributes(source: source),
-                content: content(for: coolant, level: level),
-                pushType: nil
-            )
-            lastActivityUpdate = coolant.timestamp
-            lastActivityLevel = level
+            try request(source: source, coolant: coolant, level: level)
         } else {
             // Wait for the previous Activity to finish before requesting another one.
             deferredStartCompletion = onDeferredResult
@@ -69,13 +83,7 @@ import WidgetKit
                     guard let (coolant, level) = latestSample(), coolant.isFresh(at: Date()) else {
                         throw PresentationError.noFreshData
                     }
-                    self.activity = try Activity.request(
-                        attributes: CarGaugeAttributes(source: source),
-                        content: self.content(for: coolant, level: level),
-                        pushType: nil
-                    )
-                    self.lastActivityUpdate = coolant.timestamp
-                    self.lastActivityLevel = level
+                    try self.request(source: source, coolant: coolant, level: level)
                     completion(nil)
                 } catch { completion(error) }
             }
@@ -87,11 +95,18 @@ import WidgetKit
         pendingUpdateID = nil
         let old = activity
         activity = nil
-        lastActivityUpdate = nil
-        lastActivityLevel = nil
+        stateObserver?.cancel()
+        stateObserver = nil
+        clock.resetSpacing()
         cancelDeferredStart()
         if let old {
-            enqueue { await old.end(nil, dismissalPolicy: .immediate) }
+            let notify = onEvent
+            let publication = publications.current
+            let sessionID = measurementSession
+            enqueue {
+                await old.end(nil, dismissalPolicy: .immediate)
+                notify?(.ended, publication, sessionID)
+            }
         }
     }
 
@@ -100,6 +115,9 @@ import WidgetKit
             markActivityStale()
             return
         }
+        linkIsInterrupted = false
+        lastLevel = level
+        buffer.recordTemperature(coolant, level: level)
         let changed = lastPublishedLevel != level || lastPublishedSource != source
         lastPublishedLevel = level
         lastPublishedSource = source
@@ -115,36 +133,79 @@ import WidgetKit
             }
         }
 
-        let shouldUpdate = lastActivityLevel != level
-            || (lastActivityUpdate.map { coolant.timestamp.timeIntervalSince($0) >= 8 } ?? true)
-        guard shouldUpdate, hasActivity, pendingUpdateID == nil else { return }
+    }
+
+    func recordFuel(_ reading: CarPlayFuelReading?) {
+        guard !linkIsInterrupted else { return }
+        buffer.recordFuel(reading)
+        publishActivityIfDue()
+    }
+
+    func publishActivityIfDue(force: Bool = false) {
+        guard hasActiveHandle, pendingUpdateID == nil,
+              force || clock.shouldPublish(at: DriveClock.now, level: lastLevel) else { return }
         let session = generation
         let id = UUID()
-        let update = content(for: coolant, level: level)
         pendingUpdateID = id
         enqueue { [weak self] in
-            guard let self, self.pendingUpdateID == id else { return }
+            guard let self, self.pendingUpdateID == id, self.generation == session else { return }
             self.pendingUpdateID = nil
-            guard self.generation == session, self.hasActivity, let activity = self.activity,
-                  coolant.isFresh(at: Date()) else { return }
-            self.lastActivityUpdate = coolant.timestamp
-            self.lastActivityLevel = level
+            guard let activity = self.activity, self.hasActiveHandle else { return }
+            // Read the latest state at submission time, even if an earlier update was slow.
+            let publication = self.publications.next
+            let update = self.content(at: .now, publication: publication)
+            self.publications.commit(publication)
+            self.clock.published(at: DriveClock.now, level: self.lastLevel)
+            let notify = self.onEvent
+            let sessionID = self.measurementSession
             await activity.update(update)
+            notify?(.updated, publication, sessionID)
         }
     }
 
     func markActivityStale() {
-        generation += 1
-        pendingUpdateID = nil
-        // Clearing the snapshot also prevents an old reading appearing current in the widget.
+        guard !linkIsInterrupted else {
+            publishActivityIfDue(force: showsDiagnostics)
+            return
+        }
+        linkIsInterrupted = true
+        buffer.interrupt()
+        clock.resetSpacing()
         clearWidget()
-        lastActivityUpdate = nil
+        pendingUpdateID = nil
         cancelDeferredStart()
-        guard hasActivity else { return }
-        let session = generation
-        enqueue { [weak self] in
-            guard let self, self.generation == session, self.hasActivity, let activity = self.activity else { return }
-            await activity.update(ActivityContent(state: activity.content.state, staleDate: .now))
+        publishActivityIfDue(force: true)
+    }
+
+    func resetMeasurements() {
+        buffer = CarPlayActivityBuffer()
+        linkIsInterrupted = true
+        lastLevel = .normal
+        clock.resetSpacing()
+    }
+
+    private func request(source: DataSource, coolant: Reading, level: ThermalLevel) throws {
+        linkIsInterrupted = false
+        lastLevel = level
+        buffer.recordTemperature(coolant, level: level)
+        let publication = publications.next
+        let handle = try Activity.request(attributes: CarGaugeAttributes(source: source),
+                                          content: content(at: .now, publication: publication), pushType: nil)
+        activity = handle
+        publications.commit(publication)
+        clock.published(at: DriveClock.now, level: level)
+        onEvent?(.started, publication, measurementSession)
+        stateObserver?.cancel()
+        stateObserver = Task { @MainActor [weak self] in
+            for await state in handle.activityStateUpdates {
+                guard let self, self.activity?.id == handle.id else { return }
+                if state == .stale { self.onEvent?(.stale, self.publications.current, self.measurementSession) }
+                if state == .dismissed || state == .ended {
+                    self.activity = nil
+                    self.onEvent?(.ended, self.publications.current, self.measurementSession)
+                    return
+                }
+            }
         }
     }
 
@@ -182,9 +243,13 @@ import WidgetKit
         lifecycle = task
     }
 
-    private func content(for reading: Reading, level: ThermalLevel) -> ActivityContent<CarGaugeAttributes.ContentState> {
-        let state = CarGaugeAttributes.ContentState(coolant: Int(reading.value), sampleDate: reading.timestamp, level: level)
-        return ActivityContent(state: state, staleDate: reading.timestamp.addingTimeInterval(20), relevanceScore: 0)
+    private func content(at now: Date, publication: UInt64) -> ActivityContent<CarGaugeAttributes.ContentState> {
+        let diagnostics = showsDiagnostics
+            ? CarPlayActivityDiagnostics(publication: publication, ble: bleStatus, obd: obdStatus)
+            : nil
+        let state = buffer.state(at: now, diagnostics: diagnostics)
+        let staleDate = state.coolant == nil ? now : state.coolantExpiresAt
+        return ActivityContent(state: state, staleDate: staleDate, relevanceScore: 0)
     }
 
     private enum PresentationError: LocalizedError {
