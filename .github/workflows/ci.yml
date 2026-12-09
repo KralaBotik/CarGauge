@@ -66,6 +66,7 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       CARGAUGE_IOS_RUNTIME: ${{ inputs.runtime }}
+      CARGAUGE_AUTONOMY_SMOKE: ${{ github.ref == 'refs/heads/experiment/autonomous-monitoring-0.9.2' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

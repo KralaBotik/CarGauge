@@ -152,9 +152,13 @@ final class DashboardUITests: XCTestCase {
         odometer.tap()
         odometer.typeText("123456")
         app.buttons["maintenance-save-odometer"].tap()
+        XCTAssertTrue(odometer.waitForNonExistence(timeout: responseTimeout))
         XCTAssertTrue(app.buttons["maintenance-add-odometer"].waitForExistence(timeout: responseTimeout))
 
-        app.buttons["Журнал"].tap()
+        let journal = app.buttons["Журнал"]
+        XCTAssertTrue(journal.wait(for: \.isHittable, toEqual: true, timeout: responseTimeout))
+        journal.tap()
+        XCTAssertTrue(journal.wait(for: \.isSelected, toEqual: true, timeout: responseTimeout))
         let add = app.buttons["maintenance-add-record"]
         XCTAssertTrue(add.waitForExistence(timeout: responseTimeout))
         snapshot(app, named: "19-Maintenance-Journal")

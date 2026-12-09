@@ -37,12 +37,24 @@ if simulator="$(printf '%s\n' "$devices" | python3 scripts/select_simulator.py)"
     echo "iPhone 11 unavailable on $runtime; using the installed iPhone simulator"
   fi
   xcrun simctl bootstatus "$simulator" -b
+  debug_selection=()
+  if [[ "${CARGAUGE_AUTONOMY_SMOKE:-false}" == true ]]; then
+    debug_selection=(
+      "-only-testing:$test_target/AutonomousStartUITests"
+      "-only-testing:$test_target/CarPlayDiagnosticsUITests"
+      "-only-testing:$test_target/CarPlayGlanceUITests"
+      "-only-testing:$test_target/DashboardUITests/testMaintenanceNavigationAndReport"
+      "-only-testing:$test_target/DashboardUITests/testGlanceSurfacesExpireAndActivityWorksWithoutGroup"
+      "-only-testing:$test_target/DashboardUITests/testReconnectReplacesMissingTemperatureWithFreshSample"
+      "-only-testing:$test_target/DashboardUITests/testZeroRPMLeadsToParkedState"
+    )
+  fi
   run_debug_ui() {
     local result="$1" log="$2"
     xcodebuild -project CarGauge.xcodeproj -scheme "$scheme" \
       -destination "platform=iOS Simulator,arch=$simulator_arch,id=$simulator" \
       -derivedDataPath "$derived" -parallel-testing-enabled NO ONLY_ACTIVE_ARCH=YES \
-      -resultBundlePath "$output/$result.xcresult" test 2>&1 | tee "$output/$log"
+      -resultBundlePath "$output/$result.xcresult" ${debug_selection[@]+"${debug_selection[@]}"} test 2>&1 | tee "$output/$log"
   }
   if ! run_debug_ui CarGauge-UI CarGauge-Simulator.log; then
     status=1
