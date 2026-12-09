@@ -87,26 +87,33 @@ private struct CoolantLiveActivity: Widget {
                 if context.attributes.source == .simulator {
                     Text("Тест").font(.caption2).accessibilityLabel("Тестовые данные")
                 } else {
-                    Image(systemName: context.isStale ? "clock" : context.state.level.glanceSymbol)
-                        .accessibilityLabel(context.isStale ? "Нет свежих данных" : context.state.level.glanceTitle ?? "Температура ОЖ")
+                    TimelineView(.explicit(context.state.redrawDates(from: .now))) { clock in
+                        let temperature = context.state.temperature(at: clock.date, systemIsStale: context.isStale)
+                        Image(systemName: temperature == nil ? "clock" : context.state.level.glanceSymbol)
+                            .accessibilityLabel(temperature == nil ? "Нет свежих данных" : context.state.level.glanceTitle ?? "Температура ОЖ")
+                    }
                 }
             } compactTrailing: {
-                Text(context.isStale ? "—" : "\(context.state.coolant)°")
-                    .monospacedDigit()
-                    .accessibilityLabel(context.isStale ? "Нет свежих данных" : "\(context.state.coolant) °C")
+                TimelineView(.explicit(context.state.redrawDates(from: .now))) { clock in
+                    compactTemperature(context.state.temperature(at: clock.date, systemIsStale: context.isStale))
+                }
             } minimal: {
                 if context.attributes.source == .simulator {
                     Image(systemName: "testtube.2").accessibilityLabel("Тестовые данные")
-                } else if context.isStale {
-                    Image(systemName: "clock").accessibilityLabel("Нет свежих данных")
                 } else {
-                    Text("\(context.state.coolant)°")
-                        .monospacedDigit()
-                        .accessibilityLabel("\(context.state.coolant) °C")
+                    TimelineView(.explicit(context.state.redrawDates(from: .now))) { clock in
+                        compactTemperature(context.state.temperature(at: clock.date, systemIsStale: context.isStale))
+                    }
                 }
             }
         }
         .supplementalActivityFamilies([.small])
+    }
+
+    private func compactTemperature(_ temperature: Int?) -> some View {
+        Text(temperature.map { "\($0)°" } ?? "—")
+            .monospacedDigit()
+            .accessibilityLabel(temperature.map { "\($0) °C" } ?? "Нет свежих данных")
     }
 }
 

@@ -3,11 +3,7 @@ import CarGaugeCore
 import Foundation
 
 struct CarGaugeAttributes: ActivityAttributes {
-    struct ContentState: Codable, Hashable {
-        let coolant: Int
-        let sampleDate: Date
-        let level: ThermalLevel
-    }
+    typealias ContentState = CarPlayActivityState
 
     let source: DataSource
 }

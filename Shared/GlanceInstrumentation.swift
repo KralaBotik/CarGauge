@@ -95,68 +95,6 @@ struct GlanceWidgetInstrument: View {
     }
 }
 
-struct GlanceActivityInstrument: View {
-    @Environment(\.colorScheme) private var scheme
-    let state: CarGaugeAttributes.ContentState
-    let source: DataSource
-    let isStale: Bool
-    let isSmall: Bool
-    var isIsland = false
-
-    private var palette: InstrumentPalette {
-        InstrumentPalette(scheme: isIsland ? .dark : scheme)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: isSmall ? 3 : 6) {
-            if isStale {
-                Label("Нет свежих данных", systemImage: "clock")
-                    .font(isSmall ? .subheadline.weight(.semibold) : .headline)
-                Text("Температура ОЖ").font(.caption2).foregroundStyle(.secondary)
-            } else if isSmall {
-                Label(state.level.glanceTitle ?? "Температура ОЖ",
-                      systemImage: state.level.glanceSymbol)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(palette.tone(for: state.level))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.65)
-                CoolantNumber(temperature: state.coolant, size: 37)
-                SampleClock(label: "Замер", date: state.sampleDate)
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .center, spacing: 18) {
-                        CoolantNumber(temperature: state.coolant, size: 40).fixedSize()
-                        sampleDetails.fixedSize(horizontal: true, vertical: false)
-                        Spacer(minLength: 0)
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        CoolantNumber(temperature: state.coolant, size: 40)
-                        sampleDetails
-                    }
-                }
-            }
-            if source == .simulator { testBadge }
-        }
-        .foregroundStyle(isSmall ? Color.primary : palette.reading)
-        .padding(isSmall ? 8 : 16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
-    }
-
-    private var sampleDetails: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Label("Температура ОЖ", systemImage: "thermometer.medium")
-                .font(.caption.weight(.semibold))
-            if let alert = state.level.glanceTitle {
-                Label(alert, systemImage: state.level.glanceSymbol)
-                    .font(.caption.bold())
-                    .foregroundStyle(palette.tone(for: state.level))
-            }
-            SampleClock(label: "Замер", date: state.sampleDate)
-        }
-    }
-}
-
 private struct CoolantNumber: View {
     let temperature: Int
     let size: CGFloat
@@ -187,7 +125,7 @@ private struct SampleClock: View {
     }
 }
 
-private var testBadge: some View {
+var testBadge: some View {
     Text("Тестовые данные")
         .font(.caption2.weight(.semibold))
         .lineLimit(1)
@@ -203,6 +141,10 @@ struct InstrumentPalette {
 
     var reading: Color {
         scheme == .dark ? Color(red: 0.91, green: 0.96, blue: 0.95) : Color(red: 0.07, green: 0.15, blue: 0.16)
+    }
+
+    var fuel: Color {
+        scheme == .dark ? Color(red: 0.79, green: 0.74, blue: 1) : Color(red: 0.35, green: 0.25, blue: 0.65)
     }
 
     func tone(for level: ThermalLevel) -> Color {
@@ -257,6 +199,14 @@ struct GlancePreviewFixture: View {
     }
 
     var body: some View {
+        if ProcessInfo.processInfo.arguments.contains("--carplay-layout-fixture") {
+            CarPlayLayoutFixture()
+        } else {
+            legacyPreview
+        }
+    }
+
+    private var legacyPreview: some View {
         let palette = InstrumentPalette(scheme: scheme)
         let sample = WidgetSnapshot(source: .simulator, temperature: 92, sampleDate: sampleDate, level: .normal)
         let evaluationDate = sampleDate.addingTimeInterval(mode == .stale ? 60 : 5)
@@ -279,12 +229,14 @@ struct GlancePreviewFixture: View {
                         .frame(width: 152, height: 152, alignment: .leading)
                         .background(palette.surface, in: RoundedRectangle(cornerRadius: 20))
                         .accessibilityIdentifier("glance-widget")
-                    GlanceActivityInstrument(state: state, source: .simulator, isStale: mode == .stale, isSmall: true)
+                    GlanceActivityInstrument(state: state, source: .simulator, isStale: mode == .stale,
+                                             isSmall: true, evaluationDate: evaluationDate)
                         .frame(width: 152, height: 152, alignment: .leading)
                         .background(palette.surface, in: RoundedRectangle(cornerRadius: 20))
                         .accessibilityIdentifier("glance-small-activity")
                 }
-                GlanceActivityInstrument(state: state, source: .simulator, isStale: mode == .stale, isSmall: false)
+                GlanceActivityInstrument(state: state, source: .simulator, isStale: mode == .stale,
+                                         isSmall: false, evaluationDate: evaluationDate)
                     .background(palette.surface, in: RoundedRectangle(cornerRadius: 20))
                     .accessibilityIdentifier("glance-lock-activity")
             }
