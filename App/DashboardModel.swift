@@ -246,6 +246,9 @@ enum MeasurementPhase {
         }
         if isRunning, phase == .streaming,
            coolant?.isFresh(at: .now, maxAge: CarPlayActivityState.coolantLifetime) != true {
+            coolant = nil
+            supplementary = nil
+            warmup.interrupt()
             presentation.setLinkStatus(ble: "Подключён", obd: "Нет свежего ответа")
             presentation.markTemperatureUnavailable()
         }
@@ -699,7 +702,7 @@ enum MeasurementPhase {
                     if recordsDrive {
                         lastCapturedCoolant = reading.timestamp
                         try await drive.capture(owner: id, client: client, background: !sceneIsActive,
-                                                thermal: level, thresholds: thresholds,
+                                                thermal: level, thresholds: thresholds, engineStopped: shouldPark,
                                                 allowBackgroundDiscovery: canRecoverInBackground) { [weak self] fuel in
                             guard let self, self.runID == id else { return }
                             self.presentation.recordFuel(fuel)

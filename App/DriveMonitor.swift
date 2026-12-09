@@ -96,7 +96,8 @@ import Foundation
     func settingCalibration(_ calibration: FuelCalibrationState) { currentCalibration = calibration.factor }
 
     func capture(owner: UUID, client: ELM327Client, background: Bool, thermal: ThermalLevel,
-                 thresholds: ThermalThresholds, allowBackgroundDiscovery: Bool, onDisplayFuel: (CarPlayFuelReading?) -> Void) async throws {
+                 thresholds: ThermalThresholds, engineStopped: Bool,
+                 allowBackgroundDiscovery: Bool, onDisplayFuel: (CarPlayFuelReading?) -> Void) async throws {
         guard liveOwner == owner else { return }
         var batch = Array(client.latestDriveReadings.values)
         if client.latestDriveReadings[.rpm] == nil {
@@ -112,7 +113,7 @@ import Foundation
         var linkFailure: Error?
         var optionalCommand: String?
         do {
-            if !background || allowBackgroundDiscovery, let page = nextPage, cooldown.allows(page.rawValue, at: DriveClock.now) {
+            if !engineStopped, (!background || allowBackgroundDiscovery), let page = nextPage, cooldown.allows(page.rawValue, at: DriveClock.now) {
                 optionalCommand = page.rawValue
                 let result = try await client.probeSupport(page)
                 guard liveOwner == owner else { return }
@@ -129,7 +130,7 @@ import Foundation
                     supported = DriveSignal.allCases.filter(plan.supports)
                 }
             }
-            let requests = plan.next(at: DriveClock.now, background: background)
+            let requests = engineStopped ? [] : plan.next(at: DriveClock.now, background: background)
             for signal in requests where cooldown.allows(signal.command, at: DriveClock.now) {
                 optionalCommand = signal.command
                 let reading = try await client.readDriveSignal(signal)
