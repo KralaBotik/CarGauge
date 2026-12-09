@@ -184,11 +184,14 @@ public struct CarPlayActivityBuffer: Sendable {
         lastUnit = reading.unit
     }
 
-    public mutating func interrupt() {
+    public mutating func invalidateTemperature() {
+        if latestTemperature != nil { temperatureSegment &+= 1 }
         latestTemperature = nil
-        latestFuel = nil
-        temperatureSegment &+= 1
-        fuelSegment &+= 1
+    }
+
+    public mutating func interrupt() {
+        invalidateTemperature()
+        recordFuel(nil)
     }
 
     public func state(at now: Date, diagnostics: CarPlayActivityDiagnostics? = nil) -> CarPlayActivityState {
@@ -270,4 +273,19 @@ public struct CarPlayPublicationSequence: Sendable {
     public mutating func commit(_ value: UInt64) {
         if value == next { current = value }
     }
+}
+
+/// Reserve a request while the previous handle is finishing asynchronously.
+public struct CarPlayActivityStartGate: Sendable {
+    private var reserved = false
+
+    public init() {}
+
+    public mutating func reserve(hasActiveHandle: Bool) -> Bool {
+        guard !hasActiveHandle, !reserved else { return false }
+        reserved = true
+        return true
+    }
+
+    public mutating func release() { reserved = false }
 }

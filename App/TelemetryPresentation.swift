@@ -9,19 +9,22 @@ import WidgetKit
     private var lifecycle: Task<Void, Never>?
     private var lifecycleID: UUID?
     private var generation = 0
+    private var startGate = CarPlayActivityStartGate()
     private var deferredStartCompletion: (@MainActor (Error?) -> Void)?
     private var pendingUpdateID: UUID?
     private var buffer = CarPlayActivityBuffer()
     private var clock = CarPlayPublicationClock()
     private var publications = CarPlayPublicationSequence()
     private var linkIsInterrupted = true
+    private var previouslySubmittedFuel: CarPlayFuelReading?
     private var bleStatus = "Нет связи"
     private var obdStatus = "Нет данных"
     private var lastLevel: ThermalLevel = .normal
+    private var temperaturePublication: Task<Void, Never>?
     private var stateObserver: Task<Void, Never>?
-    enum Event { case started, updated, stale, ended }
+    enum Event { case started, submitting, updateReturned, stale, ended }
     var measurementSession = UUID()
-    var onEvent: ((Event, UInt64, UUID) -> Void)?
+    var onEvent: ((Event, UInt64, UUID, Date?) -> Void)?
     var showsDiagnostics = false {
         didSet { if oldValue != showsDiagnostics { publishActivityIfDue(force: true) } }
     }
@@ -46,6 +49,7 @@ import WidgetKit
     func cleanUpPreviousRun() {
         generation += 1
         pendingUpdateID = nil
+        cancelTemperaturePublication()
         activity = nil
         stateObserver?.cancel()
         stateObserver = nil
@@ -63,10 +67,11 @@ import WidgetKit
                        onDeferredResult: @escaping @MainActor (Error?) -> Void) throws {
         guard isForeground else { throw PresentationError.needsForeground }
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { throw PresentationError.activitiesDisabled }
-        guard !hasActivity else { return }
+        guard startGate.reserve(hasActiveHandle: hasActiveHandle) else { return }
 
         let session = generation
         if lifecycle == nil {
+            defer { startGate.release() }
             guard let (coolant, level) = latestSample(), coolant.isFresh(at: Date()) else {
                 throw PresentationError.noFreshData
             }
@@ -77,6 +82,7 @@ import WidgetKit
             enqueue { [weak self] in
                 guard let self, self.generation == session, let completion = self.deferredStartCompletion else { return }
                 self.deferredStartCompletion = nil
+                defer { self.startGate.release() }
                 do {
                     guard self.isForeground else { throw PresentationError.needsForeground }
                     guard ActivityAuthorizationInfo().areActivitiesEnabled else { throw PresentationError.activitiesDisabled }
@@ -93,6 +99,7 @@ import WidgetKit
     func endActivity() {
         generation += 1
         pendingUpdateID = nil
+        cancelTemperaturePublication()
         let old = activity
         activity = nil
         stateObserver?.cancel()
@@ -103,9 +110,10 @@ import WidgetKit
             let notify = onEvent
             let publication = publications.current
             let sessionID = measurementSession
+            let sampleDate = old.content.state.sampleDate
             enqueue {
                 await old.end(nil, dismissalPolicy: .immediate)
-                notify?(.ended, publication, sessionID)
+                notify?(.ended, publication, sessionID, sampleDate)
             }
         }
     }
@@ -121,6 +129,9 @@ import WidgetKit
         let changed = lastPublishedLevel != level || lastPublishedSource != source
         lastPublishedLevel = level
         lastPublishedSource = source
+        if let expires = activity?.content.staleDate, expires.timeIntervalSinceNow <= 5 {
+            publishActivityIfDue(force: true)
+        }
 
         if changed || (lastWidgetAttempt.map { coolant.timestamp.timeIntervalSince($0) >= 30 } ?? true) {
             lastWidgetAttempt = coolant.timestamp
@@ -135,15 +146,38 @@ import WidgetKit
 
     }
 
+    func scheduleTemperaturePublication() {
+        guard hasActiveHandle, temperaturePublication == nil, pendingUpdateID == nil,
+              clock.shouldPublish(at: DriveClock.now, level: lastLevel) else { return }
+        if lastLevel != .normal {
+            publishActivityIfDue()
+            return
+        }
+        // Give fuel from the same cycle a short chance to arrive. Secondary
+        // PID timeouts and disk work do not gate primary temperature delivery.
+        temperaturePublication = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+            self?.temperaturePublication = nil
+            self?.publishActivityIfDue()
+        }
+    }
+
+    private func cancelTemperaturePublication() {
+        temperaturePublication?.cancel()
+        temperaturePublication = nil
+    }
+
     func recordFuel(_ reading: CarPlayFuelReading?) {
         guard !linkIsInterrupted else { return }
         buffer.recordFuel(reading)
-        publishActivityIfDue()
+        let changed = previouslySubmittedFuel.map { $0.unit != reading?.unit } ?? false
+        publishActivityIfDue(force: changed)
     }
 
     func publishActivityIfDue(force: Bool = false) {
         guard hasActiveHandle, pendingUpdateID == nil,
               force || clock.shouldPublish(at: DriveClock.now, level: lastLevel) else { return }
+        cancelTemperaturePublication()
         let session = generation
         let id = UUID()
         pendingUpdateID = id
@@ -155,11 +189,13 @@ import WidgetKit
             let publication = self.publications.next
             let update = self.content(at: .now, publication: publication)
             self.publications.commit(publication)
+            self.previouslySubmittedFuel = update.state.fuel
             self.clock.published(at: DriveClock.now, level: self.lastLevel)
             let notify = self.onEvent
             let sessionID = self.measurementSession
+            notify?(.submitting, publication, sessionID, update.state.sampleDate)
             await activity.update(update)
-            notify?(.updated, publication, sessionID)
+            notify?(.updateReturned, publication, sessionID, update.state.sampleDate)
         }
     }
 
@@ -172,7 +208,14 @@ import WidgetKit
         buffer.interrupt()
         clock.resetSpacing()
         clearWidget()
-        pendingUpdateID = nil
+        cancelDeferredStart()
+        if hasActiveHandle { onEvent?(.stale, publications.current, measurementSession, activity?.content.state.sampleDate) }
+        publishActivityIfDue(force: true)
+    }
+
+    func markTemperatureUnavailable() {
+        buffer.invalidateTemperature()
+        if lastPublishedLevel != nil { clearWidget() }
         cancelDeferredStart()
         publishActivityIfDue(force: true)
     }
@@ -181,6 +224,7 @@ import WidgetKit
         buffer = CarPlayActivityBuffer()
         linkIsInterrupted = true
         lastLevel = .normal
+        previouslySubmittedFuel = nil
         clock.resetSpacing()
     }
 
@@ -189,20 +233,21 @@ import WidgetKit
         lastLevel = level
         buffer.recordTemperature(coolant, level: level)
         let publication = publications.next
-        let handle = try Activity.request(attributes: CarGaugeAttributes(source: source),
-                                          content: content(at: .now, publication: publication), pushType: nil)
+        let initial = content(at: .now, publication: publication)
+        let handle = try Activity.request(attributes: CarGaugeAttributes(source: source), content: initial, pushType: nil)
         activity = handle
+        previouslySubmittedFuel = initial.state.fuel
         publications.commit(publication)
         clock.published(at: DriveClock.now, level: level)
-        onEvent?(.started, publication, measurementSession)
+        onEvent?(.started, publication, measurementSession, initial.state.sampleDate)
         stateObserver?.cancel()
         stateObserver = Task { @MainActor [weak self] in
             for await state in handle.activityStateUpdates {
                 guard let self, self.activity?.id == handle.id else { return }
-                if state == .stale { self.onEvent?(.stale, self.publications.current, self.measurementSession) }
+                if state == .stale { self.onEvent?(.stale, self.publications.current, self.measurementSession, handle.content.state.sampleDate) }
                 if state == .dismissed || state == .ended {
                     self.activity = nil
-                    self.onEvent?(.ended, self.publications.current, self.measurementSession)
+                    self.onEvent?(.ended, self.publications.current, self.measurementSession, handle.content.state.sampleDate)
                     return
                 }
             }
@@ -225,6 +270,7 @@ import WidgetKit
     private func cancelDeferredStart() {
         let completion = deferredStartCompletion
         deferredStartCompletion = nil
+        startGate.release()
         completion?(PresentationError.interrupted)
     }
 

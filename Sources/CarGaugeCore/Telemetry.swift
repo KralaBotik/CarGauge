@@ -150,12 +150,12 @@ public struct WarmupHistory: Sendable {
 
     public mutating func interrupt() { interrupted = true }
 
-    public mutating func append(_ reading: Reading) {
+    public mutating func append(_ reading: Reading, maximumGap: TimeInterval = 5) {
         guard reading.value.isFinite else { return }
         if let last = points.last {
             let elapsed = reading.timestamp.timeIntervalSince(last.reading.timestamp)
             guard elapsed > 0 else { return }
-            if interrupted || elapsed >= 5 { segment += 1 }
+            if interrupted || elapsed >= maximumGap { segment += 1 }
         }
         interrupted = false
         points.append(Point(reading: reading, segment: segment))

@@ -88,6 +88,7 @@ struct DashboardView: View {
 
     private var connectionStatus: some View {
         let (symbol, tone): (String, Color) = switch model.phase {
+        case .streaming where model.coolant == nil: ("exclamationmark.circle", palette.warning)
         case .streaming: ("checkmark.circle.fill", palette.operating)
         case .connecting, .retrying: ("dot.radiowaves.left.and.right", palette.accent)
         case .failed: ("exclamationmark.circle", palette.warning)

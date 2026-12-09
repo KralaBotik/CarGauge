@@ -76,6 +76,7 @@ import Testing
         #expect(try await client.readCoolant().value == 20)
         if scenario != .hangingAdapter { #expect(try await client.readCoolant().value == 22) }
         await #expect(throws: expected) { try await client.readCoolant() }
+        #expect(client.lastCommand == "0105")
         if scenario == .hangingAdapter {
             await #expect(throws: OBDError.disconnected) { try await client.readCoolant() }
         }

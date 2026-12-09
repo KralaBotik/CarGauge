@@ -7,7 +7,7 @@ public actor CarPlayDiagnosticJournal {
         case foreground, inactive, background
         case bleConnecting, bleConnected, bleDisconnected, bleRestored, bleError
         case obdTimeout, obdError, telemetry, temperatureState, fuelState
-        case activityStarted, activityPublished, activityStale, activityEnded
+        case activityStarted, activityPublished, activityUpdateReturned, activityStale, activityEnded
         case pollStopped, retryScheduled, retryExhausted, backgroundBudgetExhausted, sessionBudgetExhausted
         case incident
     }

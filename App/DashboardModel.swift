@@ -104,7 +104,7 @@ enum MeasurementPhase {
         switch phase {
         case .awaitingAdapter: return "Адаптер не настроен"
         case .connecting: return pendingAdapterID == nil ? "Подключение…" : "Проверяем адаптер…"
-        case .streaming: return "Подключено"
+        case .streaming: return coolant == nil ? "Нет ответа ЭБУ" : "Подключено"
         case .retrying: return "Восстанавливаем связь…"
         case .failed: return "Нет связи с автомобилем"
         case .stopped: return "Измерения остановлены"
@@ -176,16 +176,17 @@ enum MeasurementPhase {
         #if !CARGAUGE_BASIC
         presentation.showsDiagnostics = carPlayDiagnosticsEnabled
         #endif
-        presentation.onEvent = { [weak self] event, publication, id in
+        presentation.onEvent = { [weak self] event, publication, id, sampleDate in
             guard let self else { return }
             let kind: CarPlayDiagnosticJournal.Kind
             switch event {
             case .started: kind = .activityStarted
-            case .updated: kind = .activityPublished
+            case .submitting: kind = .activityPublished
+            case .updateReturned: kind = .activityUpdateReturned
             case .stale: kind = .activityStale
             case .ended: kind = .activityEnded
             }
-            self.logCarPlay(kind, session: id, publication: publication)
+            self.logCarPlay(kind, session: id, sampleDate: sampleDate, publication: publication)
             self.refreshActivityState()
         }
         observeRadioPower()
@@ -243,9 +244,10 @@ enum MeasurementPhase {
             logCarPlay(.backgroundBudgetExhausted, reason: .timeLimit)
             pauseSession("Измерения в фоне приостановлены", journalReason: .timeLimit)
         }
-        if isRunning, phase == .streaming, coolant?.isFresh(at: .now) != true {
+        if isRunning, phase == .streaming,
+           coolant?.isFresh(at: .now, maxAge: CarPlayActivityState.coolantLifetime) != true {
             presentation.setLinkStatus(ble: "Подключён", obd: "Нет свежего ответа")
-            presentation.markActivityStale()
+            presentation.markTemperatureUnavailable()
         }
         if source == .vehicle, adapterPreferences.preferredID != nil, !isAdapterSetupOpen,
            autoConnect, !manuallyStopped, !isRunning, (phase != .parked || returningFromBackground) {
@@ -416,8 +418,9 @@ enum MeasurementPhase {
 
     private func observeRadioPower() {
         let observedLink = ble
-        observedLink.didReportBluetoothError = { [weak self] code in
-            self?.logCarPlay(.bleError, reason: .coreBluetooth, code: code)
+        observedLink.didReportBluetoothError = { [weak self, weak observedLink] code in
+            guard let self, let observedLink, self.ble === observedLink else { return }
+            self.logCarPlay(.bleError, reason: .coreBluetooth, code: code)
         }
         observedLink.radioDidPowerOn = { [weak self, weak observedLink] in
             guard let self, let observedLink, ble === observedLink else { return }
@@ -616,7 +619,7 @@ enum MeasurementPhase {
                         logCarPlay(.obdError, command: client.lastCommand,
                                    reason: error == .noData ? .noData : .invalidResponse)
                         presentation.setLinkStatus(ble: "Подключён", obd: "Нет данных")
-                        presentation.markActivityStale()
+                        presentation.markTemperatureUnavailable()
                         coolant = nil
                         supplementary = nil
                         status = "Нет свежего ответа ЭБУ"
@@ -657,7 +660,7 @@ enum MeasurementPhase {
                     presentation.publish(coolant: reading, source: source, level: level)
                     startAutomaticActivityIfPossible()
                     logTelemetry(reading, level: level)
-                    if level != .normal { presentation.publishActivityIfDue() }
+                    presentation.scheduleTemperaturePublication()
                     refreshActivityState()
                     if let retryAt = rpmRetryAt, ContinuousClock.now >= retryAt {
                         supplementaryRecovery.allowRPMRetry()
@@ -672,20 +675,6 @@ enum MeasurementPhase {
                         snapshot.voltageSource = previous.voltageSource
                     }
                     supplementary = snapshot
-                    retryBudget.didCompleteCycle()
-                    if recordsDrive {
-                        lastCapturedCoolant = reading.timestamp
-                        try await drive.capture(owner: id, client: client, background: !sceneIsActive,
-                                                thermal: level, thresholds: thresholds,
-                                                allowBackgroundDiscovery: canRecoverInBackground) { [weak self] fuel in
-                            guard let self, self.runID == id else { return }
-                            self.presentation.recordFuel(fuel)
-                            self.logFuel(fuel)
-                        }
-                        guard !Task.isCancelled, id == runID else { return }
-                        supportResponses = drive.masks
-                    }
-                    presentation.publishActivityIfDue()
                     let engineSample: (rpm: Reading?, at: Date)
                     let pollDelay: Duration
                     #if DEBUG
@@ -705,7 +694,22 @@ enum MeasurementPhase {
                     engineSample = (snapshot.rpm, .now)
                     pollDelay = VehicleSessionPolicy.pollInterval(inBackground: backgroundSince != nil)
                     #endif
-                    if engine.shouldPark(after: engineSample.rpm, at: engineSample.at) {
+                    let shouldPark = engine.shouldPark(after: engineSample.rpm, at: engineSample.at)
+                    retryBudget.didCompleteCycle()
+                    if recordsDrive {
+                        lastCapturedCoolant = reading.timestamp
+                        try await drive.capture(owner: id, client: client, background: !sceneIsActive,
+                                                thermal: level, thresholds: thresholds,
+                                                allowBackgroundDiscovery: canRecoverInBackground) { [weak self] fuel in
+                            guard let self, self.runID == id else { return }
+                            self.presentation.recordFuel(fuel)
+                            self.logFuel(fuel)
+                        }
+                        guard !Task.isCancelled, id == runID else { return }
+                        supportResponses = drive.masks
+                    }
+                    presentation.publishActivityIfDue()
+                    if shouldPark {
                         pauseSession("Обороты двигателя упали до нуля", engineStopped: true,
                                      journalReason: .engineOff)
                         return
@@ -733,9 +737,17 @@ enum MeasurementPhase {
                 presentation.setLinkStatus(ble: "Нет связи", obd: "Нет данных")
                 presentation.markActivityStale()
                 logFuel(nil)
+                let accepted = coolant
+                coolant = nil
+                supplementary = nil
+                warmup.interrupt()
+                engine.interrupt()
+                firstObservedOnLink = nil
+                link.disconnect()
+                transport = nil
                 finishSurvey(error.localizedDescription)
                 if recordsDrive {
-                    if let accepted = coolant, accepted.timestamp != lastCapturedCoolant,
+                    if let accepted, accepted.timestamp != lastCapturedCoolant,
                        client.latestDriveReadings[.coolant]?.timestamp == accepted.timestamp {
                         await drive.captureInterruptedPrimary(owner: id, client: client)
                     }
@@ -743,13 +755,6 @@ enum MeasurementPhase {
                     guard !Task.isCancelled, id == runID else { return }
                     supportResponses = [:]
                 }
-                firstObservedOnLink = nil
-                link.disconnect()
-                transport = nil
-                coolant = nil
-                supplementary = nil
-                warmup.interrupt()
-                engine.interrupt()
                 if let timeout = error as? SupplementaryTimeout {
                     supplementaryRecovery.record(timeout)
                     if timeout == .rpm { rpmRetryAt = .now.advanced(by: .seconds(30)) }
@@ -815,7 +820,7 @@ enum MeasurementPhase {
 
     private func logTelemetry(_ reading: Reading, level: ThermalLevel) {
         let now = ContinuousClock.now
-        if lastLoggedTelemetry.map({ $0.duration(to: now) >= .seconds(10) }) ?? true {
+        if lastLoggedTelemetry.map({ $0.duration(to: now) >= .seconds(16) }) ?? true {
             lastLoggedTelemetry = now
             logCarPlay(.telemetry, sampleDate: reading.timestamp)
         }
@@ -842,8 +847,7 @@ enum MeasurementPhase {
         Task {
             await carPlayJournal.record(kind, session: id, at: time, command: command, reason: reason,
                                         code: code, sampleDate: sampleDate, temperature: temperature,
-                                        fuelCurrent: fuelCurrent, publication: publication)
-            if kind == .background || kind == .pollStopped { try? await carPlayJournal.flush() }
+                                        fuelCurrent: fuelCurrent, publication: publication, source: .vehicle)
         }
     }
 
@@ -865,7 +869,7 @@ enum MeasurementPhase {
     private func accept(_ reading: Reading, source: DataSource) {
         coolant = reading
         if tripStartedAt == nil { tripStartedAt = reading.timestamp }
-        warmup.append(reading)
+        warmup.append(reading, maximumGap: 8)
         history = warmup.points
         let oldLevel = monitor.level
         level = monitor.update(reading, at: Date())
