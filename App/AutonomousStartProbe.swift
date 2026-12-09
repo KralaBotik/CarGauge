@@ -22,7 +22,13 @@ import Foundation
         .appending(path: "CarPlayAutonomy", directoryHint: .isDirectory)
         .appending(path: "Trial.json", directoryHint: .notDirectory)
 
-    @Published private(set) var hasConsent = UserDefaults.standard.bool(forKey: consentKey)
+    @Published var hasConsent = UserDefaults.standard.bool(forKey: consentKey) {
+        didSet {
+            guard oldValue != hasConsent else { return }
+            UserDefaults.standard.set(hasConsent, forKey: Self.consentKey)
+            if !hasConsent { cancel() }
+        }
+    }
     @Published private(set) var isEngaged = false
     @Published private(set) var status = "Испытание не подготовлено"
     private var ticket: AutonomousStartTicket?
@@ -35,12 +41,6 @@ import Foundation
     private var deadline: Task<Void, Never>?
 
     private var verifiedID: UUID? { AdapterPreferences(defaults: .standard).verifiedID }
-
-    func setConsent(_ enabled: Bool) {
-        if !enabled { cancel() }
-        hasConsent = enabled
-        UserDefaults.standard.set(enabled, forKey: Self.consentKey)
-    }
 
     func resumePendingAtLaunch() {
         guard central == nil, !isEngaged,

@@ -7,7 +7,7 @@ struct AutonomousStartSettings: View {
 
     var body: some View {
         GaugeSection(title: "Эксперимент автозапуска") {
-            Toggle("Разрешить ожидание адаптера", isOn: Binding(get: { probe.hasConsent }, set: probe.setConsent))
+            Toggle("Разрешить ожидание адаптера", isOn: $probe.hasConsent)
                 .tint(palette.operating)
                 .accessibilityIdentifier("autonomy-consent")
             Text("Подготовьте испытание на стоянке, когда адаптер недоступен. Обычный опрос остановится. После одного подключения CarGauge проверит температуру и обороты и завершит связь.")
