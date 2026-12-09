@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 
 #if DEBUG && !CARGAUGE_BASIC
@@ -6,11 +7,14 @@ final class CarPlayGlanceUITests: XCTestCase {
         let app = launch("dark")
         let wide = app.descendants(matching: .any)["carplay-card-wide"].firstMatch
         let narrow = app.descendants(matching: .any)["carplay-card-narrow"].firstMatch
+        let tall = app.descendants(matching: .any)["carplay-card-tall"].firstMatch
         XCTAssertTrue(wide.waitForExistence(timeout: 20))
         XCTAssertTrue(narrow.waitForExistence(timeout: 20))
+        XCTAssertTrue(tall.waitForExistence(timeout: 20))
         XCTAssertGreaterThan(wide.frame.width, narrow.frame.width)
-        for card in [wide, narrow] {
+        for card in [wide, narrow, tall] {
             XCTAssertTrue(card.label.contains("92"))
+            XCTAssertTrue(card.label.contains("°C"))
             XCTAssertTrue(card.label.contains("≈"))
             XCTAssertTrue(card.label.contains("л/100 км"))
             XCTAssertFalse(card.label.contains("Замер"))
@@ -24,8 +28,12 @@ final class CarPlayGlanceUITests: XCTestCase {
         tap("carplay-concept-priority", in: app)
 
         tap("carplay-state-hot", in: app)
-        XCTAssertTrue(wide.label.contains("117"))
-        XCTAssertTrue(wide.label.contains("Перегрев"))
+        for card in [wide, narrow, tall] {
+            XCTAssertTrue(card.label.contains("117"))
+            XCTAssertTrue(card.label.contains("°C"))
+            XCTAssertTrue(card.label.contains("Перегрев"))
+            XCTAssertTrue(card.label.contains("л/100 км"))
+        }
         capture(app, "53-CarPlay-Overheat")
         tap("carplay-state-idle", in: app)
         XCTAssertTrue(narrow.label.contains("л/ч"))
@@ -41,9 +49,12 @@ final class CarPlayGlanceUITests: XCTestCase {
         XCTAssertFalse(wide.label.contains("92"))
         capture(app, "56-CarPlay-Lost-Link")
         tap("carplay-state-diagnosis", in: app)
-        XCTAssertTrue(wide.label.contains("#42"))
-        XCTAssertTrue(wide.label.contains("BLE"))
-        XCTAssertTrue(wide.label.contains("OBD"))
+        for card in [wide, narrow, tall] {
+            XCTAssertTrue(card.label.contains("#42"))
+            XCTAssertTrue(card.label.contains("BLE"))
+            XCTAssertTrue(card.label.contains("OBD"))
+            XCTAssertTrue(card.label.contains("л/100 км"))
+        }
         capture(app, "57-CarPlay-Diagnostics")
     }
 
@@ -73,14 +84,14 @@ final class CarPlayGlanceUITests: XCTestCase {
 
     @MainActor private func tap(_ id: String, in app: XCUIApplication) {
         let button = app.buttons[id]
-        let strip = app.scrollViews[id.hasPrefix("carplay-concept-") ? "carplay-concept-strip" : "carplay-state-strip"]
-        for _ in 0..<4 where !button.isHittable { strip.swipeLeft() }
-        guard button.isHittable else {
+        guard button.waitForExistence(timeout: 5), button.isHittable else {
             XCTFail("Не удалось открыть \(id)")
             return
         }
+        let title = NSRegularExpression.escapedPattern(for: button.label)
+        let selection = app.staticTexts["carplay-fixture-selection"]
         button.tap()
-        XCTAssertTrue(button.wait(for: \.isSelected, toEqual: true, timeout: 5), id)
+        XCTAssertTrue(selection.waitForLabel(matching: ".*" + title + ".*", timeout: 5), id)
     }
 
     @MainActor private func capture(_ app: XCUIApplication, _ name: String) {

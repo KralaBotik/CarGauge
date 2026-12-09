@@ -35,16 +35,28 @@ struct GlanceActivityInstrument: View {
     private func content(at now: Date) -> some View {
         let temperature = state.temperature(at: now, systemIsStale: isStale)
         let fuel = state.currentFuel(at: now, systemIsStale: isStale)
-        return VStack(alignment: .leading, spacing: isSmall ? 3 : 5) {
-            if state.diagnostics == nil {
-                ViewThatFits {
+        return ViewThatFits {
+            card(temperature: temperature, fuel: fuel) {
+                if state.diagnostics == nil {
                     columns(temperature: temperature, fuel: fuel, charts: true)
                         .frame(minWidth: 222)
+                } else {
                     compactMetrics(temperature: temperature, fuel: fuel)
                 }
-            } else {
-                compactMetrics(temperature: temperature, fuel: fuel)
             }
+            card(temperature: temperature, fuel: fuel) {
+                compactMetrics(temperature: temperature, fuel: fuel, tight: state.diagnostics != nil)
+            }
+            card(temperature: temperature, fuel: fuel, tight: true) {
+                compactMetrics(temperature: temperature, fuel: fuel, tight: true)
+            }
+        }
+    }
+
+    private func card<Values: View>(temperature: Int?, fuel: CarPlayFuelReading?, tight: Bool = false,
+                                   @ViewBuilder values: () -> Values) -> some View {
+        VStack(alignment: .leading, spacing: tight ? 2 : 4) {
+            values()
             if temperature == nil && fuel == nil {
                 Text("Нет свежих данных")
                     .font(.caption2.weight(.semibold))
@@ -55,26 +67,26 @@ struct GlanceActivityInstrument: View {
                     .foregroundStyle(palette.tone(for: state.level))
             }
             if let diagnostics = state.diagnostics {
-                diagnosticRow(diagnostics, hasFreshData: temperature != nil || fuel != nil)
+                diagnosticRow(diagnostics, hasFreshData: temperature != nil || fuel != nil, tight: tight)
             }
             if source == .simulator { testBadge.foregroundStyle(.secondary) }
         }
     }
 
-    private func compactMetrics(temperature: Int?, fuel: CarPlayFuelReading?) -> some View {
+    private func compactMetrics(temperature: Int?, fuel: CarPlayFuelReading?, tight: Bool = false) -> some View {
         ViewThatFits {
-            columns(temperature: temperature, fuel: fuel, charts: false)
+            columns(temperature: temperature, fuel: fuel, charts: false, tight: tight)
                 .frame(minWidth: 136)
             VStack(alignment: .leading, spacing: 5) {
-                temperatureColumn(temperature, compact: true, charts: false)
-                fuelColumn(fuel, compact: true, charts: false)
+                temperatureColumn(temperature, compact: true, charts: false, tight: tight)
+                fuelColumn(fuel, compact: true, charts: false, tight: tight)
             }
         }
     }
 
-    private func columns(temperature: Int?, fuel: CarPlayFuelReading?, charts: Bool) -> some View {
+    private func columns(temperature: Int?, fuel: CarPlayFuelReading?, charts: Bool, tight: Bool = false) -> some View {
         HStack(alignment: .top, spacing: charts ? 10 : 4) {
-            temperatureColumn(temperature, compact: !charts, charts: charts)
+            temperatureColumn(temperature, compact: !charts, charts: charts, tight: tight)
                 .frame(idealWidth: charts ? 115 : nil, maxWidth: charts ? .infinity : nil, alignment: .leading)
                 .frame(width: charts ? nil : 61, alignment: .leading)
             Rectangle()
@@ -82,15 +94,16 @@ struct GlanceActivityInstrument: View {
                 .frame(width: 1, height: charts ? 31 : 25)
                 .padding(.top, 4)
                 .accessibilityHidden(true)
-            fuelColumn(fuel, compact: !charts, charts: charts)
+            fuelColumn(fuel, compact: !charts, charts: charts, tight: tight)
                 .frame(idealWidth: charts ? 104 : nil, maxWidth: charts ? .infinity : nil, alignment: .leading)
                 .frame(width: charts ? nil : 66, alignment: .leading)
         }
     }
 
-    private func temperatureColumn(_ value: Int?, compact: Bool, charts: Bool) -> some View {
+    private func temperatureColumn(_ value: Int?, compact: Bool, charts: Bool, tight: Bool) -> some View {
         let tint = value == nil ? Color.secondary : palette.tone(for: state.level)
-        return VStack(alignment: .leading, spacing: 3) {
+        let size: CGFloat = tight ? 0.58 : compact ? 0.69 : isSmall ? 0.8 : 1
+        return VStack(alignment: .leading, spacing: isSmall ? 1 : 3) {
             Text(compact ? "Темп. ОЖ" : "Температура ОЖ")
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.secondary)
@@ -98,18 +111,19 @@ struct GlanceActivityInstrument: View {
                 .minimumScaleFactor(0.66)
                 .accessibilityLabel("Температура ОЖ")
             CarPlayMetric(value: value.map(String.init) ?? "—", unit: "°C",
-                          size: temperatureSize * (compact ? 0.69 : 1), tint: tint)
+                          size: temperatureSize * size, tint: tint)
             if charts, value != nil, !state.temperaturePoints.isEmpty {
                 CarPlaySparkline(points: state.temperaturePoints, window: Int(CarPlayActivityState.temperatureWindow),
-                                  minimumSpan: 18, tint: tint)
+                                  minimumSpan: 18, tint: tint, height: isSmall ? 11 : 15)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func fuelColumn(_ reading: CarPlayFuelReading?, compact: Bool, charts: Bool) -> some View {
+    private func fuelColumn(_ reading: CarPlayFuelReading?, compact: Bool, charts: Bool, tight: Bool) -> some View {
         let tint = reading == nil ? Color.secondary : palette.fuel
-        return VStack(alignment: .leading, spacing: 3) {
+        let size: CGFloat = tight ? 0.57 : compact ? 0.68 : isSmall ? 0.8 : 1
+        return VStack(alignment: .leading, spacing: isSmall ? 1 : 3) {
             Text("Мгн. расход")
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.secondary)
@@ -117,27 +131,33 @@ struct GlanceActivityInstrument: View {
                 .minimumScaleFactor(0.66)
                 .accessibilityLabel("Мгновенный расход")
             CarPlayMetric(value: reading.map { $0.approximation(locale: locale) } ?? "—",
-                          unit: reading?.unit.title, size: fuelSize * (compact ? 0.68 : 1), tint: tint)
+                          unit: reading?.unit.title, size: fuelSize * size, tint: tint)
             if charts, let reading, !state.fuelPoints.isEmpty {
                 CarPlaySparkline(points: state.fuelPoints, window: Int(CarPlayActivityState.fuelWindow),
                                   minimumSpan: reading.unit == .litresPerHour ? 1.5 : 6,
-                                  tint: tint)
+                                  tint: tint, height: isSmall ? 11 : 15)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func diagnosticRow(_ value: CarPlayActivityDiagnostics, hasFreshData: Bool) -> some View {
+    private func diagnosticRow(_ value: CarPlayActivityDiagnostics, hasFreshData: Bool, tight: Bool) -> some View {
         let moment = state.sampleDate.map { $0.formatted(.dateTime.hour().minute().second().locale(locale)) } ?? "—"
         let transport = "BLE: \(value.ble)"
-        let response = "OBD: \(hasFreshData ? value.obd : "нет свежих показаний")"
-        return VStack(alignment: .leading, spacing: 2) {
+        let response = "OBD: \(hasFreshData ? value.obd : "нет данных")"
+        return VStack(alignment: .leading, spacing: 1) {
             Text("Замер ОЖ \(moment) · #\(value.publication)")
-            ViewThatFits(in: .horizontal) {
-                Text("\(transport) · \(response)").fixedSize()
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(transport)
-                    Text(response)
+            if tight {
+                Text("\(transport) · \(response)")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    Text("\(transport) · \(response)").fixedSize()
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(transport)
+                        Text(response)
+                    }
                 }
             }
         }
@@ -195,6 +215,7 @@ private struct CarPlaySparkline: View {
     let window: Int
     let minimumSpan: Double
     let tint: Color
+    var height: CGFloat = 15
 
     var body: some View {
         Canvas { context, size in
@@ -224,7 +245,7 @@ private struct CarPlaySparkline: View {
             context.fill(dots, with: .color(tint))
             context.stroke(stroke, with: .color(tint), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
         }
-        .frame(height: 15)
+        .frame(height: height)
         .accessibilityHidden(true)
     }
 }
@@ -277,13 +298,17 @@ struct CarPlayLayoutFixture: View {
         let palette = InstrumentPalette(scheme: scheme)
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
-                Text("CarPlay · тестовые данные").font(.headline)
+                Text("Тестовые данные · \(concept.title) · \(scenario.title)")
+                    .font(.caption.weight(.semibold))
+                    .accessibilityIdentifier("carplay-fixture-selection")
                 selector("Варианты", items: Concept.allCases, selected: concept, title: \.title, group: "concept") { concept = $0 }
                 selector("Сценарии", items: Scenario.allCases, selected: scenario, title: \.title, group: "state") { scenario = $0 }
-                fixtureCard(width: 284, height: 137, palette: palette)
+                fixtureCard(width: 240, height: 78, palette: palette)
                     .accessibilityIdentifier("carplay-card-wide")
-                fixtureCard(width: 152, height: 128, palette: palette)
+                fixtureCard(width: 170, height: 78, palette: palette)
                     .accessibilityIdentifier("carplay-card-narrow")
+                fixtureCard(width: 240, height: 100, palette: palette)
+                    .accessibilityIdentifier("carplay-card-tall")
             }
             .padding()
         }
@@ -295,60 +320,72 @@ struct CarPlayLayoutFixture: View {
         where Item.RawValue == String {
         VStack(alignment: .leading, spacing: 2) {
             Text(label).font(.caption2.weight(.semibold))
-            ScrollView(.horizontal) {
-                HStack(spacing: 5) {
-                    ForEach(items, id: \.self) { item in
-                        Button(item[keyPath: title]) { select(item) }
-                            .buttonStyle(.bordered)
-                            .font(.caption)
-                            .accessibilityAddTraits(item == selected ? .isSelected : [])
-                            .accessibilityIdentifier("carplay-\(group)-\(item.rawValue)")
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: 3), spacing: 4) {
+                ForEach(items, id: \.self) { item in
+                    Button { select(item) } label: {
+                        Text(item[keyPath: title])
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
                     }
+                    .buttonStyle(.bordered)
+                    .font(.caption)
+                    .tint(item == selected ? .accentColor : .secondary)
+                    .accessibilityAddTraits(item == selected ? .isSelected : [])
+                    .accessibilityIdentifier("carplay-\(group)-\(item.rawValue)")
                 }
             }
-            .accessibilityIdentifier("carplay-\(group)-strip")
         }
     }
 
     private func fixtureCard(width: CGFloat, height: CGFloat, palette: InstrumentPalette) -> some View {
         Group {
             if concept == .priority {
-                GlanceActivityInstrument(state: activity, source: .simulator, isStale: scenario == .stale,
+                GlanceActivityInstrument(state: activity, source: .vehicle, isStale: scenario == .stale,
                                          isSmall: true, evaluationDate: time)
             } else {
-                alternativeFace(palette)
+                alternativeFace(palette, showCharts: width >= 240)
             }
         }
         .frame(width: width, height: height, alignment: .leading)
         .background(palette.surface, in: RoundedRectangle(cornerRadius: 16))
     }
 
-    private func alternativeFace(_ palette: InstrumentPalette) -> some View {
+    private func alternativeFace(_ palette: InstrumentPalette, showCharts: Bool) -> some View {
         let coolant = activity.temperature(at: time, systemIsStale: scenario == .stale)
         let fuel = activity.currentFuel(at: time, systemIsStale: scenario == .stale)
         let temperature = CarPlayMetric(value: coolant.map(String.init) ?? "—", unit: "°C",
-                                        size: concept == .equal ? 27 : 36, tint: palette.tone(for: activity.level))
+                                        size: 26, tint: palette.tone(for: activity.level))
         let consumption = CarPlayMetric(value: fuel.map { $0.approximation(locale: Locale(identifier: "ru_RU")) } ?? "—",
-                                        unit: fuel?.unit.title, size: concept == .equal ? 27 : 21, tint: palette.fuel)
+                                        unit: fuel?.unit.title, size: concept == .equal ? 26 : 17, tint: palette.fuel)
         return Group {
             if concept == .equal {
                 HStack(alignment: .top, spacing: 8) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Температура ОЖ").font(.caption2)
                         temperature
-                        CarPlaySparkline(points: activity.temperaturePoints, window: 300, minimumSpan: 18, tint: palette.tone(for: activity.level))
+                        if showCharts {
+                            CarPlaySparkline(points: activity.temperaturePoints, window: 300, minimumSpan: 18,
+                                              tint: palette.tone(for: activity.level), height: 9)
+                        }
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Мгн. расход").font(.caption2)
                         consumption
-                        CarPlaySparkline(points: activity.fuelPoints, window: 60, minimumSpan: 6, tint: palette.fuel)
+                        if showCharts {
+                            CarPlaySparkline(points: activity.fuelPoints, window: 60, minimumSpan: 6, tint: palette.fuel, height: 9)
+                        }
                     }
                 }
             } else {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Температура ОЖ").font(.caption2)
-                    temperature
-                    CarPlaySparkline(points: activity.temperaturePoints, window: 300, minimumSpan: 18, tint: palette.tone(for: activity.level))
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("Температура ОЖ").font(.caption2)
+                        temperature
+                    }
+                    if showCharts {
+                        CarPlaySparkline(points: activity.temperaturePoints, window: 300, minimumSpan: 18,
+                                          tint: palette.tone(for: activity.level), height: 9)
+                    }
                     HStack(alignment: .firstTextBaseline, spacing: 3) {
                         Text("Мгн. расход").font(.caption2)
                         consumption
