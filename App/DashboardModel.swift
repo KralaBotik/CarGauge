@@ -824,7 +824,16 @@ enum MeasurementPhase {
             link = ble
             #endif
             transport = link
+            #if DEBUG
+            let client: ELM327Client
+            if let fixture = link as? SimulatedTransport {
+                client = ELM327Client(transport: fixture, tick: { fixture.wireTime })
+            } else {
+                client = ELM327Client(transport: link)
+            }
+            #else
             let client = ELM327Client(transport: link)
+            #endif
             client.onCommand = { [weak self] command, duration, ok in
                 guard let self, self.runID == id, ok, duration >= 1,
                       DriveClock.now - self.lastCommandWarning >= 10 else { return }

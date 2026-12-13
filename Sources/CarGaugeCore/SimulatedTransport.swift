@@ -10,6 +10,9 @@ public enum SimulationScenario: String, CaseIterable, Sendable {
     private var session: UUID?
     private var inFlight = false
     private var sample = 0
+    /// The scripted wire advances by its configured cost. Hosted Simulator
+    /// scheduling stalls are not BLE transmission time. Explicit hangs still throw.
+    public private(set) var wireTime: Double = 0
     private let scenario: SimulationScenario
     private let latency: Duration
     private let telemetryProfile: Bool
@@ -46,6 +49,8 @@ public enum SimulationScenario: String, CaseIterable, Sendable {
             throw error
         }
         guard self.session == session else { throw OBDError.disconnected }
+        let elapsed = (hangs ? limit : min(latency, limit)).components
+        wireTime += Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
         guard latency < limit, !hangs else {
             disconnect()
             throw OBDError.timeout

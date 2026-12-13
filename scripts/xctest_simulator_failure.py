@@ -7,7 +7,7 @@ from pathlib import Path
 infra_errors = (
     r"Failed to terminate com\.cargauge\.prototype",
     r"Application 'com\.cargauge\.prototype(?:\.basic)?' does not have a process ID",
-    r"Failed to get matching snapshots: Timed out while evaluating UI query\.",
+    r"Failed to get matching snapshots?: Timed out while evaluating UI query\.",
 )
 failure_line = re.compile(r"\.swift:\d+(?::\d+)?: error: (.+)$")
 failures = [match[1] for line in Path(sys.argv[1]).read_text(errors="replace").splitlines()

@@ -6,10 +6,26 @@ struct AutonomousStartSettings: View {
 
     var body: some View {
         GaugeSection(title: "Автоматический мониторинг") {
-            Toggle("Ожидать адаптер между поездками", isOn: $model.automaticMonitoring)
-                .tint(palette.operating)
-                .disabled(model.monitoringTargetID == nil)
-                .accessibilityIdentifier("autonomy-consent")
+            HStack(spacing: 12) {
+                Button {
+                    model.automaticMonitoring.toggle()
+                } label: {
+                    Text("Ожидать адаптер между поездками")
+                        .foregroundStyle(palette.text)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHidden(true)
+                Toggle("Ожидать адаптер между поездками", isOn: $model.automaticMonitoring)
+                    .labelsHidden()
+                    .fixedSize()
+                    .frame(minHeight: 44)
+                    .tint(palette.operating)
+                    .accessibilityIdentifier("autonomy-consent")
+            }
+            .disabled(model.monitoringTargetID == nil)
             #if DEBUG
             if model.drive.isFixture {
                 Text("Тест · \(model.carPlayDiagnosticSession.uuidString) · \(model.history.count)")
