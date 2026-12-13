@@ -3,28 +3,32 @@ import SwiftUI
 struct AutonomousStartSettings: View {
     @Environment(\.gaugePalette) private var palette
     @ObservedObject var model: DashboardModel
-    @ObservedObject private var probe = AutonomousStartProbe.shared
 
     var body: some View {
-        GaugeSection(title: "Эксперимент автозапуска") {
-            Toggle("Разрешить ожидание адаптера", isOn: $probe.hasConsent)
+        GaugeSection(title: "Автоматический мониторинг") {
+            Toggle("Ожидать адаптер между поездками", isOn: $model.automaticMonitoring)
                 .tint(palette.operating)
+                .disabled(model.monitoringTargetID == nil)
                 .accessibilityIdentifier("autonomy-consent")
-            Text("Подготовьте испытание на стоянке, когда адаптер недоступен. Обычный опрос остановится. После одного подключения CarGauge проверит температуру и обороты и завершит связь.")
-                .font(.footnote)
-                .foregroundStyle(palette.muted)
-            if probe.hasConsent {
-                Button(probe.isEngaged ? "Отменить испытание" : "Подготовить одно испытание") {
-                    if probe.isEngaged { probe.cancel() } else { model.armAutonomousProbe() }
-                }
-                .buttonStyle(GaugeActionStyle())
-                .disabled(!model.hasConfiguredAdapter && !probe.isEngaged)
-                .accessibilityIdentifier("autonomy-arm")
-                Text(probe.status).font(.footnote).foregroundStyle(palette.muted)
+            #if DEBUG
+            if model.drive.isFixture {
+                Text("Тест · \(model.carPlayDiagnosticSession.uuidString) · \(model.history.count)")
+                    .font(.caption2)
+                    .accessibilityIdentifier("autonomy-session")
             }
-            Text("Для запуска карточки одним нажатием добавьте системную кнопку «Запустить приборы» на экран блокировки или в Пункт управления.")
-                .font(.footnote)
-                .foregroundStyle(palette.muted)
+            #endif
+            Group {
+                if !model.hasConfiguredAdapter {
+                    Text("Сначала подключите адаптер и дождитесь показаний.")
+                } else if model.automaticMonitoring && !model.isRunning {
+                    Text(model.status)
+                } else {
+                    Text("Текущая поездка продолжится. После остановки даём адаптеру 35 минут на сон. Если следующая проверка не подтвердит запуск, возобновите измерения вручную.")
+                }
+                Text("iOS может ограничить работу в фоне. Для новой карточки CarPlay добавьте кнопку «Запустить приборы» на экран блокировки или в Пункт управления.")
+            }
+            .font(.footnote)
+            .foregroundStyle(palette.muted)
         }
     }
 }

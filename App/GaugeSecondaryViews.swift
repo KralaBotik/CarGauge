@@ -134,8 +134,8 @@ struct GaugeSettingsView: View {
                 Button(model.hasConfiguredAdapter ? "Сменить адаптер" : "Найти адаптер", action: showAdapter)
                     .buttonStyle(GaugeActionStyle())
                     .accessibilityIdentifier("change-adapter")
-                if model.isRunning {
-                    Button("Остановить измерения") { model.stop() }
+                if model.isRunning || model.waitingForAdapter {
+                    Button(model.isRunning ? "Остановить измерения" : "Приостановить ожидание") { model.stop() }
                         .buttonStyle(GaugeActionStyle())
                         .accessibilityIdentifier("stop-measurement")
                 }

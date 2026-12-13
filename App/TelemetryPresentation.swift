@@ -16,11 +16,9 @@ import WidgetKit
     private var clock = CarPlayPublicationClock()
     private var publications = CarPlayPublicationSequence()
     private var linkIsInterrupted = true
-    private var previouslySubmittedFuel: CarPlayFuelReading?
     private var bleStatus = "Нет связи"
     private var obdStatus = "Нет данных"
     private var lastLevel: ThermalLevel = .normal
-    private var temperaturePublication: Task<Void, Never>?
     private var stateObserver: Task<Void, Never>?
     enum Event { case started, submitting, updateReturned, stale, ended }
     var measurementSession = UUID()
@@ -46,18 +44,35 @@ import WidgetKit
         obdStatus = obd
     }
 
-    func cleanUpPreviousRun() {
+    private static let bindingKey = "carGauge.activityBinding"
+    func bindActivity(to adapter: UUID?) {
+        guard let adapter, let activity, activity.attributes.source == .vehicle else { return }
+        UserDefaults.standard.set([adapter.uuidString, activity.id], forKey: Self.bindingKey)
+    }
+
+    func cleanUpPreviousRun(recovering adapter: UUID?) {
         generation += 1
         pendingUpdateID = nil
-        cancelTemperaturePublication()
         activity = nil
         stateObserver?.cancel()
         stateObserver = nil
         clock.resetSpacing()
         cancelDeferredStart()
         let previous = Activity<CarGaugeAttributes>.activities
+        let binding = UserDefaults.standard.stringArray(forKey: Self.bindingKey)
+        if let adapter, let prior = previous.first(where: { handle in
+            guard handle.attributes.source == .vehicle, handle.activityState == .active || handle.activityState == .stale,
+                  binding == [adapter.uuidString, handle.id],
+                  let time = handle.content.state.sampleDate else { return false }
+            return (0...90).contains(Date.now.timeIntervalSince(time))
+        }) {
+            activity = prior
+            observe(prior)
+            publishActivityIfDue(force: true) // stale until a new 0105 arrives
+        }
+        let keep = activity?.id
         enqueue {
-            for item in previous { await item.end(nil, dismissalPolicy: .immediate) }
+            for item in previous where item.id != keep { await item.end(nil, dismissalPolicy: .immediate) }
         }
         clearWidget()
     }
@@ -117,8 +132,8 @@ import WidgetKit
     func endActivity() {
         generation += 1
         pendingUpdateID = nil
-        cancelTemperaturePublication()
         let old = activity
+        if old != nil { UserDefaults.standard.removeObject(forKey: Self.bindingKey) }
         activity = nil
         stateObserver?.cancel()
         stateObserver = nil
@@ -164,38 +179,9 @@ import WidgetKit
 
     }
 
-    func scheduleTemperaturePublication() {
-        guard hasActiveHandle, temperaturePublication == nil, pendingUpdateID == nil,
-              clock.shouldPublish(at: DriveClock.now, level: lastLevel) else { return }
-        if lastLevel != .normal {
-            publishActivityIfDue()
-            return
-        }
-        // Give fuel from the same cycle a short chance to arrive. Secondary
-        // PID timeouts and disk work do not gate primary temperature delivery.
-        temperaturePublication = Task { @MainActor [weak self] in
-            do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
-            self?.temperaturePublication = nil
-            self?.publishActivityIfDue()
-        }
-    }
-
-    private func cancelTemperaturePublication() {
-        temperaturePublication?.cancel()
-        temperaturePublication = nil
-    }
-
-    func recordFuel(_ reading: CarPlayFuelReading?) {
-        guard !linkIsInterrupted else { return }
-        buffer.recordFuel(reading)
-        let changed = previouslySubmittedFuel.map { $0.unit != reading?.unit } ?? false
-        publishActivityIfDue(force: changed)
-    }
-
     func publishActivityIfDue(force: Bool = false) {
         guard hasActiveHandle, pendingUpdateID == nil,
               force || clock.shouldPublish(at: DriveClock.now, level: lastLevel) else { return }
-        cancelTemperaturePublication()
         let session = generation
         let id = UUID()
         pendingUpdateID = id
@@ -207,7 +193,6 @@ import WidgetKit
             let publication = self.publications.next
             let update = self.content(at: .now, publication: publication)
             self.publications.commit(publication)
-            self.previouslySubmittedFuel = update.state.fuel
             self.clock.published(at: DriveClock.now, level: self.lastLevel)
             let notify = self.onEvent
             let sessionID = self.measurementSession
@@ -242,7 +227,6 @@ import WidgetKit
         buffer = CarPlayActivityBuffer()
         linkIsInterrupted = true
         lastLevel = .normal
-        previouslySubmittedFuel = nil
         clock.resetSpacing()
     }
 
@@ -254,10 +238,13 @@ import WidgetKit
         let initial = content(at: .now, publication: publication)
         let handle = try Activity.request(attributes: CarGaugeAttributes(source: source), content: initial, pushType: nil)
         activity = handle
-        previouslySubmittedFuel = initial.state.fuel
         publications.commit(publication)
         clock.published(at: DriveClock.now, level: level)
         onEvent?(.started, publication, measurementSession, initial.state.sampleDate)
+        observe(handle)
+    }
+
+    private func observe(_ handle: Activity<CarGaugeAttributes>) {
         stateObserver?.cancel()
         stateObserver = Task { @MainActor [weak self] in
             for await state in handle.activityStateUpdates {
@@ -311,7 +298,7 @@ import WidgetKit
         let diagnostics = showsDiagnostics
             ? CarPlayActivityDiagnostics(publication: publication, ble: bleStatus, obd: obdStatus)
             : nil
-        let state = buffer.state(at: now, diagnostics: diagnostics)
+        let state = buffer.state(at: now, diagnostics: diagnostics, temperatureOnly: true)
         let staleDate = state.coolant == nil ? now : state.coolantExpiresAt
         return ActivityContent(state: state, staleDate: staleDate, relevanceScore: 0)
     }

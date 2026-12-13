@@ -207,7 +207,10 @@ private func frame(_ tick: Double, speed: Double? = 36, rpm: Double? = 850, rate
     let root = FileManager.default.temporaryDirectory.appending(path: owner.uuidString)
     defer { try? FileManager.default.removeItem(at: root) }
     let archive = TelemetryArchive(url: root.appending(path: "history.sqlite"))
-    try await archive.record(owner: owner, frame: frame(1, rpm: nil, rate: nil))
+    let beforeStart = frame(1, rpm: nil, rate: nil)
+    try await archive.record(owner: owner, frame: beforeStart)
+    #expect(try await archive.recentTrips().isEmpty)
+    #expect(try await archive.unassignedReadingCount() == beforeStart.readings.count)
     try await archive.record(owner: owner, frame: frame(2))
     try await archive.record(owner: owner, frame: frame(3, rpm: 0, rate: nil))
     try await archive.record(owner: owner, frame: frame(4))
@@ -217,7 +220,7 @@ private func frame(_ tick: Double, speed: Double? = 36, rpm: Double? = 850, rate
     #expect(trips.first?.litres == nil)
     if let id = trips.first?.id {
         let plot = try await archive.plot(tripID: id, channels: [.coolant])
-        #expect(plot.series[.coolant]?.count == 4)
+        #expect(plot.series[.coolant]?.count == 3)
     }
     try await archive.record(owner: owner, frame: frame(5, rpm: 0, rate: nil))
     try await archive.record(owner: owner, frame: frame(6, rpm: 0, rate: nil))

@@ -126,6 +126,17 @@ import Foundation
         health.observeCoolant(owner: owner, reading: reading, thresholds: thresholds)
     }
 
+    func coolantMissing(owner: UUID, quality: DriveReading.Quality) {
+        guard liveOwner == owner else { return }
+        let point = DriveReading(signal: .coolant, value: nil, bytes: [], timestamp: .now,
+                                 monotonic: DriveClock.now, quality: quality)
+        readings[.coolant] = point
+        fuel = nil
+        let gap = TripFrame(timestamp: point.timestamp, monotonic: point.monotonic,
+                            readings: [point], rpm: nil, speed: nil, fuel: nil)
+        enqueue(.frame(owner, gap, nil))
+    }
+
     func shouldReadVoltage(at time: Double) -> Bool {
         budget.needsVoltage(at: time, lastResponse: lastVoltage)
     }

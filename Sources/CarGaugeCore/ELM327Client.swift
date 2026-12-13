@@ -23,15 +23,32 @@ public struct SupplementaryRecovery: Sendable {
     public private(set) var initialVoltageSource: VoltageSource = .ecu
     public private(set) var skippedSensors: Set<SupplementarySensor> = []
 
+    private var resumeAt: [SupplementarySensor: Double] = [:]
+    private var attempts: [SupplementarySensor: Int] = [:]
+
     public init() {}
 
-    public mutating func allowRPMRetry() { skippedSensors.remove(.rpm) }
+    public mutating func retryDue(at time: Double) {
+        for (sensor, due) in resumeAt where time >= due {
+            skippedSensors.remove(sensor)
+            resumeAt[sensor] = nil
+        }
+    }
 
-    public mutating func record(_ timeout: SupplementaryTimeout) {
+    public mutating func received(_ sensor: SupplementarySensor) {
+        attempts[sensor] = nil
+    }
+
+    public mutating func record(_ timeout: SupplementaryTimeout, at time: Double = DriveClock.now) {
         if timeout == .ecuVoltage {
             initialVoltageSource = .adapter
         } else {
             skippedSensors.insert(timeout.sensor)
+            let sensor = timeout.sensor
+            let count = min((attempts[sensor] ?? 0) + 1, 3)
+            attempts[sensor] = count
+            let delays: [Double] = sensor == .rpm ? [3, 8, 15] : [5, 20, 60]
+            resumeAt[sensor] = time + delays[count - 1]
         }
     }
 }
@@ -43,17 +60,22 @@ public struct SupplementaryRecovery: Sendable {
 
     private let transport: any OBDTransport
     private var voltageSource: VoltageSource = .ecu
-    private var rpmSupported = true
-    private var voltageSupported = true
-    private var rpmRetryAfter: Date?
-    private var voltageRetryAfter: Date?
+    private var rpmRetryAfter: Double?
+    private var voltageRetryAfter: Double?
+    private let tick: () -> Double
+    public var onCommand: ((String, Double, Bool) -> Void)?
+    public private(set) var attemptedVoltage = false
+    public private(set) var rpmFailure: DriveReading.Quality?
     private var sequenceInProgress = false
     private var initialCoolant: Reading?
     public private(set) var lastCommand: String?
     public private(set) var adapterIdentification: String?
     public private(set) var latestDriveReadings: [DriveSignal: DriveReading] = [:]
 
-    public init(transport: any OBDTransport) { self.transport = transport }
+    public init(transport: any OBDTransport, tick: @escaping () -> Double = { DriveClock.now }) {
+        self.tick = tick
+        self.transport = transport
+    }
 
     public func initialize(voltageSource: VoltageSource = .ecu) async throws {
         try beginSequence()
@@ -62,8 +84,6 @@ public struct SupplementaryRecovery: Sendable {
         latestDriveReadings.removeAll()
         adapterIdentification = nil
         self.voltageSource = voltageSource
-        rpmSupported = true
-        voltageSupported = true
         rpmRetryAfter = nil
         voltageRetryAfter = nil
         for command in Self.initializationCommands {
@@ -112,26 +132,35 @@ public struct SupplementaryRecovery: Sendable {
     /// Coolant is published first by the caller; slow optional sensors never hide it.
     public func readSupplementary(source: DataSource, coolant: Reading,
                                   skipping sensors: Set<SupplementarySensor> = [],
-                                  includeVoltage: Bool = true) async throws -> TelemetrySnapshot {
+                                  includeVoltage: Bool = true, nextCoolantAt: Double = .infinity,
+                                  onRPM: ((Reading?) -> Void)? = nil) async throws -> TelemetrySnapshot {
         try beginSequence()
         defer { sequenceInProgress = false }
         var rpm: Reading?
         latestDriveReadings[.rpm] = nil
         latestDriveReadings[.ecuVoltage] = nil
         latestDriveReadings[.adapterVoltage] = nil
-        if rpmSupported && !sensors.contains(.rpm) && (rpmRetryAfter.map { $0 <= Date() } ?? true) {
+        attemptedVoltage = false
+        rpmFailure = nil
+        if !sensors.contains(.rpm) && (rpmRetryAfter.map { $0 <= tick() } ?? true) {
             let response = try await exchangeOptional(OBDPID.rpm.rawValue, timeoutFailure: .rpm)
             do {
                 rpm = try acceptPrimary(.rpm, signal: .rpm, response: response)
                 rpmRetryAfter = nil
             } catch OBDError.unsupported {
-                rpmSupported = false
+                rpmFailure = .unsupported
+                rpmRetryAfter = tick() + 15
             } catch let error as OBDError where error.isMissingSample {
-                rpmRetryAfter = Date().addingTimeInterval(10)
+                rpmFailure = error == .noData ? .noData : (error == .ambiguousResponse ? .ambiguous : .malformed)
+                rpmRetryAfter = tick() + 2
             }
         }
+        try Task.checkCancellation()
+        onRPM?(rpm)
+        try Task.checkCancellation()
         var voltage: Reading?
-        if includeVoltage && voltageSupported && !sensors.contains(.voltage) && (voltageRetryAfter.map { $0 <= Date() } ?? true) {
+        if includeVoltage && tick() < nextCoolantAt && !sensors.contains(.voltage) && (voltageRetryAfter.map { $0 <= tick() } ?? true) {
+            attemptedVoltage = true
             if voltageSource == .ecu {
                 let response = try await exchangeOptional(OBDPID.moduleVoltage.rawValue, timeoutFailure: .ecuVoltage)
                 do {
@@ -140,7 +169,7 @@ public struct SupplementaryRecovery: Sendable {
                     voltageSource = .adapter
                 }
             }
-            if voltageSource == .adapter {
+            if voltageSource == .adapter && tick() < nextCoolantAt {
                 let response = try await exchangeOptional("ATRV", timeoutFailure: .adapterVoltage)
                 do {
                     let value = try OBDDecoder.adapterVoltage(response)
@@ -149,14 +178,21 @@ public struct SupplementaryRecovery: Sendable {
                     latestDriveReadings[.adapterVoltage] = DriveReading(signal: .adapterVoltage, value: value,
                         bytes: Array(response.utf8), timestamp: reading.timestamp, monotonic: DriveClock.now)
                 } catch OBDError.unsupported {
-                    voltageSupported = false
+                    voltageRetryAfter = tick() + 60
                 } catch let error as OBDError where error.isMissingSample {
-                    voltageRetryAfter = Date().addingTimeInterval(10)
+                    voltageRetryAfter = tick() + 2
                 }
             }
         }
         try Task.checkCancellation()
         return TelemetrySnapshot(source: source, coolant: coolant, rpm: rpm, voltage: voltage, voltageSource: voltageSource)
+    }
+
+    public func engineObservation(coolant: Reading, rpm: Reading?, at date: Date) -> AutonomousStartProbePolicy.EngineObservation {
+        guard let temperature = latestDriveReadings[.coolant], temperature.timestamp == coolant.timestamp,
+              let speed = latestDriveReadings[.rpm], speed.timestamp == rpm?.timestamp,
+              temperature.quality == .received, speed.quality == .received else { return .insufficient }
+        return AutonomousStartProbePolicy.classify(coolant: coolant, rpm: rpm, at: date)
     }
 
     func exchangeDiagnostic(_ request: DiagnosticRequest) async throws -> String {
@@ -167,7 +203,16 @@ public struct SupplementaryRecovery: Sendable {
 
     private func exchange(_ command: String, timeout: TimeInterval) async throws -> String {
         lastCommand = command
-        return try await transport.exchange(command, timeout: timeout)
+        let sent = tick()
+        var accepted = false
+        defer { onCommand?(command, tick() - sent, accepted) }
+        let response = try await transport.exchange(command, timeout: timeout)
+        try Task.checkCancellation()
+        // The system can suspend both a deadline task and the callback queue.
+        // Never time-stamp a late BLE completion as a new measurement.
+        guard tick() - sent <= timeout else { throw OBDError.timeout }
+        accepted = true
+        return response
     }
 
     private func exchangeOptional(_ command: String, timeoutFailure: SupplementaryTimeout) async throws -> String {

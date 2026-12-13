@@ -105,6 +105,7 @@ enum BLEDiagnostic: Equatable {
     var allowsSelectionScanning = true
     private var adoptedPeripheral: CBPeripheral?
     private var usesBorrowedManager = false
+    var restoreOnNewConnection = false
     private var peripheral: CBPeripheral?
     private var writeCharacteristic: CBCharacteristic?
     private var notifyCharacteristic: CBCharacteristic?
@@ -289,7 +290,16 @@ enum BLEDiagnostic: Equatable {
     }
 
     private func ensureManager() {
-        if manager == nil { manager = CBCentralManager(delegate: self, queue: .main) }
+        guard manager == nil, !closed else { return }
+        if restoreOnNewConnection {
+            usesBorrowedManager = true
+            manager = CBCentralManager(delegate: self, queue: .main, options: [
+                CBCentralManagerOptionRestoreIdentifierKey: AdapterWait.identifier,
+                CBCentralManagerOptionShowPowerAlertKey: false
+            ])
+        } else {
+            manager = CBCentralManager(delegate: self, queue: .main)
+        }
     }
 
     private func startScanIfPossible() {
@@ -519,6 +529,20 @@ enum BLEDiagnostic: Equatable {
 }
 
 extension BLETransport: @preconcurrency CBCentralManagerDelegate {
+    func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
+        guard central === manager, !closed else { return }
+        let restored = dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral] ?? []
+        for item in restored {
+            if item.identifier == selectedID && item.state == .connected {
+                adoptedPeripheral = item
+            } else if item.identifier != selectedID {
+                central.cancelPeripheralConnection(item)
+            }
+        }
+        if central.state == .poweredOn { beginConnectionIfPossible() }
+    }
+
+
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         guard central === manager else { return }
         if closed {

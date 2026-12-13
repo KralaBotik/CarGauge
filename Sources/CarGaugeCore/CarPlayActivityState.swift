@@ -194,9 +194,14 @@ public struct CarPlayActivityBuffer: Sendable {
         recordFuel(nil)
     }
 
-    public func state(at now: Date, diagnostics: CarPlayActivityDiagnostics? = nil) -> CarPlayActivityState {
+    public func state(at now: Date, diagnostics: CarPlayActivityDiagnostics? = nil, temperatureOnly: Bool = false) -> CarPlayActivityState {
         let currentTemperature = latestTemperature.flatMap { sample in
             sample.isFresh(at: now, maxAge: CarPlayActivityState.coolantLifetime) ? sample : nil
+        }
+        if temperatureOnly {
+            return CarPlayActivityState(coolant: currentTemperature.map { Int($0.value.rounded()) },
+                sampleDate: lastTemperatureDate, level: currentTemperature == nil ? .normal : level,
+                diagnostics: diagnostics)
         }
         let currentFuel = latestFuel.flatMap { $0.isCurrent(at: now) ? $0 : nil }
         return CarPlayActivityState(coolant: currentTemperature.map { Int($0.value.rounded()) },

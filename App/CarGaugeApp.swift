@@ -6,7 +6,7 @@ import UIKit
 @MainActor final class CarGaugeLaunchObserver: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        AutonomousStartProbe.shared.resumePendingAtLaunch()
+        DashboardModel.shared.resumeMonitoringAtLaunch()
         return true
     }
 }

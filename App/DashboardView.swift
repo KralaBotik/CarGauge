@@ -87,8 +87,15 @@ struct DashboardView: View {
     }
 
     private var connectionStatus: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            connectionStatus(at: previewDate ?? context.date)
+        }
+    }
+
+    private func connectionStatus(at date: Date) -> some View {
+        let stale = model.phase == .streaming && model.coolant?.gaugeValue(at: date) == nil
         let (symbol, tone): (String, Color) = switch model.phase {
-        case .streaming where model.coolant == nil: ("exclamationmark.circle", palette.warning)
+        case .streaming where stale: ("exclamationmark.circle", palette.warning)
         case .streaming: ("checkmark.circle.fill", palette.operating)
         case .connecting, .retrying: ("dot.radiowaves.left.and.right", palette.accent)
         case .failed: ("exclamationmark.circle", palette.warning)
@@ -96,7 +103,7 @@ struct DashboardView: View {
         case .idle, .awaitingAdapter: ("link", palette.muted)
         }
 
-        return GaugeStatus(title: model.connectionTitle, symbol: symbol, tone: tone)
+        return GaugeStatus(title: stale ? "Нет свежего ответа" : model.connectionTitle, symbol: symbol, tone: tone)
             .accessibilityIdentifier("connection-status")
     }
 
@@ -157,8 +164,9 @@ struct DashboardView: View {
 
     private var parkedState: some View {
         VStack(alignment: .leading, spacing: GaugeSpacing.large) {
-            GaugeHeading(title: "Двигатель не работает",
-                         subtitle: "Измерения приостановлены. Температура за поездку доступна на графике.")
+            GaugeHeading(title: model.automaticMonitoring ? model.connectionTitle : "Двигатель не работает",
+                         subtitle: model.automaticMonitoring ? model.status
+                             : "Измерения приостановлены. Температура за поездку доступна на графике.")
             Button {
                 model.start()
             } label: {

@@ -41,6 +41,12 @@ public actor TelemetryArchive {
                 try Self.importV1DiagnosticReceipts(db)
                 try db.execute("PRAGMA user_version=2")
             }
+            try db.execute("""
+                CREATE TABLE IF NOT EXISTS unassigned_reading(
+                  owner TEXT NOT NULL,signal INTEGER NOT NULL,utc REAL NOT NULL,tick REAL NOT NULL,
+                  value REAL,quality TEXT NOT NULL,bytes TEXT NOT NULL,
+                  PRIMARY KEY(owner,signal,tick)) WITHOUT ROWID
+                """)
             try db.execute("UPDATE trip SET finish = 'app_interrupted' WHERE finish IS NULL")
             try db.execute("""
                 INSERT INTO gap(trip_id, started_utc, reason)
@@ -62,13 +68,14 @@ public actor TelemetryArchive {
             guard frame.monotonic > active.previous.monotonic else { return active.id }
             let elapsed = frame.monotonic - active.previous.monotonic
             let stopped = frame.rpm == 0 && active.previous.rpm == 0 && elapsed <= TripInterval.maximumGap
-            let interrupted = active.writeGap || elapsed > TripInterval.maximumGap || frame.rpm == nil
-                || active.previous.rpm == nil || (active.previous.rpm == 0 && frame.rpm != 0)
+            let streamBreak = active.writeGap || elapsed > TripInterval.maximumGap
+                || (active.previous.rpm == 0 && (frame.rpm ?? 0) > 0)
+            let interrupted = streamBreak || frame.rpm == nil || active.previous.rpm == nil
             let delta = interrupted ? nil : TripInterval.between(active.previous, frame)
             do {
                 try db.transaction {
                     try Self.saveFrame(frame, id: active.id, elapsed: frame.monotonic - active.origin,
-                                       delta: delta, interrupted: interrupted, database: db)
+                                       delta: delta, interrupted: interrupted, engineOnly: !streamBreak, database: db)
                     if abs(frame.timestamp.timeIntervalSince(active.previous.timestamp) - elapsed) > 2 {
                         try db.run("INSERT INTO event(trip_id,utc,kind,payload) VALUES (?,?,?,?)",
                                    [.integer(active.id), .time(frame.timestamp), .text("wall_clock_change"), .text("UTC discontinuity")])
@@ -88,8 +95,7 @@ public actor TelemetryArchive {
             }
             self.active = stopped ? nil : Active(owner: owner, id: active.id, origin: active.origin, previous: frame)
             return active.id
-        } else if frame.rpm != 0 && (frame.rpm != nil ||
-                    frame.readings.contains { $0.signal == .coolant && $0.quality == .received }) {
+        } else if let rpm = frame.rpm, rpm.isFinite, rpm > 0 {
             let id = try db.transaction {
                 try db.run("INSERT INTO trip(owner,started_utc,last_utc,engine_start_utc,connected_utc) VALUES (?,?,?,?,?)",
                     [.text(owner.uuidString), .time(frame.timestamp), .time(frame.timestamp),
@@ -103,7 +109,22 @@ public actor TelemetryArchive {
             active = Active(owner: owner, id: id, origin: frame.monotonic, previous: frame)
             return id
         }
+        // Preserve ignition-only observations without inventing a running engine.
+        try db.transaction {
+            for sample in frame.readings where sample.monotonic.isFinite {
+                try db.run("""
+                    INSERT INTO unassigned_reading(owner,signal,utc,tick,value,quality,bytes) VALUES(?,?,?,?,?,?,?)
+                    ON CONFLICT(owner,signal,tick) DO NOTHING
+                    """, [.text(owner.uuidString), .integer(Int64(sample.signal.rawValue)), .time(sample.timestamp),
+                          .real(sample.monotonic), .optional(sample.value), .text(sample.quality.rawValue),
+                          .text(sample.bytes.map { String(format: "%02X", $0) }.joined())])
+            }
+        }
         return nil
+    }
+
+    func unassignedReadingCount() throws -> Int {
+        Int(try database().scalar("SELECT count(*) FROM unassigned_reading") ?? 0)
     }
 
     func currentTripID(owner: UUID?) -> Int64? {
@@ -220,7 +241,11 @@ public actor TelemetryArchive {
                 if openFrame != id {
                     openFrame = id
                     if sqlite3_column_int(row, 7) != 0 {
-                        chartEpoch += 1
+                        // 1 (including historical data) breaks every series. 2 means
+                        // unknown RPM, not lost coolant. Never bridge engine coverage.
+                        if sqlite3_column_int(row, 7) == 2 {
+                            if let rpm = last[.rpm] { last[.rpm] = (-.infinity, rpm.segment, chartEpoch) }
+                        } else { chartEpoch += 1 }
                         lastFuel = nil
                     }
                     if let rate = DriveSQL.number(row, 2) {
@@ -238,7 +263,7 @@ public actor TelemetryArchive {
                       channels.contains(signal) else { return }
                 let sampleTime = max(0, time + sqlite3_column_double(row, 6))
                 let previous = last[signal]
-                let horizon = max(TripInterval.maximumGap, signal.cadence * 2.5)
+                let horizon = signal == .coolant ? TripInterval.maximumGap : max(TripInterval.maximumGap, signal.cadence * 2.5)
                 let joins = previous.map { sampleTime - $0.time <= horizon && $0.epoch == chartEpoch } ?? false
                 let segment = (previous?.segment ?? 0) + (joins ? 0 : 1)
                 guard DriveSQL.string(row, 5) == DriveReading.Quality.received.rawValue,
@@ -399,7 +424,7 @@ public actor TelemetryArchive {
     }
 
     private static func saveFrame(_ frame: TripFrame, id: Int64, elapsed: Double,
-                           delta: TripInterval?, interrupted: Bool, database db: DriveSQL) throws {
+                           delta: TripInterval?, interrupted: Bool, engineOnly: Bool = false, database db: DriveSQL) throws {
         try db.run("""
             INSERT INTO frame(trip_id,utc,elapsed,rpm,speed,rate,calibration,observed,km,base_litres,litres,
                               paired_km,paired_litres,idle,idle_litres,discontinuous,fuel_method,fuel_valid_for)
@@ -408,7 +433,7 @@ public actor TelemetryArchive {
                   .optional(frame.fuel?.litresPerHour), .optional(frame.fuel?.calibration),
                   .real(delta?.observedSeconds ?? 0), .optional(delta?.distanceKm), .optional(delta?.baseLitres),
                   .optional(delta?.litres), .optional(delta?.pairedKm), .optional(delta?.pairedLitres),
-                  .real(delta?.idleSeconds ?? 0), .optional(delta?.idleLitres), .integer(interrupted ? 1 : 0),
+                  .real(delta?.idleSeconds ?? 0), .optional(delta?.idleLitres), .integer(interrupted ? (engineOnly ? 2 : 1) : 0),
                   frame.fuel.map { _ in .text(FuelRate.method) } ?? .null,
                   .optional(frame.fuel?.validUntil.map { $0 - frame.monotonic })])
         let frameID = db.lastID
