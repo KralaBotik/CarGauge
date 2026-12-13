@@ -309,3 +309,22 @@ private func observationRule(window: MonitoringMetric, closedLoop: Bool = false,
                                          extra: [.oxygen1: reading(.oxygen1, 0.8, time: 24)]))
     #expect(resampled.baseline.first { $0.signal == .oxygen1 }?.sampleCount == 1)
 }
+
+@Test func lateCheckpointDoesNotReopenAnIssueAfterFreshRecovery() throws {
+    var persisted = MonitoringEngine()
+    let active = try #require(persisted.evaluate(frame(0, coolant: 118)).events.first)
+    var live = MonitoringEngine(checkpoint: persisted.checkpoint)
+    for time in [1.0, 6, 11, 16] { _ = live.evaluate(frame(time, coolant: 90)) }
+    #expect(live.checkpoint.openIssues.isEmpty)
+    live.restore(persisted.checkpoint)
+    #expect(!live.checkpoint.openIssues.contains { $0.issueID == active.issueID })
+}
+
+@Test func initialCoolEvidenceProtectsNewDiagnosticStateFromSlowStoredCheckpoint() throws {
+    var persisted = MonitoringEngine()
+    let active = try #require(persisted.evaluate(frame(0, coolant: 118)).events.first)
+    var live = MonitoringEngine()
+    for time in [1.0, 6, 11, 16] { _ = live.evaluate(frame(time, coolant: 90)) }
+    live.restore(persisted.checkpoint)
+    #expect(!live.checkpoint.openIssues.contains { $0.issueID == active.issueID })
+}

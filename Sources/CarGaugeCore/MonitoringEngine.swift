@@ -48,6 +48,15 @@ public struct MonitoringEngine: Sendable {
     private var priorRegime: MonitoringRegime?
     private var regimeSince: Double?
     private var closedLoopSince: Double?
+    private struct RecoveryProof: Sendable {
+        let at: Date
+        let trip: Int64?
+        let regime: MonitoringRegime
+        let evidence: [MonitoringEvidence]
+        let thermalThresholds: ThermalThresholds
+    }
+    private var recoveredIssues: [String: UUID] = [:]
+    private var recoveryProofs: [String: RecoveryProof] = [:]
 
     public init(rules: [MonitoringRule] = MonitoringProfile.g4fc.rules, checkpoint: MonitoringCheckpoint? = nil) {
         var keys: Set<String> = []
@@ -91,6 +100,58 @@ public struct MonitoringEngine: Sendable {
         priorRegime = nil
         regimeSince = nil
         closedLoopSince = nil
+    }
+
+    /// Import durable state without rolling back observations made while storage
+    /// was opening or unavailable. Timing remains tied to the live session.
+    @discardableResult public mutating func restore(_ saved: MonitoringCheckpoint) -> [MonitoringEvent] {
+        guard saved.schemaVersion == 1 else { return [] }
+        var reconciled: [MonitoringEvent] = []
+        for issue in saved.openIssues where issue.kind == .problem {
+            let key = "\(issue.ruleID)@\(issue.ruleVersion)"
+            guard open[key] == nil, recoveredIssues[key] != issue.issueID else { continue }
+            if let proof = recoveryProofs[key], proof.at > issue.occurredAt,
+               Self.matchesThermalLimit(issue, thresholds: proof.thermalThresholds) {
+                recoveredIssues[key] = issue.issueID
+                reconciled.append(.init(id: UUID(), issueID: issue.issueID, correlationID: issue.correlationID,
+                    ruleID: issue.ruleID, ruleVersion: issue.ruleVersion, kind: .recovery,
+                    occurredAt: proof.at, tripID: proof.trip, duration: nil, severity: issue.severity,
+                    regime: proof.regime, evidence: proof.evidence, relatedDTCs: [],
+                    correlationKey: issue.correlationKey, shouldNotify: false))
+            } else {
+                open[key] = issue
+            }
+        }
+        enabledOverrides.merge(saved.enabledOverrides) { live, _ in live }
+        notices.merge(saved.notices) { live, stored in live.occurredAt >= stored.occurredAt ? live : stored }
+        baseline = saved.baseline
+        return reconciled
+    }
+
+    private static func matchesThermalLimit(_ issue: MonitoringEvent, thresholds: ThermalThresholds) -> Bool {
+        let (key, value): (String, Int)
+        switch issue.ruleID {
+        case "coolant.critical": (key, value) = ("limit.critical.0.0", thresholds.critical)
+        case "coolant.warning": (key, value) = ("limit.warning.0.0", thresholds.warning)
+        default: return false
+        }
+        return issue.evidence.contains { $0.id == key && $0.source == .configured && $0.value == Double(value) }
+    }
+
+    /// Critical temperature is evaluated as soon as 0105 arrives. A later
+    /// telemetry frame still evaluates the rest of the rules with full context.
+    public mutating func observeCoolant(_ frame: MonitoringFrame) -> [MonitoringEvent] {
+        guard frame.monotonic.isFinite,
+              frame.readings[.coolant]?.isFresh(at: frame.monotonic, within: 5) == true else { return [] }
+        let evaluator = MonitoringEvaluation(frame: frame, regime: classify(frame), context: run,
+                                             baseline: baseline, bucket: nil, history: history,
+                                             regimeSince: regimeSince ?? frame.monotonic, closedLoopSince: closedLoopSince)
+        var events: [MonitoringEvent] = []
+        for rule in rules where rule.id == "coolant.critical" || rule.id == "coolant.warning" {
+            let (_, event) = evaluate(rule: rule, using: evaluator)
+            if let event { events.append(event) }
+        }
+        return events
     }
 
     public mutating func evaluate(_ frame: MonitoringFrame) -> MonitoringUpdate {
@@ -184,6 +245,7 @@ public struct MonitoringEngine: Sendable {
                 let truth = MonitoringTruth.combining([applicable, recovery], all: true)
                 if state.advance(.recovery, minimum: rule.minimumRecovery, time: frame.monotonic, truth: truth) {
                     open[key] = nil
+                    recoveredIssues[key] = issue.issueID
                     let duration = state.continuousIssueSince.map { frame.monotonic - $0 }
                     state = RuleRuntime()
                     let event = makeEvent(rule, using: evaluator, kind: .recovery, issueID: issue.issueID,
@@ -203,7 +265,14 @@ public struct MonitoringEngine: Sendable {
             return (result(rule, state: .insufficientData, evidence: evidence, relatedDTCs: relatedDTCs), nil)
         }
         guard triggered else {
-            state = RuleRuntime()
+            if recovery.value == true, rule.id == "coolant.critical" || rule.id == "coolant.warning" {
+                let truth = MonitoringTruth.combining([applicable, recovery], all: true)
+                if state.advance(.recovery, minimum: rule.minimumRecovery, time: frame.monotonic, truth: truth) {
+                    recoveryProofs[key] = .init(at: frame.timestamp, trip: frame.tripID, regime: evaluator.regime,
+                        evidence: Self.unique(applicable.evidence + recovery.evidence + context),
+                        thermalThresholds: frame.thermalThresholds)
+                }
+            } else { state = RuleRuntime() }
             return (result(rule, state: rule.opensIssue ? .normal : .observing, evidence: evidence, relatedDTCs: relatedDTCs), nil)
         }
 
@@ -291,9 +360,22 @@ public struct MonitoringEngine: Sendable {
         }
         if run == nil {
             let nearStart = current(.runTime, at: frame, age: 15).map { (0...15).contains($0) } ?? false
-            run = MonitoringRunContext(observedSince: frame.monotonic, witnessed: frame.engineStartObserved && nearStart,
+            run = MonitoringRunContext(observedSince: frame.monotonic,
+                                       witnessed: frame.engineStartObserved && nearStart,
+                                       startTransitionObserved: frame.engineStartObserved,
                                        initialCoolant: current(.coolant, at: frame, age: 5),
                                        initialAmbient: current(.ambient, at: frame, age: 75))
+        } else if let context = run, context.startTransitionObserved,
+                  frame.monotonic - context.observedSince <= 15 {
+            if let sample = frame.readings[.runTime], sample.monotonic >= context.observedSince,
+               sample.isFresh(at: frame.monotonic, within: 5), let seconds = sample.value,
+               (0...15).contains(seconds), abs(seconds - (sample.monotonic - context.observedSince)) <= 5 {
+                run?.witnessed = true
+            }
+            if context.initialAmbient == nil,
+               let ambient = current(.ambient, at: frame, age: 15) {
+                run?.initialAmbient = ambient
+            }
         }
         if let coolant = current(.coolant, at: frame, age: 5),
            coolant >= Double(frame.thermalThresholds.operating) {
