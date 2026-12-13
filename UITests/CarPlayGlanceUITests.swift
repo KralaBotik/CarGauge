@@ -3,89 +3,92 @@ import XCTest
 
 #if DEBUG && !CARGAUGE_BASIC
 final class CarPlayGlanceUITests: XCTestCase {
-    @MainActor func testCarPlayCardConceptsAndStateRendering() {
+    @MainActor func testCarPlayTemperatureAndStatusAcrossSizes() {
         let app = launch("dark")
-        let wide = app.descendants(matching: .any)["carplay-card-wide"].firstMatch
-        let narrow = app.descendants(matching: .any)["carplay-card-narrow"].firstMatch
-        let tall = app.descendants(matching: .any)["carplay-card-tall"].firstMatch
-        XCTAssertTrue(wide.waitForExistence(timeout: 20))
-        XCTAssertTrue(narrow.waitForExistence(timeout: 20))
-        XCTAssertTrue(tall.waitForExistence(timeout: 20))
-        XCTAssertGreaterThan(wide.frame.width, narrow.frame.width)
-        for card in [wide, narrow, tall] {
-            XCTAssertTrue(card.label.contains("92"))
-            XCTAssertTrue(card.label.contains("°C"))
-            XCTAssertTrue(card.label.contains("≈"))
-            XCTAssertTrue(card.label.contains("л/100 км"))
-            XCTAssertFalse(card.label.contains("Замер"))
-            XCTAssertFalse(card.label.contains("BLE"))
-        }
-        XCTAssertTrue(tall.label.contains("График температуры"))
-        XCTAssertTrue(tall.label.contains("График расхода"))
-        XCTAssertFalse(narrow.label.contains("График температуры"))
-        XCTAssertFalse(narrow.label.contains("График расхода"))
-        capture(app, "50-CarPlay-Temperature-Priority")
-        tap("carplay-concept-equal", in: app)
-        capture(app, "51-CarPlay-Equal-Columns")
-        tap("carplay-concept-banner", in: app)
-        capture(app, "52-CarPlay-Temperature-Banner")
-        tap("carplay-concept-priority", in: app)
-
+        let cards = surfaces(in: app)
+        assertReadout(cards, temperature: 92, status: "Ниже порога")
+        capture(app, "50-CarPlay-Temperature")
+        tap("carplay-state-warming", in: app)
+        assertReadout(cards, temperature: 43, status: "Ниже порога")
+        capture(app, "51-CarPlay-Warming")
+        tap("carplay-state-warning", in: app)
+        assertReadout(cards, temperature: 107, status: "Повышена")
+        capture(app, "52-CarPlay-Warning")
         tap("carplay-state-hot", in: app)
-        for card in [wide, narrow, tall] {
-            XCTAssertTrue(card.label.contains("117"))
-            XCTAssertTrue(card.label.contains("°C"))
-            XCTAssertTrue(card.label.contains("Перегрев"))
-            XCTAssertTrue(card.label.contains("л/100 км"))
-        }
+        assertReadout(cards, temperature: 117, status: "Перегрев")
         capture(app, "53-CarPlay-Overheat")
         tap("carplay-state-idle", in: app)
-        XCTAssertTrue(narrow.label.contains("л/ч"))
-        XCTAssertFalse(narrow.label.contains("л/100 км"))
+        assertReadout(cards, temperature: 92, status: "Ниже порога")
         capture(app, "54-CarPlay-Idle")
         tap("carplay-state-missing", in: app)
-        XCTAssertTrue(wide.label.contains("92"))
-        XCTAssertTrue(wide.label.contains("—"))
-        XCTAssertFalse(wide.label.contains("≈"))
+        assertReadout(cards, temperature: 92, status: "Ниже порога")
         capture(app, "55-CarPlay-No-Fuel")
         tap("carplay-state-stale", in: app)
-        XCTAssertTrue(wide.label.contains("Нет свежих данных"))
-        XCTAssertFalse(wide.label.contains("92"))
-        XCTAssertFalse(tall.label.contains("График температуры"))
-        XCTAssertFalse(tall.label.contains("График расхода"))
+        assertUnavailable(cards)
         capture(app, "56-CarPlay-Lost-Link")
         tap("carplay-state-diagnosis", in: app)
-        for card in [wide, narrow, tall] {
-            XCTAssertTrue(card.label.contains("#42"))
-            XCTAssertTrue(card.label.contains("BLE"))
-            XCTAssertTrue(card.label.contains("OBD"))
-            XCTAssertTrue(card.label.contains("л/100 км"))
-        }
-        XCTAssertFalse(tall.label.contains("График температуры"))
-        XCTAssertFalse(tall.label.contains("График расхода"))
+        assertReadout(cards, temperature: 92, status: "Ниже порога", diagnostics: true)
         capture(app, "57-CarPlay-Diagnostics")
     }
 
     @MainActor func testCarPlayCardLightThemeKeepsTemperatureWhenOnlyFuelExpires() {
         let app = launch("light")
-        let wide = app.descendants(matching: .any)["carplay-card-wide"].firstMatch
-        let narrow = app.descendants(matching: .any)["carplay-card-narrow"].firstMatch
-        let tall = app.descendants(matching: .any)["carplay-card-tall"].firstMatch
-        XCTAssertTrue(wide.waitForExistence(timeout: 20))
-        XCTAssertTrue(narrow.waitForExistence(timeout: 20))
-        XCTAssertTrue(narrow.label.contains("л/100 км"))
-        XCTAssertTrue(tall.label.contains("График температуры"))
-        XCTAssertTrue(tall.label.contains("График расхода"))
+        let cards = surfaces(in: app)
+        assertReadout(cards, temperature: 92, status: "Ниже порога")
         capture(app, "58-CarPlay-Light")
         tap("carplay-state-fuelExpired", in: app)
-        for card in [wide, narrow] {
-            XCTAssertTrue(card.label.contains("92"))
-            XCTAssertTrue(card.label.contains("—"))
-            XCTAssertFalse(card.label.contains("л/100 км"))
-        }
-        XCTAssertTrue(tall.label.contains("График температуры"))
-        XCTAssertFalse(tall.label.contains("График расхода"))
+        assertReadout(cards, temperature: 92, status: "Ниже порога")
         capture(app, "59-CarPlay-Fuel-Expired")
+        tap("carplay-state-noCoolant", in: app)
+        assertUnavailable(cards)
+        capture(app, "61-CarPlay-Missing-Coolant")
+        tap("carplay-state-oldCoolant", in: app)
+        assertUnavailable(cards)
+        capture(app, "62-CarPlay-Expired-Coolant")
+    }
+
+    @MainActor private func surfaces(in app: XCUIApplication) -> [XCUIElement] {
+        let cards = ["wide", "narrow", "tall", "lock"].map { name in
+            app.descendants(matching: .any)["carplay-card-\(name)"].firstMatch
+        }
+        for item in cards { XCTAssertTrue(item.waitForExistence(timeout: 20)) }
+        XCTAssertGreaterThan(cards[0].frame.width, cards[1].frame.width)
+        XCTAssertGreaterThan(cards[2].frame.height, cards[0].frame.height)
+        return cards
+    }
+
+    @MainActor private func assertReadout(_ cards: [XCUIElement], temperature: Int, status: String,
+                                           diagnostics: Bool = false) {
+        for card in cards {
+            let label = card.label
+            assertTemperatureOnly(label)
+            XCTAssertTrue(label.contains(String(temperature)), label)
+            XCTAssertTrue(label.contains("°C"), label)
+            XCTAssertTrue(label.contains(status), label)
+            XCTAssertFalse(label.contains("Нет свежих данных"), label)
+            for detail in ["Замер ОЖ", "#42", "BLE", "OBD"] {
+                XCTAssertEqual(label.contains(detail), diagnostics, label)
+            }
+        }
+    }
+
+    @MainActor private func assertUnavailable(_ cards: [XCUIElement]) {
+        for card in cards {
+            let label = card.label
+            assertTemperatureOnly(label)
+            XCTAssertTrue(label.contains("Нет свежих данных"), label)
+            for hidden in ["92", "117", "°C", "Перегрев", "Ниже порога"] {
+                XCTAssertFalse(label.contains(hidden), label)
+            }
+        }
+    }
+
+    private func assertTemperatureOnly(_ label: String) {
+        XCTAssertTrue(label.contains("Температура ОЖ"), label)
+        XCTAssertTrue(label.contains("Тестовые данные"), label)
+        for hidden in ["≈", "л/100 км", "л/ч", "расход", "График"] {
+            XCTAssertFalse(label.contains(hidden), label)
+        }
     }
 
     @MainActor private func launch(_ appearance: String) -> XCUIApplication {

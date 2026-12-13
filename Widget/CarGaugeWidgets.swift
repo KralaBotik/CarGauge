@@ -96,14 +96,14 @@ private struct CoolantLiveActivity: Widget {
                 }
             } compactTrailing: {
                 TimelineView(.explicit(context.state.redrawDates(from: .now))) { clock in
-                    compactTemperature(context.state.temperature(at: clock.date, systemIsStale: context.isStale))
+                    compactTemperature(context, at: clock.date)
                 }
             } minimal: {
                 if context.attributes.source == .simulator {
                     Image(systemName: "testtube.2").accessibilityLabel("Тестовые данные")
                 } else {
                     TimelineView(.explicit(context.state.redrawDates(from: .now))) { clock in
-                        compactTemperature(context.state.temperature(at: clock.date, systemIsStale: context.isStale))
+                        compactTemperature(context, at: clock.date)
                     }
                 }
             }
@@ -111,10 +111,14 @@ private struct CoolantLiveActivity: Widget {
         .supplementalActivityFamilies([.small])
     }
 
-    private func compactTemperature(_ temperature: Int?) -> some View {
-        Text(temperature.map { "\($0)°" } ?? "—")
+    private func compactTemperature(_ context: ActivityViewContext<CarGaugeAttributes>, at date: Date) -> some View {
+        let temperature = context.state.temperature(at: date, systemIsStale: context.isStale)
+        let palette = InstrumentPalette(scheme: .dark)
+        let label = temperature.map { "\($0) °C, \(context.state.level.glanceTitle ?? "Температура ОЖ")" }
+        return Text(temperature.map { "\($0)°" } ?? "—")
             .monospacedDigit()
-            .accessibilityLabel(temperature.map { "\($0) °C" } ?? "Нет свежих данных")
+            .foregroundStyle(temperature == nil ? palette.reading : palette.tone(for: context.state.level))
+            .accessibilityLabel(label ?? "Нет свежих данных")
     }
 }
 

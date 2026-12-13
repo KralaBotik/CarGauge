@@ -278,6 +278,12 @@ final class DashboardUITests: XCTestCase {
         let activity = surface("glance-small-activity")
         let lock = surface("glance-lock-activity")
         for item in [widget, activity, lock] { expect("92", in: item) }
+        for item in [activity, lock] {
+            expect("Тестовые данные", in: item)
+            expect("Ниже порога", in: item)
+            XCTAssertFalse(item.label.contains("расход"))
+            XCTAssertFalse(item.label.contains("График"))
+        }
         snapshot(app, named: "14-Glance-Fresh")
 
         app.buttons["glance-fixture-stale"].tap()
@@ -289,8 +295,11 @@ final class DashboardUITests: XCTestCase {
 
         app.buttons["glance-fixture-no-group"].tap()
         expect("Данные недоступны", in: widget)
-        expect("92", in: activity)
-        expect("92", in: lock)
+        for item in [activity, lock] {
+            expect("92", in: item)
+            expect("Ниже порога", in: item)
+            XCTAssertFalse(item.label.contains("Нет свежих данных"))
+        }
         snapshot(app, named: "16-Glance-No-Group")
     }
     #endif

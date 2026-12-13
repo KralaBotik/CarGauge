@@ -95,7 +95,7 @@ struct GlanceWidgetInstrument: View {
     }
 }
 
-private struct CoolantNumber: View {
+struct CoolantNumber: View {
     let temperature: Int
     let size: CGFloat
 
@@ -141,10 +141,6 @@ struct InstrumentPalette {
 
     var reading: Color {
         scheme == .dark ? Color(red: 0.91, green: 0.96, blue: 0.95) : Color(red: 0.07, green: 0.15, blue: 0.16)
-    }
-
-    var fuel: Color {
-        scheme == .dark ? Color(red: 0.79, green: 0.74, blue: 1) : Color(red: 0.35, green: 0.25, blue: 0.65)
     }
 
     func tone(for level: ThermalLevel) -> Color {
