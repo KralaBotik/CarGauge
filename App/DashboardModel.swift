@@ -109,7 +109,7 @@ enum MeasurementPhase {
         case .retrying: return "Восстанавливаем связь…"
         case .failed: return "Нет связи с автомобилем"
         case .stopped: return "Измерения остановлены"
-        case .parked: return standby?.phase == .held ? "Нужен ручной запуск" : "Ожидание поездки"
+        case .parked: return standby?.phase == .held ? "Проверка приостановлена" : "Ожидание поездки"
         case .idle: return canRetryConnection ? "Готово к подключению" : "Адаптер не настроен"
         }
     }
@@ -138,8 +138,10 @@ enum MeasurementPhase {
     private var runID = UUID()
     private var monitor = OverheatMonitor()
     private var warmup = WarmupHistory()
+    private var didRestoreStandby = false
     private var didPreparePresentation = false
     private var systemControlDeadline: ContinuousClock.Instant?
+    private var lastRunProgress = DriveClock.now
     private var systemControlRunningSample: Date?
     private var unverifiedControlOwner: UUID?
     private var isAwaitingSystemControl: Bool { systemControlDeadline.map { .now < $0 } ?? false }
@@ -415,6 +417,7 @@ enum MeasurementPhase {
 
     func start(preservingHistory: Bool = false, adopted: BLETransport? = nil) {
         waiter.cancel()
+        lastRunProgress = DriveClock.now
         systemControlRunningSample = nil
         unverifiedControlOwner = nil
         let previousLevel = level
@@ -551,7 +554,8 @@ enum MeasurementPhase {
     }
 
     func resumeMonitoringAtLaunch() {
-        guard source == .vehicle else { return }
+        guard source == .vehicle, !didRestoreStandby else { return }
+        didRestoreStandby = true
         logCarPlay(.processLaunched)
         if let data = UserDefaults.standard.data(forKey: Self.standbyKey),
            var saved = try? JSONDecoder().decode(AdapterStandby.self, from: data),
@@ -595,7 +599,7 @@ enum MeasurementPhase {
             status = "Ожидаем сохранённый адаптер. При появлении связи проверим обороты."
             if let delay = standby?.delay(at: .now), delay > 0 {
                 status = "Пауза перед подключением до " + (Date.now + delay).formatted(date: .omitted, time: .shortened)
-                    + ". Для раннего выезда запустите измерения вручную."
+                    + ". Раньше — через автоматизацию CarPlay или вручную."
                 logCarPlay(.standbyDelayed, code: Int(delay.rounded(.up)))
             }
         }
@@ -608,7 +612,7 @@ enum MeasurementPhase {
         case .waiting:
             if let until = standby?.notBefore, until > .now {
                 status = "Пауза до " + until.formatted(date: .omitted, time: .shortened)
-                    + ". Для раннего выезда запустите измерения вручную."
+                    + ". Раньше — через автоматизацию CarPlay или вручную."
             } else { status = "Ожидаем сохранённый адаптер. При появлении связи проверим обороты." }
             logCarPlay(.bleWaiting)
         case .radioOff:
@@ -637,7 +641,7 @@ enum MeasurementPhase {
         standby?.hold()
         logCarPlay(.standbyHeld)
         phase = .parked
-        status = "Автопроверка приостановлена. Проверьте Bluetooth и запустите измерения при работающем двигателе."
+        status = "Автопроверка приостановлена. Следующий запуск — через автоматизацию CarPlay или вручную."
     }
 
     private func returnToStandby(linkLost: Bool = false) {
@@ -653,18 +657,70 @@ enum MeasurementPhase {
         refreshActivityState()
     }
 
-    /// The sole caller is the system-performed LiveActivityIntent. The
-    /// request stays inside this invocation, without a reusable background grant.
+    /// No grant is saved. Only a system invocation can enter this path.
+    func resumeFromTripSignal() async throws {
+        resumeMonitoringAtLaunch()
+        guard source == .vehicle, !isAdapterSetupOpen, !manuallyStopped,
+              pendingAdapterID == nil, var plan = standby else {
+            logCarPlay(.tripSignalIgnored, reason: .denied)
+            return
+        }
+        guard systemControlDeadline == nil else { logCarPlay(.tripSignalDuplicate); return }
+        let action = plan.tripSignal(verified: adapterPreferences.verifiedID, running: isRunning,
+                                     at: .now, silence: DriveClock.now - lastRunProgress)
+        switch action {
+        case .ignore: logCarPlay(.tripSignalIgnored, reason: .denied); return
+        case .duplicate: logCarPlay(.tripSignalDuplicate); return
+        case .join: logCarPlay(.tripSignalJoined)
+        case .awaitAdapter, .expedite, .replaceStalled:
+            if action == .replaceStalled {
+                logCarPlay(.pollStopped, reason: .stale)
+                stopSession()
+            }
+            standby = plan
+            logCarPlay(action == .expedite ? .tripSignalExpedited : .tripSignalWaiting)
+            if action == .expedite { waiter.expedite(plan) }
+            submitWait()
+        }
+        // BLE remains armed independently, including on ActivityKit failure.
+        guard autoLiveActivity else { logCarPlay(.tripActivitySkipped, reason: .denied); return }
+        try await performMonitoringControl(automatic: true)
+    }
+
     func startFromSystemControl() async throws {
-        guard source == .vehicle, adapterPreferences.verifiedID != nil, !isAdapterSetupOpen else {
+        resumeMonitoringAtLaunch()
+        try await performMonitoringControl(automatic: false)
+    }
+
+    private func performMonitoringControl(automatic: Bool) async throws {
+        guard source == .vehicle, let target = adapterPreferences.verifiedID, !isAdapterSetupOpen else {
             throw MonitoringControlError.adapterRequired
         }
         preparePresentationOnce()
-        if presentation.hasActiveHandle && isRunning { return }
+        if presentation.hasActiveHandle && isRunning {
+            if automatic { logCarPlay(.tripActivityReused) }
+            return
+        }
         guard systemControlDeadline == nil else { throw MonitoringControlError.inProgress }
         let limit = ContinuousClock.now.advanced(by: .seconds(AutonomousStartProbePolicy.observationLimit))
         systemControlDeadline = limit
-        systemControlRunningSample = nil
+        defer { systemControlDeadline = nil }
+        logCarPlay(.monitoringControlInvoked)
+        if automatic {
+            // Wait for the existing BLE handoff. No second central, no scan,
+            // no timer beyond this particular intent's observation window.
+            while !isRunning && waitingForAdapter && standby?.adapter == target && ContinuousClock.now < limit {
+                do { try await Task.sleep(for: .milliseconds(120)) }
+                catch {
+                    logCarPlay(.monitoringControlFailed, reason: .interrupted)
+                    throw error
+                }
+            }
+            guard isRunning, automaticSession, standby?.adapter == target else {
+                logCarPlay(.monitoringControlFailed, reason: .noData)
+                throw MonitoringControlError.noTelemetry
+            }
+        }
         let startedHere = !isRunning
         if startedHere {
             start(preservingHistory: true)
@@ -674,10 +730,7 @@ enum MeasurementPhase {
         let owner = runID
         var succeeded = false
         var failure: CarPlayDiagnosticJournal.Reason = .timeLimit
-        logCarPlay(.monitoringControlInvoked)
         defer {
-            systemControlDeadline = nil
-            systemControlRunningSample = nil
             if !succeeded {
                 logCarPlay(.monitoringControlFailed, session: owner, reason: failure)
                 if startedHere, runID == owner, !automaticSession { pauseSession("Мониторинг не начался", journalReason: .interrupted) }
@@ -692,12 +745,19 @@ enum MeasurementPhase {
                 failure = .noData
                 throw MonitoringControlError.noTelemetry
             }
+            if automatic && (!autoLiveActivity || manuallyEndedActivity || !automaticSession || standby?.adapter != target) {
+                logCarPlay(.tripActivitySkipped, reason: .denied)
+                succeeded = true
+                return
+            }
             if presentation.hasActiveHandle {
+                if automatic { logCarPlay(.tripActivityReused) }
                 succeeded = true
                 return
             }
             if let coolant, coolant.timestamp == systemControlRunningSample,
-               coolant.isFresh(at: .now), presentation.canRequestFromSystemControl {
+               AutonomousStartProbePolicy.classify(coolant: coolant, rpm: supplementary?.rpm, at: .now) == .running,
+               presentation.canRequestFromSystemControl {
                 do {
                     try presentation.requestFromSystemControl(coolant: coolant, level: level)
                 } catch {
@@ -706,7 +766,7 @@ enum MeasurementPhase {
                 }
                 if unverifiedControlOwner == owner { unverifiedControlOwner = nil }
                 attemptedAutoActivity = true
-                activityWasAutomatic = false
+                activityWasAutomatic = automatic
                 refreshActivityState()
                 succeeded = true
                 return
@@ -927,6 +987,7 @@ enum MeasurementPhase {
                                    code: Int((DriveClock.now - lastCompletion) * 1000), sampleDate: reading.timestamp)
                     }
                     lastCompletion = DriveClock.now
+                    lastRunProgress = DriveClock.now
                     noteCurrent(reading, command: "0105")
                     if firstObservedOnLink == nil { firstObservedOnLink = receivedAt }
                     let selectedNewAdapter = pendingAdapterID != nil
@@ -985,8 +1046,8 @@ enum MeasurementPhase {
                             }
                             let observation = client.engineObservation(coolant: reading, rpm: rpm, at: .now)
                             self.evidence.observe(observation, now: DriveClock.now)
+                            self.systemControlRunningSample = observation == .running ? reading.timestamp : nil
                             if observation == .running {
-                                if self.isAwaitingSystemControl { self.systemControlRunningSample = reading.timestamp }
                                 if !self.confirmedOnLink {
                                     self.confirmedOnLink = true
                                     self.logCarPlay(.autonomyEngineObserved, sampleDate: rpm?.timestamp)
@@ -1098,6 +1159,7 @@ enum MeasurementPhase {
                 presentation.markActivityStale()
                 logFuel(nil)
                 let accepted = coolant
+                systemControlRunningSample = nil
                 coolant = nil
                 supplementary = nil
                 warmup.interrupt()

@@ -15,6 +15,8 @@ public actor CarPlayDiagnosticJournal {
         case engineUnconfirmed, commandSlow, pollOverrun, inputUnavailable
         case autonomyArmed, autonomyRestored, autonomyAdapterConnected, autonomyEngineObserved
         case autonomyEngineStopped, autonomyInconclusive, autonomyActivityNeedsUserAction, autonomyCancelled
+        case tripSignalIgnored, tripSignalDuplicate, tripSignalJoined, tripSignalWaiting, tripSignalExpedited
+        case tripActivitySkipped, tripActivityReused
         case monitoringControlInvoked, monitoringControlFailed
     }
 

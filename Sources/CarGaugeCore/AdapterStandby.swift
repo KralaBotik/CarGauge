@@ -16,6 +16,40 @@ public struct AdapterStandby: Codable, Equatable, Sendable {
     public private(set) var hasSpare = true
     public private(set) var recoveringDrive = false
 
+    // Optional for upgrade from build 19. Debounce only attempts to wake
+    // a parked adapter. Joining a running session never spends its budget.
+    public private(set) var lastTripSignal: Date?
+
+    public enum TripAction: Equatable, Sendable {
+        case ignore, duplicate, join, awaitAdapter, expedite, replaceStalled
+    }
+
+    /// The caller is a system-invoked automation, not a radio callback or
+    /// proof of CarPlay, engine state, user identity or vehicle identity.
+    public mutating func tripSignal(verified: UUID?, running: Bool, at now: Date, silence: TimeInterval = 0) -> TripAction {
+        guard adapter == verified, phase != .paused else { return .ignore }
+        if running {
+            guard phase == .checking || phase == .driving else { return .ignore }
+            // A suspended task can still look "running" hours later. Only
+            // an external event may retire it beyond both watchdog windows.
+            if silence < 90 { return .join }
+        } else if phase != .waiting && phase != .held { return .ignore }
+        if let lastTripSignal, (0..<180).contains(now.timeIntervalSince(lastTripSignal)) {
+            return .duplicate
+        }
+        lastTripSignal = now
+        let early = delay(at: now) > 0
+        if phase == .held || running {
+            // Permit this explicit check, never a new chain of parked retries.
+            recoveringDrive = false
+            hasSpare = false
+        }
+        phase = .waiting
+        notBefore = nil
+        if running { return .replaceStalled }
+        return early ? .expedite : .awaitAdapter
+    }
+
     public init(adapter: UUID) { self.adapter = adapter }
 
     public mutating func manualStop() {

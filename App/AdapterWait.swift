@@ -23,6 +23,7 @@ import Foundation
     private var device: CBPeripheral?
     private var request: AdapterStandby?
     private var submitted = false
+    private var supersedeDelay = false
     private var emit: ((Event) -> Void)?
     private var retiringTrial = false
     private var deferredEarlyConnection = false
@@ -44,6 +45,16 @@ import Foundation
         ])
     }
 
+    /// Update the *same* restoration central. A restored .connecting may
+    /// still carry the old 35-minute delay even after process eviction.
+    func expedite(_ plan: AdapterStandby) {
+        guard plan.adapter == request?.adapter, plan.phase == .waiting,
+              let central else { return }
+        request = plan
+        supersedeDelay = true
+        if central.state == .poweredOn { resolve(central) }
+    }
+
     func cancel() {
         if let device, let central, central.state == .poweredOn {
             central.cancelPeripheralConnection(device)
@@ -54,6 +65,7 @@ import Foundation
 
     private func clear() {
         request = nil
+        supersedeDelay = false
         emit = nil
         central = nil
         device = nil
@@ -81,6 +93,16 @@ import Foundation
             return
         }
         device = known
+        if supersedeDelay {
+            supersedeDelay = false
+            if known.state == .connecting || (submitted && known.state == .disconnected) {
+                manager.cancelPeripheralConnection(known)
+                submitted = true
+                manager.connect(known, options: nil)
+                emit?(.waiting)
+                return
+            }
+        }
         switch known.state {
         case .connected: transfer(known, on: manager)
         case .connecting:
@@ -149,6 +171,8 @@ extension AdapterWait: @preconcurrency CBCentralManagerDelegate {
 
     func centralManager(_ central: CBCentralManager, didFailToConnect item: CBPeripheral, error: Error?) {
         guard central === self.central, item === device else { return }
+        // A superseded delayed request can finish after its replacement.
+        guard item.state != .connecting, item.state != .connected else { return }
         fail(error)
     }
 
