@@ -1,13 +1,13 @@
-# Установка и обновление CarGauge 0.9.0 с Windows
+# Установка и обновление CarGauge 0.9.2 (19) с Windows
 
-Для ветки CarPlay 0.9.1 (17) скачайте единственный `CarGauge.ipa` с проверенного запуска GitHub Actions. Продолжайте обновление с 0.9.0 тем же Apple ID и bundle ID, сохранив расширение. Перед переустановкой или переходом с более поздней ветки сохраните пользовательские данные. [Проверка CarPlay и журнал](CARPLAY_091.md)
+Для [ветки автоматического мониторинга](AUTONOMOUS_MONITORING_092.md) скачайте единственный `CarGauge.ipa` с проверенного запуска GitHub Actions. Продолжайте обновление с 0.9.2 (18) тем же Apple ID и bundle ID, сохранив расширение. Перед переустановкой или переходом с более поздней ветки сохраните пользовательские данные. [Проверка CarPlay и журнал](CARPLAY_091.md)
 
 
 Выпускается один неподписанный `CarGauge.ipa` с WidgetKit и Live Activity. Нужен iPhone arm64 с iOS 18.0 или новее. Bundle ID до подписи приложения `com.cargauge.prototype`, расширения `com.cargauge.prototype.widgets`. Владелец подтвердил показ Live Activity на физическом iPhone для предыдущей версии. Обмен с виджетом зависит от подписи App Groups.
 
 ## Обновление установленного CarGauge
 
-1. Откройте [успешный CI ветки 0.9](https://github.com/KralaBotik/CarGauge/actions/workflows/ci.yml?query=branch%3Afeature%2Fmonitoring-maintenance-0.9.0+is%3Asuccess), скачайте `CarGauge-IPA` и распакуйте ZIP. Сверьте контрольную сумму командой `Get-FileHash .\CarGauge.ipa -Algorithm SHA256` в PowerShell.
+1. Откройте [успешный CI ветки 0.9](https://github.com/KralaBotik/CarGauge/actions/workflows/ci.yml?query=branch%3Aexperiment%2Fautonomous-monitoring-0.9.2+is%3Asuccess), скачайте `CarGauge-IPA` и распакуйте ZIP. Сверьте контрольную сумму командой `Get-FileHash .\CarGauge.ipa -Algorithm SHA256` в PowerShell.
 2. Используйте прежний Apple ID, итоговый bundle ID и прежние параметры подписи Sideloadly. У старой Basic был отдельный ID и контейнер.
 3. Подключите разблокированный iPhone кабелем, подтвердите доверие компьютеру. Откройте `CarGauge.ipa` в Sideloadly, выберите **Apple ID Sideload**, сохраните расширение и запустите установку. Учётные данные вводите только в Sideloadly.
 4. При первом запуске включите Developer Mode и доверьте профилю разработчика, если iOS это запрашивает. Не удаляйте установленную версию перед обновлением. После него проверьте сохранённый адаптер, тему, пороги, Live Activity, поездки и калибровку топлива. Если Sideloadly требует удалить приложение, сначала сохраните резервную копию. Смена подписанного контейнера не переносит SQLite.

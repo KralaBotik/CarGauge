@@ -7,7 +7,7 @@ output="$2"
 derived="$3"
 old="$output/Legacy"
 bundle=com.cargauge.prototype
-base=d0cae5e8c079a0e2155933dbb33088971796283b
+base=ce8c658abcc7d46537fa7c22cf262a008650f6e0
 
 mkdir -p "$old"
 git archive "$base" | tar -xf - -C "$old"
@@ -58,6 +58,7 @@ destination.parent.mkdir(parents=True, exist_ok=True)
 destination.write_bytes(plistlib.dumps({
     "appearance": "light",
     "autoConnect": False,
+    "carGauge.autonomous-probe-consent": True,
     "autoLiveActivity": True,
     "verifiedOBDAdapter": json.dumps({"id": "00000000-0000-0000-0000-000000000001", "name": "Vgate iCar Pro BLE (CI)"}).encode(),
     "thermalThresholds": json.dumps({"operating": 80, "warning": 108, "critical": 115}).encode(),
@@ -92,16 +93,19 @@ import plistlib
 import sys
 from pathlib import Path
 
-for app, version in zip(sys.argv[1:3], ["0.9.1", "0.9.2"], strict=True):
+for app, build in zip(sys.argv[1:3], ["18", "19"], strict=True):
+    version = "0.9.2"
     info = plistlib.loads((Path(app) / "Info.plist").read_bytes())
+    assert info["CFBundleVersion"] == build
     assert info["CFBundleShortVersionString"] == version, (app, info["CFBundleShortVersionString"], version)
     assert info["CFBundleIdentifier"] == sys.argv[4], (app, info["CFBundleIdentifier"], sys.argv[4])
 p = plistlib.loads((Path(sys.argv[3]) / "Library" / "Preferences" / (sys.argv[4] + ".plist")).read_bytes())
+assert "carGauge.daily-standby.v1" not in p
 assert p["appearance"] == "light" and p["autoConnect"] is False and p["autoLiveActivity"] is True
 assert json.loads(p["verifiedOBDAdapter"])["id"] == "00000000-0000-0000-0000-000000000001"
 assert json.loads(p["thermalThresholds"])["warning"] == 108
 assert json.loads(p["verifiedOBDAdapter"])["name"] == "Vgate iCar Pro BLE (CI)"
-print("VERIFIED: CarGauge 0.9.1 -> 0.9.2 update preserved preferences and verified adapter")
+print("VERIFIED: CarGauge 0.9.2 (18) -> 0.9.2 (19) update preserved preferences and verified adapter")
 PY
 # Xcode may reinstall the test app and move its data container. Verify the
 # database through a direct launch of the actual upgraded app first.

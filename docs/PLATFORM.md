@@ -1,5 +1,13 @@
 # CarPlay, фон и целевое оборудование
 
+## Проверка 13 декабря 2026 года · сборка 19
+
+За основу взята [ветка ожидания Vgate](AUTONOMOUS_MONITORING_092.md). [CoreBluetooth в фоне](https://developer.apple.com/library/archive/documentation/NetworkingInternetWeb/Conceptual/CoreBluetooth_concepts/CoreBluetoothBackgroundProcessingForIOSApps/PerformingTasksWhileYourAppIsInTheBackground.html) допускает ожидание периферии без опроса приложения. [StartDelayKey](https://developer.apple.com/documentation/corebluetooth/cbconnectperipheraloptionstartdelaykey) задаёт задержку в секундах. Срок вызова делегата и пробуждение конкретного Vgate проверяются на оборудовании.
+
+[Apple TN3115](https://developer.apple.com/documentation/technotes/tn3115-bluetooth-state-restoration-app-relaunch-rules) требует конкретного ожидаемого события. См. также [пояснение Apple DTS об AccessorySetupKit](https://developer.apple.com/forums/thread/806013). Не рассчитываем на автозапуск после смахивания приложения, отключения Bluetooth, до первой разблокировки после перезагрузки. ASK не подключён. [Условия запуска ActivityKit](https://developer.apple.com/documentation/activitykit/activity/request%28attributes%3Acontent%3Apushtype%3Astyle%3Aalertconfiguration%3Astart%3A%29) отделены от восстановления BLE. Допустим системный LiveActivityIntent кнопки владельца. Гарантии старта новой карточки без действия владельца при заблокированном телефоне нет. Вызов perform из BLE-кода не используется.
+
+## Предыдущие версии
+
 [Эксперимент 0.9.2 и проверка API iOS 26/27](AUTONOMOUS_MONITORING_092.md) описывают восстановление BLE, системный запуск ActivityKit и ограничения CarPlay.
 
 
