@@ -87,15 +87,13 @@ struct DriveHistorySection: View {
 
     var body: some View {
         GaugeSection(title: "История поездок", headerID: "recorded-trips") {
-            Text("Запись начинается после первого ответа двигателя. Время без подтверждённых оборотов отмечается отдельно.")
-                .font(.footnote).foregroundStyle(palette.muted)
             if trips.isEmpty { Text("Здесь появятся сохранённые поездки.").font(.subheadline) }
             ForEach(trips) { trip in
                 Button { selected = trip } label: {
                     HStack(alignment: .firstTextBaseline) {
                         VStack(alignment: .leading, spacing: GaugeSpacing.xsmall) {
                             Text(trip.startedAt, format: .dateTime.day().month().hour().minute()).font(.headline)
-                            Text("\(driveValue(trip.distanceKm, unit: "км")) · \(driveDuration(trip.observedEngineSeconds))")
+                            Text("\(driveValue(trip.distanceKm, unit: "км")) · \(driveDuration(trip.elapsedSeconds))")
                                 .font(.caption).foregroundStyle(palette.muted)
                         }
                         Spacer()
@@ -108,14 +106,16 @@ struct DriveHistorySection: View {
                 .accessibilityIdentifier("recorded-trip")
             }
             if more { Button("Показать раньше") { Task { await load(append: true) } }.buttonStyle(GaugeActionStyle()) }
-            if let size {
-                LabeledContent("Локальная база", value: ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
-                    .accessibilityIdentifier("history-space")
-            }
             if let message { Text(message).font(.footnote).foregroundStyle(palette.warning) }
-            Button("Калибровка по заправкам") { calibration = true }
-                .buttonStyle(GaugeActionStyle())
-                .accessibilityIdentifier("fuel-calibration")
+            DisclosureGroup("Дополнительно") {
+                if let size {
+                    LabeledContent("Локальная база", value: ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
+                        .accessibilityIdentifier("history-space")
+                }
+                Button("Калибровка по заправкам") { calibration = true }
+                    .buttonStyle(GaugeActionStyle())
+                    .accessibilityIdentifier("fuel-calibration")
+            }
         }
         .task { await load(append: false) }
         .sheet(item: $selected) { DriveTripDetail(drive: drive, trip: $0) }
@@ -141,42 +141,83 @@ struct DriveTripDetail: View {
     var focusEventID: String? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.gaugePalette) private var palette
-    @State private var plot: TripPlot?
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selection: Double?
     @State private var markers: [HistoryMarker] = []
-    @State private var channels: Set<DriveSignal> = [.coolant, .rpm, .speed]
+    @State private var channels: Set<DriveSignal> = [.coolant]
+    @State private var series: [DriveSignal: TripChartSeries] = [:]
+    @State private var fuel: TripChartSeries?
+    @State private var showFuel = false
+    @State private var details = false
+    @State private var gaps = 0
     @State private var message: String?
 
     var body: some View {
-        GaugePage(spacing: GaugeSpacing.section) {
-            Button("Закрыть", action: { dismiss() }).buttonStyle(GaugeActionStyle())
-            GaugeHeading(title: "Замеры поездки", subtitle: trip.startedAt.formatted(date: .abbreviated, time: .shortened))
-                .accessibilityIdentifier("trip-details")
+        GaugePage(spacing: GaugeSpacing.large) {
+            HStack {
+                VStack(alignment: .leading, spacing: GaugeSpacing.xsmall) {
+                    Text("Поездка").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                        .accessibilityIdentifier("trip-details")
+                    Text(trip.startedAt.formatted(date: .abbreviated, time: .shortened))
+                        .foregroundStyle(palette.muted).font(.subheadline)
+                }
+                Spacer()
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark.circle.fill").font(.title2).frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("Закрыть")
+            }
             #if DEBUG
             if drive.isFixture { SourceIndicator(source: .simulator) }
             #endif
-            metrics
-            if !markers.isEmpty { timelineSection }
-            if let plot {
-                channelMenu
-                if plot.gaps > 0 {
-                    Text("Разрывов наблюдения: \(plot.gaps)").font(.footnote).foregroundStyle(palette.muted)
+            summary
+            if let fuel {
+                if channels.contains(.coolant) {
+                    plotSection(DriveSignal.coolant.title, unit: DriveSignal.coolant.unit, data: series[.coolant],
+                                tolerance: DriveSignal.coolant.displayLifetime / 2, coolant: true)
                 }
-                ForEach(DriveSignal.allCases.filter { channels.contains($0) }) { signal in
-                    plotSection(signal.title, unit: signal.unit, points: plot.series[signal] ?? [], length: plot.seconds,
+                channelMenu
+                ForEach(DriveSignal.allCases.filter { $0 != .coolant && channels.contains($0) }) { signal in
+                    plotSection(signal.title, unit: signal.unit, data: series[signal],
                                 tolerance: min(3, signal.displayLifetime / 2))
                 }
-                plotSection("Расход · расчёт", unit: "л/ч", points: plot.fuel, length: plot.seconds, tolerance: 3)
+                if showFuel { plotSection("Расход · оценка", unit: "л/ч", data: fuel, tolerance: 3) }
+            } else if message == nil {
+                ProgressView("Загрузка графика")
             }
+            if !markers.isEmpty { timelineSection }
             if let message { Text(message).font(.footnote).foregroundStyle(palette.warning) }
+            GaugeRule()
+            Button { details.toggle() } label: {
+                HStack {
+                    Text("Подробности записи")
+                    Spacer()
+                    Image(systemName: details ? "chevron.up" : "chevron.down")
+                }
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .accessibilityValue(details ? "Развёрнуто" : "Свёрнуто")
+            .accessibilityIdentifier("trip-more-summary")
+            if details { metrics }
         }
         .task(id: channels) {
             do {
                 repeat {
-                    guard let snapshot = try await drive.archive.detail(tripID: trip.id, channels: channels) else { break }
-                    plot = snapshot.plot
+                    guard let snapshot = try await drive.archive.detail(tripID: trip.id, channels: channels) else {
+                        message = "Запись поездки недоступна."
+                        break
+                    }
+                    try Task.checkCancellation()
+                    series = Dictionary(uniqueKeysWithValues: snapshot.plot.series.map { signal, points in
+                        (signal, TripChartSeries(points, coolant: signal == .coolant))
+                    })
+                    fuel = TripChartSeries(snapshot.plot.fuel, coolant: false)
+                    gaps = snapshot.plot.gaps
                     trip = snapshot.trip
-                    markers = try await drive.archive.historyMarkers(trip: snapshot.trip.id)
+                    message = nil
+                    let events = try await drive.archive.historyMarkers(trip: snapshot.trip.id)
+                    try Task.checkCancellation()
+                    markers = events
                     if selection == nil, let focusEventID {
                         selection = markers.first { $0.id == focusEventID }?.elapsed
                     }
@@ -202,109 +243,130 @@ struct DriveTripDetail: View {
         }
     }
 
-    private var metrics: some View {
-        GaugeSection(title: "За наблюдаемый период") {
-            LabeledContent("Время между замерами", value: driveDuration(trip.elapsedSeconds))
-            LabeledContent("Подтверждённая работа двигателя", value: driveDuration(trip.observedEngineSeconds))
-            LabeledContent("Пробег по скорости ЭБУ", value: driveValue(trip.distanceKm, unit: "км"))
-            LabeledContent("Максимальная скорость", value: driveValue(trip.peakSpeed, unit: "км/ч"))
-            LabeledContent("Топливо · оценка", value: driveVolume(trip.litres))
+    private var summary: some View {
+        VStack(spacing: GaugeSpacing.small) {
+            LabeledContent("Время записи", value: driveDuration(trip.elapsedSeconds))
+            LabeledContent("Расстояние", value: driveValue(trip.distanceKm, unit: "км"))
+            LabeledContent("Топливо за запись · оценка", value: driveVolume(trip.litres))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text("Топливо, оценка, \(driveVolume(trip.litres))"))
                 .accessibilityIdentifier("trip-fuel-volume")
-            LabeledContent("Средний · совпадающее покрытие", value: driveValue(trip.averageLitresPer100km, unit: "л/100 км"))
-            LabeledContent("Холостой ход", value: trip.distanceSeconds > 0 ? driveDuration(trip.idleSeconds) : "—")
-            LabeledContent("На холостом ходу · оценка", value: driveVolume(trip.idleLitres))
-            LabeledContent("Покрытие расчёта топлива", value: driveDuration(trip.fuelSeconds))
-            LabeledContent("Покрытие расстояния", value: driveDuration(trip.distanceSeconds))
-            if let start = trip.estimatedEngineStart {
-                LabeledContent("Оценка запуска по 011F", value: start.formatted(date: .omitted, time: .standard))
-                if let connectedAt = trip.connectedAt, start < connectedAt {
-                    LabeledContent("Работа до BLE · оценка", value: driveDuration(connectedAt.timeIntervalSince(start)))
-                }
+            if let start = trip.estimatedEngineStart, let connected = trip.connectedAt, start < connected {
+                Text("До подключения двигатель работал около \(driveDuration(connected.timeIntervalSince(start))).")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .font(.footnote).foregroundStyle(palette.muted)
             }
-            Text("Телеметрия и топливо до начала записи неизвестны. Расход рассчитан методом Speed Density.")
+        }
+        .monospacedDigit()
+    }
+
+    private var metrics: some View {
+        VStack(alignment: .leading, spacing: GaugeSpacing.medium) {
+            LabeledContent("Подтверждённая работа двигателя", value: driveDuration(trip.observedEngineSeconds))
+                .accessibilityIdentifier("trip-engine-time")
+            LabeledContent("Холостой ход", value: trip.distanceSeconds > 0 ? driveDuration(trip.idleSeconds) : "—")
+            LabeledContent("Максимальная скорость", value: driveValue(trip.peakSpeed, unit: "км/ч"))
+            LabeledContent("Средний расход · оценка", value: driveValue(trip.averageLitresPer100km, unit: "л/100 км"))
+            LabeledContent("На холостом ходу · оценка", value: driveVolume(trip.idleLitres))
+            LabeledContent("Время с оценкой расхода", value: driveDuration(trip.fuelSeconds))
+            LabeledContent("Время с данными скорости", value: driveDuration(trip.distanceSeconds))
+            if fuel != nil { LabeledContent("Пропуски в записи", value: String(gaps)) }
+            if let start = trip.estimatedEngineStart {
+                LabeledContent("Запуск по 011F · оценка", value: start.formatted(date: .omitted, time: .standard))
+            }
+            Text("Расстояние по скорости автомобиля и оценка топлива по Speed Density учитывают только записанные участки. Средний расход рассчитан там, где известны оба показателя. До подключения замеров нет.")
                 .font(.footnote).foregroundStyle(palette.muted)
         }
         .monospacedDigit()
     }
 
     private var channelMenu: some View {
-        Menu("Графики параметров", systemImage: "chart.xyaxis.line") {
+        Menu {
+            Toggle("Расход · оценка", isOn: $showFuel)
             ForEach(DriveSignal.allCases.filter { !$0.unit.isEmpty }) { signal in
-                Button {
-                    if !channels.insert(signal).inserted { channels.remove(signal) }
-                } label: {
-                    Label(signal.title, systemImage: channels.contains(signal) ? "checkmark.circle.fill" : "circle")
-                }
+                Toggle(signal.title, isOn: Binding(get: { channels.contains(signal) }, set: { enabled in
+                    if enabled { channels.insert(signal) } else { channels.remove(signal) }
+                }))
             }
+        } label: {
+            Label("Выбрать графики", systemImage: "chart.xyaxis.line")
+                .frame(minHeight: 44, alignment: .leading)
         }
-        .frame(minHeight: 44, alignment: .leading)
         .accessibilityIdentifier("plot-channels")
     }
 
-    private func plotSection(_ title: String, unit: String, points: [TripPlot.Point],
-                             length: Double, tolerance: Double) -> some View {
-        let reduced = reducedPlot(points)
-        let singletons = Set(Dictionary(grouping: reduced, by: \.segment).compactMap { _, points in
-            points.count == 1 ? points.first?.id : nil
-        })
-        let nearest = selection.flatMap { x in
-            points.min(by: { abs($0.time - x) < abs($1.time - x) })
-                .flatMap { abs($0.time - x) <= tolerance ? $0.value : nil }
-        }
-        return GaugeSection(title: title) {
-            if points.isEmpty {
-                Text("За этот период данных нет.").font(.footnote).foregroundStyle(palette.muted)
-            } else {
+    private func plotSection(_ title: String, unit: String, data: TripChartSeries?,
+                             tolerance: Double, coolant: Bool = false) -> some View {
+        GaugeSection(title: "\(title), \(unit)", headerID: coolant ? "trip-temperature-chart" : nil) {
+            if let data, let first = data.line.first, let last = data.line.last {
                 if let selection {
-                    LabeledContent(driveDuration(selection), value: driveValue(nearest, unit: unit))
+                    LabeledContent(driveDuration(selection),
+                                   value: driveValue(data.measurement(at: selection, tolerance: tolerance), unit: unit))
                         .monospacedDigit()
+                } else if coolant {
+                    let start = driveValue(first.value, unit: "")
+                    let peak = driveValue(data.peak, unit: "")
+                    let end = driveValue(last.value, unit: "")
+                    Text("Первый замер \(start)° · Пик \(peak)° · Последний \(end)°")
+                        .monospacedDigit().font(.subheadline).foregroundStyle(palette.muted)
                 }
-                Chart {
-                    ForEach(reduced) { point in
-                        LineMark(x: .value("Секунды", point.time), y: .value(title, point.value),
-                                 series: .value("Участок", point.segment))
-                            .foregroundStyle(palette.accent)
-                        if singletons.contains(point.id) {
-                            PointMark(x: .value("Секунды", point.time), y: .value(title, point.value))
-                                .foregroundStyle(palette.accent)
-                        }
-                    }
-                    ForEach(markers) { marker in
-                        RuleMark(x: .value("Событие", marker.elapsed))
-                            .foregroundStyle(palette.warning.opacity(0.55))
-                    }
-                    if let selection {
-                        RuleMark(x: .value("Выбранное время", selection)).foregroundStyle(palette.muted)
-                    }
+                graph(data, title: title, unit: unit, coolant: coolant)
+                if data.breaks > 0 {
+                    Text("Пропуски на графике · \(data.breaks)").font(.footnote).foregroundStyle(palette.muted)
                 }
-                .chartXScale(domain: 0...max(length, 1))
-                .chartXSelection(value: $selection)
-                .chartXAxis {
-                    AxisMarks(values: .automatic(desiredCount: 3)) { mark in
-                        AxisGridLine()
-                        AxisValueLabel {
-                            if let time = mark.as(Double.self) { Text(driveDuration(time)) }
-                        }
-                    }
-                }
-                .frame(height: 138)
-                .accessibilityLabel(title + (unit.isEmpty ? "" : ", " + unit))
+            } else {
+                Text("За этот период данных нет.").font(.footnote).foregroundStyle(palette.muted)
             }
         }
     }
 
-    private func reducedPlot(_ points: [TripPlot.Point]) -> [TripPlot.Point] {
-        let step = max(1, points.count / 480)
-        guard step > 1 else { return points }
-        return points.enumerated().compactMap { index, point in
-            if index == 0 || index == points.count - 1 || index % step == 0
-                || point.segment != points[index - 1].segment || point.segment != points[index + 1].segment {
-                return point
+    private func graph(_ data: TripChartSeries, title: String, unit: String, coolant: Bool) -> some View {
+        let ticks = TripChartSeries.timeTicks(seconds: trip.elapsedSeconds, compact: typeSize >= .xxLarge)
+        return Chart {
+            ForEach(data.line) { point in
+                LineMark(x: .value("Секунды", point.time), y: .value(title, point.value),
+                         series: .value("Участок", point.segment))
+                    .lineStyle(StrokeStyle(lineWidth: coolant ? 2.5 : 1.8, lineJoin: .round))
+                    .foregroundStyle(palette.accent)
+                if data.singletons.contains(point.id) {
+                    PointMark(x: .value("Секунды", point.time), y: .value(title, point.value))
+                        .foregroundStyle(palette.accent).symbolSize(14)
+                }
             }
-            return nil
+            ForEach(markers) { marker in
+                RuleMark(x: .value("Событие", marker.elapsed)).foregroundStyle(palette.warning.opacity(0.55))
+            }
+            if let selection {
+                RuleMark(x: .value("Выбранное время", selection)).foregroundStyle(palette.muted)
+            }
         }
+        .chartXScale(domain: 0...max(trip.elapsedSeconds, 1))
+        .chartYScale(domain: data.domain)
+        .chartXSelection(value: $selection)
+        .chartXAxis {
+            AxisMarks(values: ticks) { mark in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 3]))
+                AxisValueLabel(anchor: mark.index == 0 ? .topLeading : mark.index == ticks.count - 1 ? .topTrailing : .top,
+                               collisionResolution: .greedy) {
+                    if let time = mark.as(Double.self) {
+                        Text(TripChartSeries.timeLabel(time)).font(.caption.monospacedDigit())
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                }
+            }
+        }
+        .chartYAxis {
+            AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { mark in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
+                AxisValueLabel {
+                    if let value = mark.as(Double.self) {
+                        Text(driveValue(value, unit: "", precision: 2)).font(.caption.monospacedDigit())
+                    }
+                }
+            }
+        }
+        .frame(height: coolant ? 194 : 156)
+        .accessibilityLabel(title + ", " + unit)
     }
 }
 
@@ -444,7 +506,7 @@ struct DriveDiagnosticHistory: View {
 
 private func driveValue(_ value: Double?, unit: String, precision: Int = 1) -> String {
     guard let value, value.isFinite else { return "—" }
-    let text = value.formatted(.number.precision(.fractionLength(0...precision)))
+    let text = value.formatted(.number.precision(.fractionLength(0...precision)).locale(Locale(identifier: "ru_RU")))
     return unit.isEmpty ? text : "\(text) \(unit)"
 }
 
