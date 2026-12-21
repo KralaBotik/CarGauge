@@ -39,7 +39,8 @@ struct WarmupChart: View {
         let lastElapsed = max(firstElapsed, lastDate.timeIntervalSince(origin))
         let windowStart = max(0, min(firstElapsed, lastElapsed - 20))
         let windowEnd = max(windowStart + 1, lastElapsed + 2)
-        let ticks = timeTicks(from: windowStart, through: windowEnd, maximumCount: compact ? 3 : 4)
+        let span = lastElapsed - windowStart
+        let ticks = TripChartSeries.timeTicks(seconds: span, compact: false).map { $0 + windowStart }
         let temperatures = visible.map(\.reading.value)
         let low = floor((temperatures.min() ?? 0) / 10) * 10
         let high = max(low + 20, ceil((temperatures.max() ?? 0) / 10) * 10 + 2)
@@ -98,14 +99,5 @@ struct WarmupChart: View {
         }
         .frame(height: compact ? previewHeight : historyHeight)
         .accessibilityLabel("График температуры охлаждающей жидкости")
-    }
-
-    private func timeTicks(from start: Double, through end: Double, maximumCount: Int) -> [Double] {
-        let minimumStep = (end - start) / Double(maximumCount - 1)
-        let magnitude = pow(10, floor(log10(max(1, minimumStep))))
-        let step = [1.0, 2.0, 5.0, 10.0].map { $0 * magnitude }
-            .first(where: { $0 >= minimumStep }) ?? 10 * magnitude
-        let first = ceil(start / step) * step
-        return (0..<maximumCount).map { first + Double($0) * step }.filter { $0 <= end }
     }
 }

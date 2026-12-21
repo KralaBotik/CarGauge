@@ -92,7 +92,7 @@ struct DriveHistorySection: View {
                 Button { selected = trip } label: {
                     HStack(alignment: .firstTextBaseline) {
                         VStack(alignment: .leading, spacing: GaugeSpacing.xsmall) {
-                            Text(trip.startedAt, format: .dateTime.day().month().hour().minute()).font(.headline)
+                            Text(trip.startedAt, format: .dateTime.day().month().hour().minute().locale(Locale(identifier: "ru_RU"))).font(.headline)
                             Text("\(driveValue(trip.distanceKm, unit: "км")) · \(driveDuration(trip.elapsedSeconds))")
                                 .font(.caption).foregroundStyle(palette.muted)
                         }
@@ -163,7 +163,7 @@ struct DriveTripDetail: View {
                 VStack(alignment: .leading, spacing: GaugeSpacing.xsmall) {
                     Text("Поездка").font(.title2.bold()).accessibilityAddTraits(.isHeader)
                         .accessibilityIdentifier("trip-details")
-                    Text(trip.startedAt.formatted(date: .abbreviated, time: .shortened))
+                    Text(trip.startedAt.formatted(.dateTime.day().month().year().hour().minute().locale(Locale(identifier: "ru_RU"))))
                         .foregroundStyle(palette.muted).font(.subheadline)
                 }
                 Spacer()
@@ -287,9 +287,14 @@ struct DriveTripDetail: View {
             LabeledContent("На холостом ходу · оценка", value: driveVolume(trip.idleLitres))
             LabeledContent("Время с оценкой расхода", value: driveDuration(trip.fuelSeconds))
             LabeledContent("Время с данными скорости", value: driveDuration(trip.distanceSeconds))
-            if fuel != nil { LabeledContent("Пропуски в записи", value: String(gaps)) }
+            if fuel != nil {
+                LabeledContent("Перерывы в записи поездки", value: String(gaps))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text("Перерывы в записи поездки, \(gaps)"))
+                    .accessibilityIdentifier("recording-gaps")
+            }
             if let start = trip.estimatedEngineStart {
-                LabeledContent("Запуск по 011F · оценка", value: start.formatted(date: .omitted, time: .standard))
+                LabeledContent("Запуск по 011F · оценка", value: start.formatted(.dateTime.hour().minute().second().locale(Locale(identifier: "ru_RU"))))
             }
             Text("Расстояние по скорости автомобиля и оценка топлива по Speed Density учитывают только записанные участки. Средний расход рассчитан там, где известны оба показателя. До подключения замеров нет.")
                 .font(.footnote).foregroundStyle(palette.muted)

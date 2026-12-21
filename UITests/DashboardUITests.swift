@@ -94,6 +94,8 @@ final class DashboardUITests: XCTestCase {
         detail.tap()
         app.swipeUp()
         XCTAssertTrue(app.descendants(matching: .any)["trip-engine-time"].firstMatch.waitForExistence(timeout: responseTimeout))
+        XCTAssertTrue(app.descendants(matching: .any)["recording-gaps"].firstMatch.waitForLabel(
+            matching: "Перерывы в записи поездки, 4", timeout: responseTimeout))
         snapshot(app, named: "70-Trip-Details")
     }
 

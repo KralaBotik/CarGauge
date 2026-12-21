@@ -135,10 +135,29 @@ struct MaintenanceView: View {
     }
 
     @ViewBuilder private var picker: some View {
-        if typeSize.isAccessibilitySize {
+        if typeSize >= .xxLarge {
             sectionPicker.pickerStyle(.menu)
         } else {
-            sectionPicker.pickerStyle(.segmented)
+            // Stable button identities and full hit areas after dismissing an editor.
+            HStack(spacing: 2) {
+                ForEach(Page.allCases) { item in
+                    Button { page = item } label: {
+                        Text(item.title)
+                            .font(.subheadline.weight(.medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .contentShape(Rectangle())
+                            .foregroundStyle(page == item ? palette.accent : palette.text)
+                            .background(page == item ? palette.panel : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: 10))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(page == item ? .isSelected : [])
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("maintenance-ledger-sections")
         }
     }
 

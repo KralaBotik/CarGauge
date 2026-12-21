@@ -274,7 +274,10 @@ public actor TelemetryArchive {
                 last[signal] = (sampleTime, segment, chartEpoch)
                 series[signal, default: []].append(.init(id: id, time: sampleTime, value: value, segment: segment))
             }
-            let gaps = try db.scalar("SELECT COUNT(*) FROM gap WHERE trip_id=?", [.integer(tripID)]) ?? 0
+            // Session end markers belong to the archive and calibration safety
+            // checks. Only in-trip coverage interruptions count on this chart.
+            let gaps = try db.scalar("SELECT COUNT(*) FROM gap WHERE trip_id=? AND reason='coverage'",
+                                     [.integer(tripID)]) ?? 0
             return TripPlot(seconds: elapsed, series: series, fuel: fuel, gaps: Int(gaps))
         }
     }

@@ -264,3 +264,21 @@ private func frame(_ tick: Double, speed: Double? = 36, rpm: Double? = 850, rate
     #expect(interval.litres == nil)
     #expect(interval.pairedKm == nil)
 }
+
+@Test func tripPlotOnlyCountsInternalInterruptionsAfterManualStopAndReopen() async throws {
+    let owner = UUID()
+    let root = FileManager.default.temporaryDirectory.appending(path: owner.uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let url = root.appending(path: "history.sqlite")
+    do {
+        let database = TelemetryArchive(url: url)
+        for t in [1.0, 3, 10, 12] { try await database.record(owner: owner, frame: frame(t)) }
+        try await database.end(owner: owner, reason: "manual")
+    }
+    let reopened = TelemetryArchive(url: url)
+    let trip = try #require(await reopened.recentTrips().first)
+    #expect(trip.finishReason == "manual")
+    let plot = try await reopened.plot(tripID: trip.id, channels: [.coolant])
+    #expect(plot.gaps == 1)
+    #expect(TripChartSeries(plot.series[.coolant] ?? [], coolant: true).breaks == 1)
+}
