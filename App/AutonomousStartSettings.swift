@@ -6,26 +6,9 @@ struct AutonomousStartSettings: View {
 
     var body: some View {
         GaugeSection(title: "Автоматический мониторинг") {
-            HStack(spacing: 12) {
-                Button {
-                    model.automaticMonitoring.toggle()
-                } label: {
-                    Text("Ожидать адаптер между поездками")
-                        .foregroundStyle(palette.text)
-                        .multilineTextAlignment(.leading)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityHidden(true)
-                Toggle("Ожидать адаптер между поездками", isOn: $model.automaticMonitoring)
-                    .labelsHidden()
-                    .fixedSize()
-                    .frame(minHeight: 44)
-                    .tint(palette.operating)
-                    .accessibilityIdentifier("autonomy-consent")
-            }
-            .disabled(model.monitoringTargetID == nil)
+            StandbyRow(model: model, selected: model.automaticMonitoring,
+                       available: model.monitoringTargetID != nil)
+                .equatable()
             #if DEBUG
             if model.drive.isFixture {
                 Text("Тест · \(model.carPlayDiagnosticSession.uuidString) · \(model.history.count)")
@@ -49,5 +32,44 @@ struct AutonomousStartSettings: View {
             .font(.footnote)
             .foregroundStyle(palette.muted)
         }
+    }
+}
+
+// Keep the native control stable during a touch. Live readings and the DEBUG
+// sample counter update the surrounding view, independently of consent.
+private struct StandbyRow: View, Equatable {
+    @Environment(\.gaugePalette) private var palette
+    let model: DashboardModel
+    let selected: Bool
+    let available: Bool
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.model === rhs.model && lhs.selected == rhs.selected && lhs.available == rhs.available
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button {
+                model.automaticMonitoring = !selected
+            } label: {
+                Text("Ожидать адаптер между поездками")
+                    .foregroundStyle(palette.text)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHidden(true)
+            Toggle("Ожидать адаптер между поездками", isOn: Binding(
+                get: { model.automaticMonitoring },
+                set: { model.automaticMonitoring = $0 }
+            ))
+                .labelsHidden()
+                .fixedSize()
+                .frame(minHeight: 44)
+                .tint(palette.operating)
+                .accessibilityIdentifier("autonomy-consent")
+        }
+        .disabled(!available)
     }
 }
