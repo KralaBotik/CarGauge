@@ -210,3 +210,42 @@ private func sampleFrame(_ second: Double, rpm: Double?) -> TripFrame {
     #expect(events.compactMap(\.command) == ["010C", "ATRV", "0105"])
     #expect(events.last?.reason == .manual)
 }
+
+@Test func interruptedDriveKeepsOneRecoveryAfterDelayedTransportFailure() {
+    var window = EngineEvidenceWindow(start: 0)
+    window.observe(.running, now: 3)
+    // A suspended task may deliver the disconnect well after 15 seconds.
+    window.disconnected(at: 24)
+    #expect(window.lostWhileRunning)
+    let id = UUID()
+    var plan = AdapterStandby(adapter: id)
+    plan.manualStart()
+    plan.engineObserved()
+    let now = Date()
+    plan.release(at: now, linkLost: window.lostWhileRunning)
+    #expect(plan.delay(at: now) == AdapterStandby.lostLinkDelay)
+    #expect(plan.takeConnection(id, verified: id, at: now + 15) == true)
+    // Failure before observing the engine again cannot renew the short wait.
+    plan.release(at: now + 18, linkLost: true)
+    #expect(!plan.recoveringDrive && plan.delay(at: now + 18) == AdapterStandby.sleepAllowance)
+}
+
+@Test func retryCannotExtendCardGraceOrTreatMissingRPMAsRunning() {
+    var evidence = EngineEvidenceWindow(start: 0)
+    evidence.disconnected(at: 2)
+    #expect(evidence.recoveryRemaining(at: 3) == 0)
+    evidence.observe(.running, now: 10)
+    evidence.disconnected(at: 12)
+    #expect(evidence.recoveryRemaining(at: 13) == 57)
+    evidence.observe(.insufficient, now: 40)
+    evidence.disconnected(at: 50)
+    #expect(evidence.recoveryRemaining(at: 51) == 19)
+    #expect(evidence.recoveryRemaining(at: 70) == 0)
+    evidence.observe(.running, now: 80)
+    evidence.observe(.stopped, now: 81)
+    evidence.disconnected(at: 82)
+    #expect(evidence.recoveryRemaining(at: 82) == 0)
+    evidence.observe(.running, now: 83)
+    evidence.disconnected(at: 143)
+    #expect(!evidence.lostWhileRunning)
+}

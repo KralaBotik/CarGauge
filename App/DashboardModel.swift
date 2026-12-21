@@ -109,6 +109,7 @@ enum MeasurementPhase {
         case .retrying: return "Восстанавливаем связь…"
         case .failed: return "Нет связи с автомобилем"
         case .stopped: return "Измерения остановлены"
+        case .parked where standby?.recoveringDrive == true: return "Восстанавливаем связь"
         case .parked: return standby?.phase == .held ? "Проверка приостановлена" : "Ожидание поездки"
         case .idle: return canRetryConnection ? "Готово к подключению" : "Адаптер не настроен"
         }
@@ -177,6 +178,7 @@ enum MeasurementPhase {
         return standby.phase == .checking || standby.phase == .driving
     }
     private var evidence = EngineEvidenceWindow(start: DriveClock.now)
+    private var recoveryExpiry: Task<Void, Never>?
     private var confirmedOnLink = false
     private var firstCurrent: Set<String> = []
     private var lastCurrent: [String: Reading] = [:]
@@ -223,6 +225,11 @@ enum MeasurementPhase {
             case .updateReturned: kind = .activityUpdateReturned
             case .stale: kind = .activityStale
             case .ended: kind = .activityEnded
+            case .observedEnd, .dismissed:
+                // A delayed expiry must never end a later card.
+                self.recoveryExpiry?.cancel()
+                self.recoveryExpiry = nil
+                kind = event == .dismissed ? .activityDismissed : .activityEndObserved
             }
             self.logCarPlay(kind, session: id, sampleDate: sampleDate, publication: publication)
             self.refreshActivityState()
@@ -243,7 +250,10 @@ enum MeasurementPhase {
         let scene: CarPlayDiagnosticJournal.Kind = active ? .foreground : (background ? .background : .inactive)
         if scene != sceneJournalPhase {
             sceneJournalPhase = scene
-            logCarPlay(scene)
+            // App activation is observable. Device unlock itself is not
+            // inferred from the scene transition.
+            let age = isRunning ? min(86_400, max(0, DriveClock.now - lastRunProgress)) : nil
+            logCarPlay(scene, code: age.map { Int($0 * 1000) }, sampleDate: coolant?.timestamp)
         }
         if !active { finishSurvey("Приложение перестало быть активным") }
         if background {
@@ -573,6 +583,7 @@ enum MeasurementPhase {
         guard enabled != automaticMonitoring, !isAdapterSetupOpen else { return }
         guard enabled else {
             waiter.cancel()
+            if recoveryExpiry != nil { endActivity() }
             standby = nil
             logCarPlay(.standbyDisabled, reason: .manual)
             if !isRunning { phase = .stopped; status = "Автоматическое ожидание выключено" }
@@ -603,6 +614,7 @@ enum MeasurementPhase {
                 logCarPlay(.standbyDelayed, code: Int(delay.rounded(.up)))
             }
         }
+        if standby?.recoveringDrive == true { status = "Связь прервалась. Ждём возвращения адаптера." }
         waiter.wait(for: standby) { [weak self] event in self?.handleWait(event) }
     }
 
@@ -610,7 +622,9 @@ enum MeasurementPhase {
         switch event {
         case .restored: logCarPlay(.autonomyRestored)
         case .waiting:
-            if let until = standby?.notBefore, until > .now {
+            if standby?.recoveringDrive == true {
+                status = "Связь прервалась. Ждём возвращения адаптера."
+            } else if let until = standby?.notBefore, until > .now {
                 status = "Пауза до " + until.formatted(date: .omitted, time: .shortened)
                     + ". Раньше — через автоматизацию CarPlay или вручную."
             } else { status = "Ожидаем сохранённый адаптер. При появлении связи проверим обороты." }
@@ -619,6 +633,10 @@ enum MeasurementPhase {
             logCarPlay(.standbyRadioOff, reason: .bluetoothUnavailable)
             status = "Включите Bluetooth. Ожидание возобновится автоматически."
         case .failed(let code):
+            if recoveryExpiry != nil {
+                logCarPlay(.driveRecoveryFailed, reason: .coreBluetooth, code: code)
+                endActivity()
+            }
             logCarPlay(.bleError, reason: .coreBluetooth, code: code)
             if code != nil, standby?.hasSpare == true {
                 standby?.release(at: .now, linkLost: false)
@@ -632,12 +650,13 @@ enum MeasurementPhase {
                 return
             }
             preparePresentationOnce()
-            start(adopted: link)
+            start(preservingHistory: standby?.recoveringDrive == true, adopted: link)
             logCarPlay(.autonomyAdapterConnected)
         }
     }
 
     private func holdStandby() {
+        if recoveryExpiry != nil { endActivity() }
         standby?.hold()
         logCarPlay(.standbyHeld)
         phase = .parked
@@ -849,7 +868,26 @@ enum MeasurementPhase {
         allowsNotifications = settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
     }
 
+    /// Only keep an existing, stale card across the bounded drive
+    /// recovery. Never request a new card from a Bluetooth callback.
+    private func retainInterruptedCard(for remaining: TimeInterval) {
+        recoveryExpiry?.cancel()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(remaining))
+        recoveryExpiry = Task { @MainActor [weak self] in
+            do { try await Task.sleep(until: deadline, clock: .continuous) }
+            catch { return }
+            guard !Task.isCancelled, let self else { return }
+            self.logCarPlay(.driveRecoveryExpired, reason: .timeLimit)
+            self.endActivity()
+        }
+    }
+
     private func endActivity() {
+        recoveryExpiry?.cancel()
+        recoveryExpiry = nil
+        if presentation.hasActiveHandle {
+            logCarPlay(.activityEndRequested, session: presentation.measurementSession)
+        }
         presentation.endActivity()
         activityIsRunning = false
         activityWasAutomatic = false
@@ -1052,6 +1090,11 @@ enum MeasurementPhase {
                                     self.confirmedOnLink = true
                                     self.logCarPlay(.autonomyEngineObserved, sampleDate: rpm?.timestamp)
                                     if self.automaticSession {
+                                        if self.standby?.recoveringDrive == true {
+                                            self.recoveryExpiry?.cancel()
+                                            self.recoveryExpiry = nil
+                                            self.logCarPlay(.driveRecoveryResumed, sampleDate: rpm?.timestamp)
+                                        }
                                         self.standby?.engineObserved()
                                         if !self.sceneIsActive && !self.presentation.hasActivity && !self.isAwaitingSystemControl {
                                             self.logCarPlay(.autonomyActivityNeedsUserAction)
@@ -1194,9 +1237,16 @@ enum MeasurementPhase {
                     logCarPlay(.retryExhausted, reason: sceneIsActive ? .transport : .background)
                     if automaticSession {
                         // Only a proved running engine buys the short lost-link recovery.
-                        let recoverSoon = evidence.lostWhileRunning
+                        let remaining = evidence.recoveryRemaining(at: DriveClock.now)
+                        let recoverSoon = remaining > 0 && standby?.phase == .driving && standby?.hasSpare == true
+                        let keepCard = recoverSoon && presentation.hasActiveHandle
+                        if recoverSoon {
+                            logCarPlay(.driveRecoveryWaiting, reason: timeout ? .timeout : .transport,
+                                       code: Int(remaining.rounded(.up)))
+                        }
+                        if keepCard { retainInterruptedCard(for: remaining) }
                         logCarPlay(.pollStopped, reason: timeout ? .timeout : .transport)
-                        stopSession()
+                        stopSession(preserveCard: keepCard)
                         returnToStandby(linkLost: recoverSoon)
                     } else { finishFailure(error) }
                     return

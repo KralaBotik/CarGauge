@@ -12,6 +12,8 @@ public actor CarPlayDiagnosticJournal {
         case incident
         case processLaunched, executionGap, coolantGap, pidFirstValue, pidStale, pidRecovered
         case bleWaiting, standbyDelayed, standbyHeld, standbyRadioOff, standbyDisabled
+        case driveRecoveryWaiting, driveRecoveryResumed, driveRecoveryExpired, driveRecoveryFailed
+        case activityEndRequested, activityEndObserved, activityDismissed
         case engineUnconfirmed, commandSlow, pollOverrun, inputUnavailable
         case autonomyArmed, autonomyRestored, autonomyAdapterConnected, autonomyEngineObserved
         case autonomyEngineStopped, autonomyInconclusive, autonomyActivityNeedsUserAction, autonomyCancelled

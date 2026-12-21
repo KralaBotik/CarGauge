@@ -20,7 +20,7 @@ import WidgetKit
     private var obdStatus = "Нет данных"
     private var lastLevel: ThermalLevel = .normal
     private var stateObserver: Task<Void, Never>?
-    enum Event { case started, submitting, updateReturned, stale, ended }
+    enum Event { case started, submitting, updateReturned, stale, ended, observedEnd, dismissed }
     var measurementSession = UUID()
     var onEvent: ((Event, UInt64, UUID, Date?) -> Void)?
     var showsDiagnostics = false {
@@ -252,7 +252,8 @@ import WidgetKit
                 if state == .stale { self.onEvent?(.stale, self.publications.current, self.measurementSession, handle.content.state.sampleDate) }
                 if state == .dismissed || state == .ended {
                     self.activity = nil
-                    self.onEvent?(.ended, self.publications.current, self.measurementSession, handle.content.state.sampleDate)
+                    self.onEvent?(state == .dismissed ? .dismissed : .observedEnd,
+                                  self.publications.current, self.measurementSession, handle.content.state.sampleDate)
                     return
                 }
             }

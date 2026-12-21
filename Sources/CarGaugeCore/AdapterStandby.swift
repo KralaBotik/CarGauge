@@ -119,6 +119,7 @@ public struct AdapterStandby: Codable, Equatable, Sendable {
 /// Zero is evidence for EngineIdleMonitor. Missing RPM is only a reason
 /// to stop consuming power, never proof that the engine is off.
 public struct EngineEvidenceWindow: Sendable {
+    private static let evidenceLifetime: Double = 60
     private var lastRunning: Double
     private var sawRunning = false
     public private(set) var lostWhileRunning = false
@@ -142,10 +143,19 @@ public struct EngineEvidenceWindow: Sendable {
 
     public mutating func disconnected(at time: Double) {
         guard sawRunning else { return }
-        lostWhileRunning = time - lastRunning < 15
+        // The delegate may run late after suspension. The 15-second
+        // reconnect delay isn't an expiry time for engine evidence.
+        lostWhileRunning = time >= lastRunning && !expired(at: time)
         sawRunning = false
     }
 
-    public func expired(at now: Double) -> Bool { now - lastRunning >= 60 }
+    public func expired(at now: Double) -> Bool { now - lastRunning >= Self.evidenceLifetime }
+
+    /// Remaining grace for a *single* pending connection. Never refresh
+    /// the budget on a timeout or infer that the motor is still running.
+    public func recoveryRemaining(at now: Double) -> TimeInterval {
+        guard lostWhileRunning, now >= lastRunning else { return 0 }
+        return max(0, Self.evidenceLifetime - (now - lastRunning))
+    }
 
 }

@@ -41,6 +41,7 @@ jobs:
           mkdir -p .artifacts/core
           {
             swift test
+            bash scripts/test-recovery.sh
             for scenario in warmup overheat noVoltagePID disconnect reconnect missingCoolant invalidCoolant hangingAdapter engineOff; do
               swift run cargauge-simulator "$scenario"
             done

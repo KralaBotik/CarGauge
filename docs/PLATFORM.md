@@ -1,5 +1,9 @@
 # CarPlay, фон и целевое оборудование
 
+## 21 декабря 2026 года · сборка 21
+
+[Состояния ActivityKit](https://developer.apple.com/documentation/activitykit/activitystate/dismissed) различают устаревшие данные, завершение и удаление. Удаление возможно со стороны пользователя или системы. Уведомление о нём не устанавливает причину отключения BLE. [Настройки Live Activities на CarPlay](https://support.apple.com/guide/iphone/view-live-activities-iph3d92302ee/27/ios/27) влияют на показ карточек. Сбой телеметрии рассматриваем отдельно. Приложение не определяет факт разблокировки по смене активности сцены и не имитирует обновления во время обрыва.
+
 ## 13 декабря 2026 года · сборка 20
 
 * [Триггер подключения CarPlay](https://support.apple.com/guide/shortcuts/travel-triggers-apd8ebfc4e8e/ios) и [немедленный запуск](https://support.apple.com/guide/shortcuts/add-automations-apdfbdbd7123/ios) доступны в личной автоматизации. Её один раз создаёт владелец. CarGauge не получает привилегий CarPlay и не может самостоятельно включить триггер. Отдельные действия могут потребовать разрешения.
