@@ -96,12 +96,13 @@ private func sampleFrame(_ second: Double, rpm: Double?) -> TripFrame {
     var tick = 0.0
     var rpmReply = "410C0D48"
     var voltageDelay = 0.1
+    var commandDelay: [String: Double] = [:]
     var commands: [String] = []
     func connect() async throws {}
     func disconnect() {}
     func exchange(_ command: String, timeout: TimeInterval) async throws -> String {
         commands.append(command)
-        tick += command == "ATRV" ? voltageDelay : 0.2
+        tick += commandDelay[command] ?? (command == "ATRV" ? voltageDelay : 0.2)
         switch command {
         case "0105": return "410584"
         case "010C": return rpmReply
@@ -248,4 +249,34 @@ private func sampleFrame(_ second: Double, rpm: Double?) -> TripFrame {
     evidence.observe(.running, now: 83)
     evidence.disconnected(at: 143)
     #expect(!evidence.lostWhileRunning)
+}
+
+@MainActor @Test func lateAdapterReplyAfterSuspensionDoesNotBecomeFreshTelemetry() async throws {
+    for delay in [2.8, 3.2, 20, 120] {
+        let wire = TimedVgate()
+        let client = ELM327Client(transport: wire, tick: { wire.tick })
+        wire.commandDelay["0105"] = delay
+        if delay < 3 {
+            let reading = try await client.readCoolant()
+            #expect(reading.value == 92)
+        } else {
+            do {
+                _ = try await client.readCoolant()
+                Issue.record("Accepted a response beyond the original 0105 deadline")
+            } catch let error as OBDError {
+                #expect(error == .timeout)
+            }
+            #expect(client.latestDriveReadings[.coolant] == nil)
+        }
+    }
+    let wire = TimedVgate()
+    wire.commandDelay["ATZ"] = 6
+    let client = ELM327Client(transport: wire, tick: { wire.tick })
+    do {
+        try await client.initialize()
+        Issue.record("Continued initialization after a late ATZ")
+    } catch let error as OBDError {
+        #expect(error == .timeout)
+    }
+    #expect(wire.commands == ["ATZ"])
 }

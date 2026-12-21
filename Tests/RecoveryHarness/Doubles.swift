@@ -31,6 +31,7 @@ extension URL {
   var permitsAutomaticRetry = true
   var radioIsPoweredOn = true
 
+  static var delayReset = false
   static var timeouts = 0
   static var connects = 0
   static var disconnects = 0
@@ -54,6 +55,11 @@ extension URL {
   }
   func exchange(_ command: String, timeout: TimeInterval) async throws -> String {
 
+    if Self.delayReset && command == "ATZ" {
+      Self.delayReset = false
+      // Simulate delivery after a suspended deadline task and callback queue.
+      try await Task.sleep(for: .seconds(timeout + 0.25))
+    }
     if Self.timeouts > 0 {
       Self.timeouts -= 1
       throw OBDError.timeout
@@ -65,7 +71,7 @@ extension URL {
 }
 @MainActor final class AdapterWait {
   enum Event {
-    case restored, waiting, radioOff
+    case restored, waiting, radioOff, unavailable
     case failed(Int?)
     case connected(BLETransport)
   }

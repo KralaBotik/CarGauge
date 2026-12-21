@@ -40,14 +40,50 @@ import Foundation
     precondition(TelemetryPresentation.ends == 0 && model.activityIsRunning)
     // Let the real standby deadline elapse without any new app lifecycle event.
     try await wait(seconds: 19) { model.standby?.delay(at: .now) == 0 }
+    let scenario = CommandLine.arguments.last!
+    if scenario == "failed" || scenario == "late" {
+      if scenario == "failed" {
+        AdapterWait.latest?.emit(.failed(8))
+      } else {
+        BLETransport.delayReset = true
+        AdapterWait.latest?.emit(.connected(BLETransport(targetID: adapter)))
+        try await wait(seconds: 10) { model.waitingForAdapter && !BLETransport.delayReset }
+      }
+      let delay = model.standby?.delay(at: .now) ?? -1
+      print(scenario, "second attempt delay", delay, "card", model.activityIsRunning)
+      precondition(model.standby?.recovery?.attempt == 2 && (17...20).contains(delay))
+      let until = model.standby?.notBefore
+      for _ in 0..<4 {
+        model.sceneChanged(active: false, background: false)
+        model.sceneChanged(active: true, background: false)
+        model.sceneChanged(active: false, background: true)
+      }
+      precondition(model.waitingForAdapter && model.standby?.notBefore == until)
+      precondition(model.coolant == nil && model.activityIsRunning && TelemetryPresentation.stale)
+      try await wait(seconds: 25) { model.standby?.delay(at: .now) == 0 }
+    }
     AdapterWait.latest?.emit(.connected(BLETransport(targetID: adapter)))
     try await wait(seconds: 8) {
       model.standby?.phase == .driving && model.coolant?.isFresh(at: .now) == true
     }
     precondition(model.activityIsRunning && !TelemetryPresentation.stale)
+    if scenario == "failed" {
+      // A single RPM response is not enough to grant a new series.
+      BLETransport.timeouts = 1
+      try await wait(seconds: 7) { model.waitingForAdapter && !model.isRunning }
+      let delay = model.standby?.delay(at: .now) ?? -1
+      print("repeated loss: third attempt delay", delay)
+      precondition(model.standby?.recovery?.attempt == 3 && (37...40).contains(delay))
+      precondition(model.coolant == nil && model.activityIsRunning && TelemetryPresentation.stale)
+      try await wait(seconds: 45) { model.standby?.delay(at: .now) == 0 }
+      AdapterWait.latest?.emit(.connected(BLETransport(targetID: adapter)))
+      try await wait(seconds: 8) { model.standby?.phase == .driving && !TelemetryPresentation.stale }
+      try await wait(seconds: 40) { model.standby?.recovery == nil }
+      precondition(model.activityIsRunning && model.isRunning && model.coolant?.isFresh(at: .now) == true)
+    }
     precondition(TelemetryPresentation.requests == 1 && TelemetryPresentation.ends == 0)
     model.stop()
     precondition(model.standby?.phase == .paused && TelemetryPresentation.ends == 1)
-    print("PASS DashboardModel background recovery, one card, manual stop (simulated transport)")
+    print("PASS", scenario, "DashboardModel background recovery, one card, manual stop (simulated transport)")
   }
 }

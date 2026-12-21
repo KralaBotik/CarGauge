@@ -116,6 +116,7 @@ enum BLEDiagnostic: Equatable {
     private var responseWaiter: CheckedContinuation<String, Error>?
     private var operationID: UUID?
     private var deadline: Task<Void, Never>?
+    private var expiresAt: ContinuousClock.Instant?
     private var scanDeadline: Task<Void, Never>?
     private var retrievalDeadline: Task<Void, Never>?
     private var frame = ELMCommandFrame()
@@ -427,15 +428,29 @@ enum BLEDiagnostic: Equatable {
 
     private func armDeadline(seconds: TimeInterval, operation id: UUID) {
         deadline?.cancel()
+        let end = ContinuousClock.now.advanced(by: .seconds(seconds))
+        expiresAt = end
         deadline = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+            do { try await Task.sleep(until: end, clock: .continuous) } catch { return }
             guard let self, !Task.isCancelled, self.operationID == id else { return }
             self.fail(OBDError.timeout, detail: .timeout)
         }
     }
 
+    // After suspension a CoreBluetooth callback can run before the timeout
+    // task. Do not send a queued write or finish an already expired operation.
+    private func operationIsCurrent() -> Bool {
+        guard operationID != nil, let expiresAt else { return false }
+        guard ContinuousClock.now < expiresAt else {
+            fail(OBDError.timeout, detail: .timeout)
+            return false
+        }
+        return true
+    }
+
     private func flushWrite() {
-        guard let peripheral, let characteristic = writeCharacteristic, let data = pendingWrite else { return }
+        guard let peripheral, let characteristic = writeCharacteristic, let data = pendingWrite,
+              operationIsCurrent() else { return }
         let type: CBCharacteristicWriteType = characteristic.properties.contains(.write) ? .withResponse : .withoutResponse
         if type == .withoutResponse && !peripheral.canSendWriteWithoutResponse { return }
         guard data.count <= peripheral.maximumWriteValueLength(for: type) else {
@@ -447,14 +462,16 @@ enum BLEDiagnostic: Equatable {
     }
 
     private func completeExchangeIfReady() {
-        guard !waitingForWriteAck, frame.response != nil, let id = operationID else { return }
+        guard !waitingForWriteAck, frame.response != nil, let id = operationID, operationIsCurrent() else { return }
         deadline?.cancel()
         // Give queued trailing notifications a chance to arrive before the next write.
         deadline = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(60)) } catch { return }
             guard let self, !Task.isCancelled, self.operationID == id,
                   let response = self.frame.response, let waiter = self.responseWaiter else { return }
+            guard self.operationIsCurrent() else { return }
             self.deadline = nil
+            self.expiresAt = nil
             self.operationID = nil
             self.frame = ELMCommandFrame()
             self.responseWaiter = nil
@@ -478,6 +495,7 @@ enum BLEDiagnostic: Equatable {
         if discovering { finishDiscovery(state: .finished) }
         scanningForSelection = false
         operationID = nil
+        expiresAt = nil
         deadline?.cancel()
         scanDeadline?.cancel()
         retrievalDeadline?.cancel()
@@ -685,12 +703,13 @@ extension BLETransport: @preconcurrency CBPeripheralDelegate {
             else if connectWaiter != nil { discoverNextProfile(on: device) }
             return
         }
-        guard !ready, let continuation = connectWaiter else { return }
+        guard !ready, let continuation = connectWaiter, operationIsCurrent() else { return }
         ready = true
         retrievalDeadline?.cancel()
         retrievalDeadline = nil
         deadline?.cancel()
         deadline = nil
+        expiresAt = nil
         operationID = nil
         let service = profile?.service.uuidString ?? ""
         setDiagnostic(.ready(service: service), "BLE готов")

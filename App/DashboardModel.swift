@@ -179,6 +179,8 @@ enum MeasurementPhase {
     }
     private var evidence = EngineEvidenceWindow(start: DriveClock.now)
     private var recoveryExpiry: Task<Void, Never>?
+    private var recoveryStability = RecoveryStability()
+    private var driveStart = ContinuousClock.now
     private var confirmedOnLink = false
     private var firstCurrent: Set<String> = []
     private var lastCurrent: [String: Reading] = [:]
@@ -435,6 +437,8 @@ enum MeasurementPhase {
         let targetID = pendingAdapterID ?? adapterPreferences.preferredID
         if !preservingHistory || pendingAdapterID != nil { supplementaryRecovery = SupplementaryRecovery() }
         let preserveCard = adopted != nil && standby?.recoveringDrive == true
+        if !preserveCard || standby?.recovery == nil { driveStart = .now }
+        recoveryStability = RecoveryStability()
         stopSession(resetBLE: false, preserveCard: preserveCard)
         if let adopted {
             ble = adopted
@@ -632,13 +636,18 @@ enum MeasurementPhase {
         case .radioOff:
             logCarPlay(.standbyRadioOff, reason: .bluetoothUnavailable)
             status = "Включите Bluetooth. Ожидание возобновится автоматически."
+        case .unavailable:
+            // No cached device, no permission, or an incompatible restoration.
+            logCarPlay(.bleError, reason: .bluetoothUnavailable)
+            holdStandby()
         case .failed(let code):
-            if recoveryExpiry != nil {
-                logCarPlay(.driveRecoveryFailed, reason: .coreBluetooth, code: code)
-                endActivity()
-            }
             logCarPlay(.bleError, reason: .coreBluetooth, code: code)
-            if code != nil, standby?.hasSpare == true {
+            if standby?.recoveringDrive == true {
+                logCarPlay(.driveRecoveryFailed, reason: .coreBluetooth, code: code)
+                if continueDriveRecovery(reason: .coreBluetooth) { return }
+                if recoveryExpiry != nil { endActivity() }
+            }
+            if standby?.hasSpare == true {
                 standby?.release(at: .now, linkLost: false)
                 submitWait()
             } else { holdStandby() }
@@ -653,6 +662,29 @@ enum MeasurementPhase {
             start(preservingHistory: standby?.recoveringDrive == true, adopted: link)
             logCarPlay(.autonomyAdapterConnected)
         }
+    }
+
+    /// One budget covers a failed system connect, an ELM timeout after
+    /// handoff and a drop before the recovered connection has stabilised.
+    private func continueDriveRecovery(reason: CarPlayDiagnosticJournal.Reason) -> Bool {
+        guard var plan = standby, plan.adapter == monitoringTargetID, !manuallyStopped,
+              !isAdapterSetupOpen, plan.recovery != nil else { return false }
+        let now = Date()
+        guard driveStart.duration(to: .now) < .seconds(VehicleSessionPolicy.maximumSessionTime),
+              plan.retryDrive(at: now), let budget = plan.recovery else {
+            logCarPlay(.driveRecoveryExhausted, reason: reason)
+            return false
+        }
+        let keep = presentation.hasActiveHandle
+        if keep && recoveryExpiry == nil { retainInterruptedCard(for: budget.remaining(at: now)) }
+        if isRunning {
+            logCarPlay(.pollStopped, reason: reason)
+            stopSession(preserveCard: keep)
+        }
+        standby = plan
+        logCarPlay(.driveRecoveryRetry, reason: reason, code: budget.attempt)
+        submitWait()
+        return true
     }
 
     private func holdStandby() {
@@ -897,7 +929,7 @@ enum MeasurementPhase {
         var retryBudget = VehicleRetryBudget()
         let source = source
         let recordsDrive = source == .vehicle || drive.isFixture
-        let startedAt = ContinuousClock.now
+        let startedAt = driveStart
         var engine = EngineIdleMonitor()
         var lastCapturedCoolant: Date?
         var missingTemperatureReplies = 0
@@ -1083,7 +1115,13 @@ enum MeasurementPhase {
                                                 reason: failure == .noData ? .noData : .invalidResponse)
                             }
                             let observation = client.engineObservation(coolant: reading, rpm: rpm, at: .now)
-                            self.evidence.observe(observation, now: DriveClock.now)
+                            let observedAt = DriveClock.now
+                            self.evidence.observe(observation, now: observedAt)
+                            if self.automaticSession, self.standby?.recovery != nil,
+                               self.recoveryStability.observe(observation, at: observedAt) {
+                                self.standby?.stableDriveObserved()
+                                self.logCarPlay(.driveRecoveryStable, sampleDate: rpm?.timestamp)
+                            }
                             self.systemControlRunningSample = observation == .running ? reading.timestamp : nil
                             if observation == .running {
                                 if !self.confirmedOnLink {
@@ -1231,6 +1269,20 @@ enum MeasurementPhase {
                 #endif
                 let avoidWake = automaticSession && (evidence.lastWasZero || evidence.expired(at: DriveClock.now)
                     || (!evidence.lostWhileRunning && (error as? OBDError) == .noData))
+                if automaticSession, standby?.recovery != nil {
+                    // Do not allocate a fresh foreground/background retry
+                    // budget each time a restored GATT connection fails.
+                    let reason: CarPlayDiagnosticJournal.Reason = timeout ? .timeout : .transport
+                    if !confirmedOnLink {
+                        logCarPlay(.driveRecoveryHandshakeFailed, command: client.lastCommand, reason: reason)
+                    }
+                    if shouldRetry, !avoidWake, ble.permitsAutomaticRetry,
+                       continueDriveRecovery(reason: reason) { return }
+                    logCarPlay(.pollStopped, reason: reason)
+                    stopSession()
+                    returnToStandby()
+                    return
+                }
                 guard shouldRetry, !avoidWake, source == .simulator || ble.permitsAutomaticRetry,
                       let seconds = retryBudget.nextDelay(inForeground: sceneIsActive,
                                                           allowsBackgroundRecovery: canRecoverInBackground) else {
@@ -1244,7 +1296,7 @@ enum MeasurementPhase {
                             logCarPlay(.driveRecoveryWaiting, reason: timeout ? .timeout : .transport,
                                        code: Int(remaining.rounded(.up)))
                         }
-                        if keepCard { retainInterruptedCard(for: remaining) }
+                        if keepCard { retainInterruptedCard(for: AdapterStandby.Recovery.lifetime) }
                         logCarPlay(.pollStopped, reason: timeout ? .timeout : .transport)
                         stopSession(preserveCard: keepCard)
                         returnToStandby(linkLost: recoverSoon)

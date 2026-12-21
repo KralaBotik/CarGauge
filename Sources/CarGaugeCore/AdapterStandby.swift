@@ -16,6 +16,43 @@ public struct AdapterStandby: Codable, Equatable, Sendable {
     public private(set) var hasSpare = true
     public private(set) var recoveringDrive = false
 
+    // Absent in build 21. Keep the budget even after one positive response:
+    // a flapping link must not earn a new sequence on every reconnect.
+    public struct Recovery: Codable, Equatable, Sendable {
+        public static let lifetime: TimeInterval = 120
+        fileprivate static let delays: [TimeInterval] = [AdapterStandby.lostLinkDelay, 20, 40]
+        public let started: Date
+        public fileprivate(set) var attempt: Int
+
+        public func remaining(at now: Date) -> TimeInterval {
+            let elapsed = now.timeIntervalSince(started)
+            guard elapsed >= 0 else { return 0 }
+            return max(0, Self.lifetime - elapsed)
+        }
+    }
+    public private(set) var recovery: Recovery?
+
+    /// Request a successor only after a concrete failure. Re-entry, scene
+    /// changes and a pending connect are not failures and spend no attempts.
+    public mutating func retryDrive(at now: Date) -> Bool {
+        guard var budget = recovery, hasSpare,
+              (recoveringDrive && (phase == .waiting || phase == .checking)) || phase == .driving,
+              delay(at: now) == 0, (1..<Recovery.delays.count).contains(budget.attempt) else { return false }
+        let delay = Recovery.delays[budget.attempt]
+        guard budget.remaining(at: now) > delay else { return false }
+        budget.attempt += 1
+        recovery = budget
+        phase = .waiting
+        recoveringDrive = true
+        notBefore = now.addingTimeInterval(delay)
+        return true
+    }
+
+    public mutating func stableDriveObserved() {
+        guard phase == .driving else { return }
+        recovery = nil
+    }
+
     // Optional for upgrade from build 19. Debounce only attempts to wake
     // a parked adapter. Joining a running session never spends its budget.
     public private(set) var lastTripSignal: Date?
@@ -42,6 +79,7 @@ public struct AdapterStandby: Codable, Equatable, Sendable {
         if phase == .held || running {
             // Permit this explicit check, never a new chain of parked retries.
             recoveringDrive = false
+            recovery = nil
             hasSpare = false
         }
         phase = .waiting
@@ -53,12 +91,14 @@ public struct AdapterStandby: Codable, Equatable, Sendable {
     public init(adapter: UUID) { self.adapter = adapter }
 
     public mutating func manualStop() {
+        recovery = nil
         phase = .paused
         notBefore = nil
         recoveringDrive = false
     }
 
     public mutating func manualStart() {
+        recovery = nil
         phase = .checking
         notBefore = nil
         recoveringDrive = false
@@ -85,6 +125,13 @@ public struct AdapterStandby: Codable, Equatable, Sendable {
     public mutating func takeConnection(_ id: UUID, verified: UUID?, at now: Date) -> Bool {
         guard phase == .waiting, delay(at: now) == 0,
               AutonomousStartProbePolicy.matches(armed: adapter, verified: verified, observed: id) else { return false }
+        // A system connect can remain pending overnight. Never treat a
+        // new departure as the tail of yesterday's session.
+        if let recovery, recovery.remaining(at: now) == 0 {
+            self.recovery = nil
+            recoveringDrive = false
+            hasSpare = false
+        }
         notBefore = nil
         phase = .checking
         return true
@@ -99,6 +146,7 @@ public struct AdapterStandby: Codable, Equatable, Sendable {
 
     public mutating func hold() {
         guard phase != .paused else { return }
+        recovery = nil
         phase = .held
         recoveringDrive = false
         notBefore = nil
@@ -107,12 +155,39 @@ public struct AdapterStandby: Codable, Equatable, Sendable {
     public mutating func release(at now: Date, linkLost: Bool) {
         guard phase != .paused, phase != .held else { return }
         guard hasSpare else { hold(); return }
-        recoveringDrive = linkLost && phase == .driving
-        // One short recovery may still find an already stopped car.
-        // Leave the final post-sleep check intact in that case.
+        recoveringDrive = linkLost && phase == .driving && recovery == nil
+        recovery = recoveringDrive ? Recovery(started: now, attempt: 1) : nil
+        // Only explicit transient failures may advance the same recovery.
+        // A stop or exhausted budget leaves one post-sleep check.
         hasSpare = recoveringDrive
         phase = .waiting
         notBefore = now.addingTimeInterval(recoveringDrive ? Self.lostLinkDelay : Self.sleepAllowance)
+    }
+}
+
+/// Only distinct, uninterrupted, confirmed engine observations on the same
+/// connection count. Client uses a monotonic clock, never elapsed wall time.
+public struct RecoveryStability: Sendable {
+    private var first: Double?
+    private var last: Double?
+    private var count = 0
+
+    public init() {}
+
+    public mutating func observe(_ observation: AutonomousStartProbePolicy.EngineObservation,
+                                at time: Double) -> Bool {
+        guard observation == .running, time.isFinite else {
+            self = Self()
+            return false
+        }
+        if let last {
+            guard time > last else { return false }
+            if time - last > 8 { self = Self() }
+        }
+        if first == nil { first = time }
+        last = time
+        count += 1
+        return count >= 10 && time - (first ?? time) >= 30
     }
 }
 
@@ -151,7 +226,7 @@ public struct EngineEvidenceWindow: Sendable {
 
     public func expired(at now: Double) -> Bool { now - lastRunning >= Self.evidenceLifetime }
 
-    /// Remaining grace for a *single* pending connection. Never refresh
+    /// Remaining evidence for entry into bounded recovery. Never refresh
     /// the budget on a timeout or infer that the motor is still running.
     public func recoveryRemaining(at now: Double) -> TimeInterval {
         guard lostWhileRunning, now >= lastRunning else { return 0 }

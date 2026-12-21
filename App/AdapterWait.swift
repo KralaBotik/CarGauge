@@ -16,7 +16,7 @@ import Foundation
 @MainActor final class AdapterWait: NSObject {
     static let identifier = "CarGauge.autonomous-probe.v1"
     enum Event {
-        case restored, waiting, radioOff, failed(Int?), connected(BLETransport)
+        case restored, waiting, radioOff, unavailable, failed(Int?), connected(BLETransport)
     }
 
     private var central: CBCentralManager?
@@ -73,11 +73,11 @@ import Foundation
         deferredEarlyConnection = false
     }
 
-    private func fail(_ error: Error? = nil) {
+    private func fail(_ event: Event = .unavailable) {
         let callback = emit
         let notify = request != nil
         cancel()
-        if notify { callback?(.failed((error as NSError?)?.code)) }
+        if notify { callback?(event) }
     }
 
     private func resolve(_ manager: CBCentralManager) {
@@ -129,9 +129,10 @@ import Foundation
             manager.cancelPeripheralConnection(item)
             return
         }
+        guard let request, item.identifier == request.adapter, let callback = emit else { fail(); return }
         let link = BLETransport(targetID: item.identifier)
-        guard let request, item.identifier == request.adapter, let callback = emit,
-              link.adoptConnectedPeripheral(item, central: manager) else { fail(); return }
+        // The link can disappear between didConnect and the handoff.
+        guard link.adoptConnectedPeripheral(item, central: manager) else { fail(.failed(nil)); return }
         clear() // Do not cancel the transferred peripheral.
         callback(.connected(link))
     }
@@ -173,7 +174,7 @@ extension AdapterWait: @preconcurrency CBCentralManagerDelegate {
         guard central === self.central, item === device else { return }
         // A superseded delayed request can finish after its replacement.
         guard item.state != .connecting, item.state != .connected else { return }
-        fail(error)
+        fail(.failed((error as NSError?)?.code))
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral item: CBPeripheral, error: Error?) {
@@ -181,6 +182,6 @@ extension AdapterWait: @preconcurrency CBCentralManagerDelegate {
         // The retiring connection can deliver didDisconnect after the
         // new delayed connect was submitted. Do not retry a live request.
         if !submitted { resolve(central) }
-        else if item.state != .connecting { fail(error) }
+        else if item.state != .connecting { fail(.failed((error as NSError?)?.code)) }
     }
 }

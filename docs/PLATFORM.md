@@ -1,5 +1,9 @@
 # CarPlay, фон и целевое оборудование
 
+## 21 декабря 2026 года · сборка 22
+
+[CoreBluetooth connect](https://developer.apple.com/documentation/corebluetooth/cbcentralmanager/connect(_:options:)) не устанавливает автоматический срок окончания попытки. [StartDelayKey](https://developer.apple.com/documentation/corebluetooth/cbconnectperipheraloptionstartdelaykey) задаёт задержку в секундах. Срок фактического подключения зависит от системы и периферии. Условия перезапуска процесса изложены в [TN3115](https://developer.apple.com/documentation/technotes/tn3115-bluetooth-state-restoration-app-relaunch-rules). Нельзя гарантировать активацию при разблокировке телефона. Лимит активных попыток, окно 120 с и требование стабильности относятся к политике CarGauge. [Порядок испытаний](AUTONOMOUS_MONITORING_092.md).
+
 ## 21 декабря 2026 года · сборка 21
 
 [Состояния ActivityKit](https://developer.apple.com/documentation/activitykit/activitystate/dismissed) различают устаревшие данные, завершение и удаление. Удаление возможно со стороны пользователя или системы. Уведомление о нём не устанавливает причину отключения BLE. [Настройки Live Activities на CarPlay](https://support.apple.com/guide/iphone/view-live-activities-iph3d92302ee/27/ios/27) влияют на показ карточек. Сбой телеметрии рассматриваем отдельно. Приложение не определяет факт разблокировки по смене активности сцены и не имитирует обновления во время обрыва.
