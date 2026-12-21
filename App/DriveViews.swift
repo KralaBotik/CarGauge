@@ -124,6 +124,11 @@ struct DriveHistorySection: View {
 
     private func load(append: Bool) async {
         do {
+            #if DEBUG
+            if !append, drive.isFixture, ProcessInfo.processInfo.arguments.contains("--daily-trip-fixture") {
+                try await drive.archive.seedLongTripForUITest()
+            }
+            #endif
             let page = try await drive.archive.recentTrips(before: append ? trips.last?.id : nil, limit: 25)
             size = try await drive.archive.databaseSize()
             if append { trips += page } else { trips = page }
@@ -243,14 +248,26 @@ struct DriveTripDetail: View {
         }
     }
 
+    private func coverage(_ title: String, seconds: Double) -> some View {
+        Text("\(title) \(driveDuration(seconds)) из \(driveDuration(trip.elapsedSeconds))")
+            .font(.footnote).foregroundStyle(palette.muted)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private var summary: some View {
         VStack(spacing: GaugeSpacing.small) {
             LabeledContent("Время записи", value: driveDuration(trip.elapsedSeconds))
             LabeledContent("Расстояние", value: driveValue(trip.distanceKm, unit: "км"))
-            LabeledContent("Топливо за запись · оценка", value: driveVolume(trip.litres))
+            if trip.distanceKm != nil && trip.distanceSeconds + 0.001 < trip.elapsedSeconds {
+                coverage("Скорость записана за", seconds: trip.distanceSeconds)
+            }
+            LabeledContent("Топливо · оценка", value: driveVolume(trip.litres))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(Text("Топливо, оценка, \(driveVolume(trip.litres))"))
                 .accessibilityIdentifier("trip-fuel-volume")
+            if trip.litres != nil && trip.fuelSeconds + 0.001 < trip.elapsedSeconds {
+                coverage("Расход оценён за", seconds: trip.fuelSeconds)
+            }
             if let start = trip.estimatedEngineStart, let connected = trip.connectedAt, start < connected {
                 Text("До подключения двигатель работал около \(driveDuration(connected.timeIntervalSince(start))).")
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -300,7 +317,7 @@ struct DriveTripDetail: View {
         GaugeSection(title: "\(title), \(unit)", headerID: coolant ? "trip-temperature-chart" : nil) {
             if let data, let first = data.line.first, let last = data.line.last {
                 if let selection {
-                    LabeledContent(driveDuration(selection),
+                    LabeledContent(TripChartSeries.timeLabel(selection),
                                    value: driveValue(data.measurement(at: selection, tolerance: tolerance), unit: unit))
                         .monospacedDigit()
                 } else if coolant {

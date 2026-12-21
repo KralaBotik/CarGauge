@@ -73,7 +73,7 @@ struct GlanceActivityInstrument: View {
                     Text(statusText)
                         .font(isSmall ? statusFont : .headline)
                         .foregroundStyle(tint)
-                        .lineLimit(temperature == nil && !compact ? 2 : 1)
+                        .lineLimit((temperature == nil || narrow) && !compact ? 2 : 1)
                         .accessibilityLabel(temperature == nil ? "Нет свежих данных" : statusText)
                 }
                 .minimumScaleFactor(0.7)

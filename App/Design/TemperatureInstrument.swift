@@ -10,10 +10,20 @@ struct TemperatureInstrument: View {
     let thresholds: ThermalThresholds
     let alert: ThermalLevel
     let guide: CoolantGuide
+    var compact = false
 
     var body: some View {
         Group {
-            if typeSize >= .xxLarge {
+            if compact {
+                let content = statusContent
+                let number = value.map { "\(Int($0)) °C" } ?? "—"
+                VStack(alignment: .leading, spacing: GaugeSpacing.xsmall) {
+                    Text("Температура ОЖ  \(number)").font(.headline.monospacedDigit())
+                    GaugeStatus(title: content.title, symbol: content.symbol, tone: content.tone)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("readings-coolant")
+            } else if typeSize >= .xxLarge {
                 VStack(alignment: .leading, spacing: GaugeSpacing.small) { readout }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, GaugeSpacing.small)
@@ -41,6 +51,8 @@ struct TemperatureInstrument: View {
         let presentation = statusContent
         GaugeStatus(title: presentation.title, symbol: presentation.symbol, tone: presentation.tone)
             .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(presentation.title))
             .accessibilityIdentifier(presentation.id)
     }
 

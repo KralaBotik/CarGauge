@@ -149,7 +149,12 @@ public struct CarPlayActivityBuffer: Sendable {
     public mutating func recordTemperature(_ reading: Reading, level: ThermalLevel) {
         guard reading.value.isFinite, (-40...215).contains(reading.value) else { return }
         if let prior = lastTemperatureDate {
-            if reading.timestamp == prior { return }
+            if reading.timestamp == prior {
+                // Starting a card can re-evaluate the same fresh measurement
+                // after the owner changed a warning threshold. Never revive a gap.
+                if latestTemperature?.value == reading.value { self.level = level }
+                return
+            }
             if reading.timestamp < prior {
                 temperatureSeries.removeAll()
                 rateSeries.removeAll()

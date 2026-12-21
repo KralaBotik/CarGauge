@@ -24,7 +24,11 @@ import UIKit
         if ProcessInfo.processInfo.arguments.contains("--connected-dashboard-fixture") {
             let date = Date(timeIntervalSince1970: 1_700_000_000)
             fixtureDate = date
-            _model = StateObject(wrappedValue: DashboardModel.preview(at: date))
+            if ProcessInfo.processInfo.arguments.contains("--extra-gauges-fixture") {
+                UserDefaults.standard.register(defaults: ["dashboard.rpm": true, "dashboard.voltage": true])
+            }
+            let cold = ProcessInfo.processInfo.arguments.contains("--goal-fixture")
+            _model = StateObject(wrappedValue: DashboardModel.preview(at: date, finalTemperature: cold ? 40 : 92))
             return
         }
         #endif

@@ -97,7 +97,6 @@ extension URL {
   enum Event { case started, submitting, updateReturned, stale, ended, observedEnd, dismissed }
   var measurementSession = UUID()
   var onEvent: ((Event, UInt64, UUID, Date?) -> Void)?
-  var guide = CoolantGuide()
   var showsDiagnostics = false
   var isForeground = false
   var groupIsAvailable: Bool { false }
@@ -111,7 +110,7 @@ extension URL {
   func setLinkStatus(ble: String, obd: String) {}
   func cleanUpPreviousRun(recovering adapter: UUID?) {}
   func startActivity(
-    source: DataSource, latestSample: @escaping @MainActor () -> (Reading, ThermalLevel)?,
+    source: DataSource, latestSample: @escaping @MainActor () -> (Reading, ThermalLevel, CoolantGuide)?,
     onDeferredResult: @escaping @MainActor (Error?) -> Void
   ) throws {
     Self.requests += 1
@@ -119,7 +118,7 @@ extension URL {
   }
   static var requests = 0
 
-  func requestFromSystemControl(coolant: Reading, level: ThermalLevel) throws {
+  func requestFromSystemControl(coolant: Reading, level: ThermalLevel, guide: CoolantGuide) throws {
     Self.requests += 1
 
     hasActiveHandle = true
@@ -128,7 +127,7 @@ extension URL {
     if hasActiveHandle { Self.ends += 1 }
     hasActiveHandle = false
   }
-  func publish(coolant: Reading, source: DataSource, level: ThermalLevel) { Self.stale = false }
+  func publish(coolant: Reading, source: DataSource, level: ThermalLevel, guide: CoolantGuide) { Self.stale = false }
   func publishActivityIfDue(force: Bool = false) {}
   func markActivityStale() { if hasActiveHandle { Self.stale = true } }
   func markTemperatureUnavailable() {}

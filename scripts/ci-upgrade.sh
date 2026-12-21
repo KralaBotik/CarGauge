@@ -7,7 +7,7 @@ output="$2"
 derived="$3"
 old="$output/Legacy"
 bundle=com.cargauge.prototype
-base=185f74848e6fe7584c0c455f365bef8e346e7e8e
+base=00c59c0e8a65f2703ed2f942055bff8712c4bb44
 
 mkdir -p "$old"
 git archive "$base" | tar -xf - -C "$old"
@@ -93,7 +93,7 @@ import plistlib
 import sys
 from pathlib import Path
 
-for app, build in zip(sys.argv[1:3], ["21", "22"], strict=True):
+for app, build in zip(sys.argv[1:3], ["22", "23"], strict=True):
     version = "0.9.2"
     info = plistlib.loads((Path(app) / "Info.plist").read_bytes())
     assert info["CFBundleVersion"] == build
@@ -105,7 +105,7 @@ assert p["appearance"] == "light" and p["autoConnect"] is False and p["autoLiveA
 assert json.loads(p["verifiedOBDAdapter"])["id"] == "00000000-0000-0000-0000-000000000001"
 assert json.loads(p["thermalThresholds"])["warning"] == 108
 assert json.loads(p["verifiedOBDAdapter"])["name"] == "Vgate iCar Pro BLE (CI)"
-print("VERIFIED: CarGauge 0.9.2 (21) -> 0.9.2 (22) update preserved preferences and verified adapter")
+print("VERIFIED: CarGauge 0.9.2 (22) -> 0.9.2 (23) update preserved preferences and verified adapter")
 PY
 # Xcode may reinstall the test app and move its data container. Verify the
 # database through a direct launch of the actual upgraded app first.

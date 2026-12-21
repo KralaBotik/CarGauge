@@ -363,7 +363,6 @@ enum MeasurementPhase {
     private func updateGuide() {
         let saved = UserDefaults.standard.object(forKey: Self.goalKey) as? Int
         guide = CoolantGuide(goal: saved ?? CoolantGuide.defaultGoal, thresholds: thresholds)
-        presentation.guide = guide
     }
 
     func setThreshold(_ limit: ThermalThresholds.Limit, to value: Int) {
@@ -826,7 +825,7 @@ enum MeasurementPhase {
                AutonomousStartProbePolicy.classify(coolant: coolant, rpm: supplementary?.rpm, at: .now) == .running,
                presentation.canRequestFromSystemControl {
                 do {
-                    try presentation.requestFromSystemControl(coolant: coolant, level: level)
+                    try presentation.requestFromSystemControl(coolant: coolant, level: level, guide: guide)
                 } catch {
                     failure = TelemetryPresentation.controlFailureReason(error)
                     throw error
@@ -874,7 +873,7 @@ enum MeasurementPhase {
         do {
             try presentation.startActivity(source: source) { [weak self] in
                 guard let self, self.runID == id, let coolant = self.coolant else { return nil }
-                return (coolant, self.level)
+                return (coolant, self.level, self.guide)
             } onDeferredResult: { [weak self] error in
                 guard let self, self.runID == id else { return }
                 self.refreshActivityState()
@@ -1106,7 +1105,7 @@ enum MeasurementPhase {
                     if recordsDrive, unverifiedControlOwner != id {
                         drive.observeCoolant(owner: id, reading: client.latestDriveReadings[.coolant], thresholds: thresholds)
                     }
-                    presentation.publish(coolant: reading, source: source, level: level)
+                    presentation.publish(coolant: reading, source: source, level: level, guide: guide)
                     startAutomaticActivityIfPossible()
                     logTelemetry(reading, level: level)
                     presentation.publishActivityIfDue()

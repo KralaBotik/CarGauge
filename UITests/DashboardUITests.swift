@@ -44,14 +44,74 @@ final class DashboardUITests: XCTestCase {
         snapshot(app, named: "03-Connecting")
     }
 
+    @MainActor func testDailyDashboardPersonalGoalAndReadings() {
+        let app = launch(options: ["--connected-dashboard-fixture", "--goal-fixture"])
+        XCTAssertTrue(app.staticTexts["coolant-value"].waitForLabel(matching: "40 градусов Цельсия", timeout: responseTimeout))
+        XCTAssertTrue(app.descendants(matching: .any)["temperature-state"].firstMatch.waitForLabel(
+            matching: "Цель достигнута", timeout: responseTimeout))
+        XCTAssertFalse(app.staticTexts["rpm-value"].exists)
+        XCTAssertFalse(app.staticTexts["voltage-value"].exists)
+        XCTAssertFalse(app.staticTexts["Телеметрия"].exists)
+        let all = app.buttons["all-readings"]
+        XCTAssertTrue(all.isHittable)
+        snapshot(app, named: "64-Daily-Goal")
+        all.tap()
+        XCTAssertTrue(app.staticTexts["rpm-value"].waitForLabel(matching: "850 оборотов в минуту", timeout: responseTimeout))
+        XCTAssertTrue(app.descendants(matching: .any)["readings-coolant"].firstMatch.exists)
+        snapshot(app, named: "65-Other-Readings")
+        app.buttons["Готово"].tap()
+        app.buttons["settings-nav"].tap()
+        let goal = app.steppers["warmup-goal"]
+        XCTAssertTrue(goal.waitForTemperature(40, timeout: responseTimeout))
+        snapshot(app, named: "66-Daily-Settings")
+        goal.buttons.element(boundBy: 1).tap()
+        XCTAssertTrue(goal.waitForTemperature(41, timeout: responseTimeout))
+        app.buttons["instruments-nav"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["temperature-state"].firstMatch.waitForLabel(
+            matching: ".*Прогрев до 41.*", timeout: responseTimeout))
+        snapshot(app, named: "67-Daily-Warming")
+        app.buttons["settings-nav"].tap()
+        goal.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(goal.waitForTemperature(40, timeout: responseTimeout))
+    }
+
+    @MainActor func testDailyTripLongRecordingWithGaps() {
+        let app = launch(options: ["--connected-dashboard-fixture", "--telemetry-history-fixture", "--daily-trip-fixture"])
+        XCTAssertTrue(app.staticTexts["coolant-value"].waitForExistence(timeout: responseTimeout))
+        snapshot(app, named: "68-Daily-Operating")
+        app.buttons["history-nav"].tap()
+        let trip = app.buttons.matching(identifier: "recorded-trip").firstMatch
+        XCTAssertTrue(trip.waitForExistence(timeout: responseTimeout))
+        for _ in 0..<4 where !trip.isHittable { app.swipeUp() }
+        trip.tap()
+        let title = app.descendants(matching: .any)["trip-temperature-chart"].firstMatch
+        XCTAssertTrue(title.wait(for: \.isHittable, toEqual: true, timeout: responseTimeout))
+        let gaps = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Пропуски на графике")).firstMatch
+        XCTAssertTrue(gaps.waitForLabel(matching: ".*4.*", timeout: responseTimeout))
+        snapshot(app, named: "69-Trip-Temperature")
+        let detail = app.buttons["trip-more-summary"]
+        for _ in 0..<4 where !detail.isHittable { app.swipeUp() }
+        detail.tap()
+        app.swipeUp()
+        XCTAssertTrue(app.descendants(matching: .any)["trip-engine-time"].firstMatch.waitForExistence(timeout: responseTimeout))
+        snapshot(app, named: "70-Trip-Details")
+    }
+
+    @MainActor func testDailyLightDashboard() {
+        let app = launch(appearance: "light", options: ["--connected-dashboard-fixture"])
+        XCTAssertTrue(app.staticTexts["coolant-value"].waitForLabel(matching: "92 градусов Цельсия", timeout: responseTimeout))
+        XCTAssertTrue(app.buttons["all-readings"].isHittable)
+        snapshot(app, named: "71-Daily-Light")
+    }
+
     @MainActor func testDarkDashboardFitsBeforeScrolling() {
-        let app = launch(options: ["--connected-dashboard-fixture"])
+        let app = launch(options: ["--connected-dashboard-fixture", "--extra-gauges-fixture"])
         assertConnectedDashboard(app, includingChart: true)
         snapshot(app, named: "04-Driving-Dark")
     }
 
     @MainActor func testLightDashboardAndNavigation() {
-        let app = launch(appearance: "light", options: ["--connected-dashboard-fixture"])
+        let app = launch(appearance: "light", options: ["--connected-dashboard-fixture", "--extra-gauges-fixture"])
         assertConnectedDashboard(app, includingChart: true)
         snapshot(app, named: "05-Driving-Light")
 
@@ -67,7 +127,8 @@ final class DashboardUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Температура за сеанс"].waitForExistence(timeout: responseTimeout))
         app.buttons["settings-nav"].tap()
         XCTAssertTrue(app.buttons["settings-nav"].isSelected)
-        XCTAssertTrue(app.staticTexts["Оформление"].waitForExistence(timeout: responseTimeout))
+        XCTAssertTrue(app.staticTexts["Главный экран"].waitForExistence(timeout: responseTimeout))
+        XCTAssertTrue(app.staticTexts["Оформление"].exists)
         XCTAssertFalse(app.descendants(matching: .any)["simulation-scenario"].firstMatch.exists)
         snapshot(app, named: "07-Settings")
         let diagnostics = app.buttons["diagnostics-nav"]
@@ -122,10 +183,15 @@ final class DashboardUITests: XCTestCase {
 
     @MainActor func testCalculatedFuelAndSQLiteTripAreVisible() {
         let app = launch(options: ["--telemetry-history-fixture"])
+        let all = app.buttons["all-readings"]
+        XCTAssertTrue(all.waitForExistence(timeout: responseTimeout))
+        for _ in 0..<4 where !all.isHittable { app.swipeUp() }
+        all.tap()
         let fuel = app.descendants(matching: .any).matching(identifier: "live-fuel-rate").firstMatch
         XCTAssertTrue(fuel.waitForExistence(timeout: responseTimeout))
         for _ in 0..<5 where !fuel.isHittable { app.swipeUp() }
         XCTAssertTrue(fuel.waitForLabel(matching: "(?s).*[0-9].*л/ч.*", timeout: responseTimeout))
+        app.buttons["Готово"].tap()
         app.buttons["history-nav"].tap()
         let trip = app.buttons.matching(identifier: "recorded-trip").firstMatch
         XCTAssertTrue(trip.waitForExistence(timeout: responseTimeout))
@@ -317,7 +383,7 @@ final class DashboardUITests: XCTestCase {
 
     @MainActor func testAccessibilityTextKeepsValuesAboveNavigation() {
         let app = launch(options: [
-            "--connected-dashboard-fixture",
+            "--connected-dashboard-fixture", "--extra-gauges-fixture",
             "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL",
         ])
         assertConnectedDashboard(app, includingChart: false)
@@ -326,7 +392,7 @@ final class DashboardUITests: XCTestCase {
 
     @MainActor func testLargestTextCanScrollToValuesWithNavigationAvailable() {
         let app = launch(appearance: "light", options: [
-            "--connected-dashboard-fixture",
+            "--connected-dashboard-fixture", "--extra-gauges-fixture",
             "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
         ])
         XCTAssertTrue(app.staticTexts["coolant-value"].waitForLabel(matching: "92 градусов Цельсия", timeout: responseTimeout))
@@ -398,7 +464,7 @@ final class DashboardUITests: XCTestCase {
     @MainActor func testReleaseIgnoresTestLaunchFlags() {
         let app = XCUIApplication()
         app.launchArguments = ["--telemetry-history-fixture", "--diagnostic-survey-fixture", "--simulation-scenario", "overheat", "--adapter-list-fixture", "--adapter-waiting-fixture",
-                               "--glance-preview-fixture", "--carplay-layout-fixture", "--connected-dashboard-fixture"]
+                               "--glance-preview-fixture", "--carplay-layout-fixture", "--connected-dashboard-fixture", "--daily-trip-fixture", "--goal-fixture", "--extra-gauges-fixture"]
         app.launch()
         XCTAssertTrue(app.buttons["find-adapter"].waitForExistence(timeout: responseTimeout))
         XCTAssertFalse(app.staticTexts["coolant-value"].exists)
@@ -410,7 +476,7 @@ final class DashboardUITests: XCTestCase {
     @MainActor func testReleaseUpgradeRetainsPreferences() {
         let app = XCUIApplication()
         app.launchArguments = ["--telemetry-history-fixture", "--diagnostic-survey-fixture", "--simulation-scenario", "overheat", "--adapter-list-fixture", "--adapter-waiting-fixture",
-                               "--glance-preview-fixture", "--carplay-layout-fixture", "--connected-dashboard-fixture"]
+                               "--glance-preview-fixture", "--carplay-layout-fixture", "--connected-dashboard-fixture", "--daily-trip-fixture", "--goal-fixture", "--extra-gauges-fixture"]
         app.launch()
         XCTAssertTrue(app.buttons["retry-connection"].waitForExistence(timeout: responseTimeout))
         XCTAssertFalse(app.staticTexts["coolant-value"].exists)
@@ -419,6 +485,7 @@ final class DashboardUITests: XCTestCase {
         XCTAssertTrue(adapter.waitForExistence(timeout: responseTimeout))
         XCTAssertEqual(adapter.value as? String, "Vgate iCar Pro BLE (CI)")
         let automatic = app.switches["auto-connect"]
+        XCTAssertTrue(app.steppers["warmup-goal"].waitForTemperature(40, timeout: responseTimeout))
         XCTAssertTrue(automatic.waitForExistence(timeout: responseTimeout))
         XCTAssertEqual(automatic.value as? String, "0")
         let stepper = app.steppers["warning-threshold"]

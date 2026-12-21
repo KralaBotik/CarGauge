@@ -23,9 +23,8 @@ import WidgetKit
     enum Event { case started, submitting, updateReturned, stale, ended, observedEnd, dismissed }
     var measurementSession = UUID()
     var onEvent: ((Event, UInt64, UUID, Date?) -> Void)?
-    var guide = CoolantGuide() {
-        didSet { if oldValue != guide { publishActivityIfDue(force: true) } }
-    }
+    // Take the guide and alert together, on the same real sample.
+    private var guide = CoolantGuide()
     var showsDiagnostics = false {
         didSet { if oldValue != showsDiagnostics { publishActivityIfDue(force: true) } }
     }
@@ -81,7 +80,7 @@ import WidgetKit
     }
 
     func startActivity(source: DataSource,
-                       latestSample: @escaping @MainActor () -> (Reading, ThermalLevel)?,
+                       latestSample: @escaping @MainActor () -> (Reading, ThermalLevel, CoolantGuide)?,
                        onDeferredResult: @escaping @MainActor (Error?) -> Void) throws {
         guard isForeground else { throw PresentationError.needsForeground }
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { throw PresentationError.activitiesDisabled }
@@ -90,10 +89,10 @@ import WidgetKit
         let session = generation
         if lifecycle == nil {
             defer { startGate.release() }
-            guard let (coolant, level) = latestSample(), coolant.isFresh(at: Date()) else {
+            guard let (coolant, level, guide) = latestSample(), coolant.isFresh(at: Date()) else {
                 throw PresentationError.noFreshData
             }
-            try request(source: source, coolant: coolant, level: level)
+            try request(source: source, coolant: coolant, level: level, guide: guide)
         } else {
             // Wait for the previous Activity to finish before requesting another one.
             deferredStartCompletion = onDeferredResult
@@ -104,10 +103,10 @@ import WidgetKit
                 do {
                     guard self.isForeground else { throw PresentationError.needsForeground }
                     guard ActivityAuthorizationInfo().areActivitiesEnabled else { throw PresentationError.activitiesDisabled }
-                    guard let (coolant, level) = latestSample(), coolant.isFresh(at: Date()) else {
+                    guard let (coolant, level, guide) = latestSample(), coolant.isFresh(at: Date()) else {
                         throw PresentationError.noFreshData
                     }
-                    try self.request(source: source, coolant: coolant, level: level)
+                    try self.request(source: source, coolant: coolant, level: level, guide: guide)
                     completion(nil)
                 } catch { completion(error) }
             }
@@ -122,14 +121,14 @@ import WidgetKit
         return .unknown
     }
 
-    func requestFromSystemControl(coolant: Reading, level: ThermalLevel) throws {
+    func requestFromSystemControl(coolant: Reading, level: ThermalLevel, guide: CoolantGuide) throws {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { throw PresentationError.activitiesDisabled }
         guard coolant.isFresh(at: .now) else { throw PresentationError.noFreshData }
         guard canRequestFromSystemControl, startGate.reserve(hasActiveHandle: hasActiveHandle) else {
             throw PresentationError.interrupted
         }
         defer { startGate.release() }
-        try request(source: .vehicle, coolant: coolant, level: level)
+        try request(source: .vehicle, coolant: coolant, level: level, guide: guide)
     }
 
     func endActivity() {
@@ -154,13 +153,14 @@ import WidgetKit
         }
     }
 
-    func publish(coolant: Reading, source: DataSource, level: ThermalLevel) {
+    func publish(coolant: Reading, source: DataSource, level: ThermalLevel, guide: CoolantGuide) {
         guard coolant.isFresh(at: Date()) else {
             markActivityStale()
             return
         }
         linkIsInterrupted = false
         lastLevel = level
+        self.guide = guide
         buffer.recordTemperature(coolant, level: level)
         let changed = lastPublishedLevel != level || lastPublishedSource != source
         lastPublishedLevel = level
@@ -233,9 +233,10 @@ import WidgetKit
         clock.resetSpacing()
     }
 
-    private func request(source: DataSource, coolant: Reading, level: ThermalLevel) throws {
+    private func request(source: DataSource, coolant: Reading, level: ThermalLevel, guide: CoolantGuide) throws {
         linkIsInterrupted = false
         lastLevel = level
+        self.guide = guide
         buffer.recordTemperature(coolant, level: level)
         let publication = publications.next
         let initial = content(at: .now, publication: publication)

@@ -39,3 +39,16 @@ import Testing
     let old = try JSONDecoder().decode(CarPlayActivityState.self, from: Data(#"{"coolant":92,"level":"normal"}"#.utf8))
     #expect(old.guide == nil)
 }
+
+@Test func reclassifyingSameCoolantDoesNotRefreshTimeOrResurrectAnInterruptedCard() {
+    var buffer = CarPlayActivityBuffer()
+    let sample = Reading(110, at: Date())
+    buffer.recordTemperature(sample, level: .normal)
+    buffer.recordTemperature(sample, level: .warning)
+    let fresh = buffer.state(at: sample.timestamp + 1)
+    #expect(fresh.level == .warning && fresh.temperaturePoints.count == 1)
+    #expect(fresh.coolantExpiresAt == sample.timestamp + CarPlayActivityState.coolantLifetime)
+    buffer.invalidateTemperature()
+    buffer.recordTemperature(sample, level: .warning)
+    #expect(buffer.state(at: sample.timestamp + 2).coolant == nil)
+}

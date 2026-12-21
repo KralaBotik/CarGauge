@@ -43,7 +43,6 @@ struct DashboardView: View {
                         }
                     }
                 }
-
             }
             VehicleQuickStatus(health: model.drive.health, service: model.drive.service,
                                openDiagnosis: showDiagnostics, openService: showMaintenance)
@@ -70,6 +69,18 @@ struct DashboardView: View {
                         metrics(at: previewDate ?? context.date, all: true)
                     }
                     DriveDashboardReadings(drive: model.drive, all: true)
+                }
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        let now = previewDate ?? context.date
+                        let reading = model.phase == .parked ? nil : model.coolant?.gaugeValue(at: now)
+                        TemperatureInstrument(value: reading, thresholds: model.thresholds,
+                                              alert: model.level, guide: model.guide, compact: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, GaugeSpacing.page)
+                    .padding(.vertical, GaugeSpacing.small)
+                    .background(palette.panel)
                 }
                 .navigationTitle("Показания")
                 .navigationBarTitleDisplayMode(.inline)
