@@ -12,6 +12,7 @@ import Foundation
         didSet { UserDefaults.standard.set(visibleSignals.map { Int($0.rawValue) }.sorted(), forKey: Self.signalsKey) }
     }
 
+    let outside = OutsideMonitor()
     let archive: TelemetryArchive
     let health: VehicleHealthMonitor
     let service: VehicleServicePortal
@@ -196,7 +197,8 @@ import Foundation
                 }
             }
             let started = DriveClock.now
-            let suppressed = Set(DriveSignal.allCases.filter { !cooldown.allows($0.command, at: started) })
+            var suppressed = Set(DriveSignal.allCases.filter { !cooldown.allows($0.command, at: started) })
+            if outside.mode == .off { suppressed.insert(.ambient) }
             let secondaryDeadline = budget.secondaryDeadline(at: started, until: extrasDeadline,
                 diagnosticPending: !background && !engineStopped && (automatic != nil || automaticDue))
             let requests = engineStopped ? [] : plan.next(at: started, background: background, excluding: suppressed,
@@ -259,10 +261,17 @@ import Foundation
         // Retain the history integration contract while refreshing the display
         // from the same model if its latest inputs are still eligible.
         let volumeRate = batch.contains { $0.signal == .map && $0.quality == .received } ? estimate : nil
-        let frame = TripFrame(timestamp: .now, monotonic: now, readings: batch, rpm: rpm?.value,
+        let stamp = Date()
+        let outsideValue = outside.observe(batch.last { $0.signal == .ambient },
+                                           support: plan.masks[0x40].map { _ in plan.supports(.ambient) },
+                                           now: stamp, tick: now)
+        var frame = TripFrame(timestamp: stamp, monotonic: now, readings: batch, rpm: rpm?.value,
                               speed: speed?.isFresh(at: now, within: 3) == true ? speed?.value : nil,
                               fuel: volumeRate, estimatedEngineStart: startTracker.estimate, connectedAt: connectedAt)
-        health.evaluate(owner: owner, readings: readings, telemetry: frame,
+        frame.outside = outsideValue
+        var diagnostics = readings
+        if outsideValue?.source != .obd { diagnostics.removeValue(forKey: .ambient) }
+        health.evaluate(owner: owner, readings: diagnostics, telemetry: frame,
                         tripID: lastCommittedTrip.flatMap { $0.owner == owner ? $0.id : nil },
                         thresholds: thresholds)
         let changedThermal = thermal != lastThermalLevel && (thermal != .normal || lastThermalLevel != nil)
@@ -377,6 +386,7 @@ import Foundation
             return
         }
         liveOwner = nil
+        outside.disconnect()
         tripAcceptsFramesSince = .infinity
         calibrationRead?.cancel()
         readings = [:]

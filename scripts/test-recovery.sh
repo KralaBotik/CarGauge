@@ -10,7 +10,7 @@ for module in Combine UserNotifications; do
 done
 swiftc -swift-version 6 -D DEBUG -D CARGAUGE_APPLICATION \
   -I .build/debug/Modules -I Sources/CSQLite -I "$tmp" -L "$tmp" -lCombine -lUserNotifications \
-  App/{DashboardModel,DriveMonitor,VehicleHealthMonitor,DiagnosticLocalStore}.swift \
+  App/{DashboardModel,OutsideMonitor,DriveMonitor,VehicleHealthMonitor,DiagnosticLocalStore}.swift \
   "$harness"/{Doubles,Recovery}.swift .build/debug/CarGaugeCore.build/*.swift.o -o "$tmp/test-recovery"
 for scenario in normal failed late; do
   mkdir "$tmp/$scenario"

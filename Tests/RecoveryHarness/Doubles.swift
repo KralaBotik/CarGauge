@@ -94,6 +94,7 @@ extension URL {
   func cancel() { callback = nil }
 }
 @MainActor final class TelemetryPresentation {
+  weak var outside: OutsideMonitor?
   enum Event { case started, submitting, updateReturned, stale, ended, observedEnd, dismissed }
   var measurementSession = UUID()
   var onEvent: ((Event, UInt64, UUID, Date?) -> Void)?

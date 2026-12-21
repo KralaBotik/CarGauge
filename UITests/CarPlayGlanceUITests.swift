@@ -79,6 +79,9 @@ final class CarPlayGlanceUITests: XCTestCase {
             XCTAssertTrue(label.contains(String(temperature)), label)
             XCTAssertTrue(label.contains("°C"), label)
             XCTAssertTrue(label.contains(status), label)
+            if !diagnostics {
+                XCTAssertTrue(label.contains("Миасс") && label.contains("−24"), label)
+            }
             XCTAssertFalse(label.contains("Нет свежих данных"), label)
             for detail in ["Замер ОЖ", "#42", "BLE", "OBD"] {
                 XCTAssertEqual(label.contains(detail), diagnostics, label)
@@ -91,7 +94,7 @@ final class CarPlayGlanceUITests: XCTestCase {
             let label = card.label
             assertTemperatureOnly(label)
             XCTAssertTrue(label.contains("Нет свежих данных"), label)
-            for hidden in ["92", "117", "°C", "Перегрев", "Рабочая", "Цель достигнута", "Ниже порога"] {
+            for hidden in ["Миасс", "−24", "92", "117", "°C", "Перегрев", "Рабочая", "Цель достигнута", "Ниже порога"] {
                 XCTAssertFalse(label.contains(hidden), label)
             }
         }

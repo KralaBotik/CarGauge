@@ -137,6 +137,13 @@ final class DashboardUITests: XCTestCase {
         let gaps = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Пропуски на графике")).firstMatch
         XCTAssertTrue(gaps.waitForLabel(matching: ".*4.*", timeout: responseTimeout))
         snapshot(app, named: "69-Trip-Temperature")
+        let air = app.buttons["trip-outside"]
+        XCTAssertTrue(air.waitForLabel(matching: ".*−24.*", timeout: responseTimeout))
+        air.tap()
+        let close = app.buttons["outside-history-close"]
+        XCTAssertTrue(close.waitForExistence(timeout: responseTimeout))
+        snapshot(app, named: "93-Outside-Trip")
+        close.tap()
         let detail = app.buttons["trip-more-summary"]
         for _ in 0..<4 where !detail.isHittable { app.swipeUp() }
         detail.tap()
@@ -145,6 +152,23 @@ final class DashboardUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["recording-gaps"].firstMatch.waitForLabel(
             matching: "Перерывы в записи поездки, 4", timeout: responseTimeout))
         snapshot(app, named: "70-Trip-Details")
+    }
+
+    @MainActor func testOutsideTemperature() {
+        let app = launch(options: ["--connected-dashboard-fixture", "--coolant-fixture=32", "--outside-fixture"])
+        XCTAssertTrue(app.staticTexts["coolant-value"].waitForLabel(matching: "32 градусов Цельсия", timeout: responseTimeout))
+        let air = app.buttons["outside-temperature"]
+        XCTAssertTrue(air.waitForLabel(matching: ".*Миасс.*−24.*", timeout: responseTimeout))
+        XCTAssertTrue(air.isHittable)
+        snapshot(app, named: "90-Outside-Dashboard")
+        air.tap()
+        let location = app.switches["outside-location"]
+        XCTAssertTrue(location.waitForExistence(timeout: responseTimeout))
+        XCTAssertEqual(location.value as? String, "0")
+        snapshot(app, named: "91-Outside-Settings")
+        app.buttons["outside-city"].tap()
+        XCTAssertTrue(app.buttons["Выбрать Миасс"].waitForExistence(timeout: responseTimeout))
+        snapshot(app, named: "92-Outside-City")
     }
 
     @MainActor func testDailyLightDashboard() {
@@ -514,7 +538,7 @@ final class DashboardUITests: XCTestCase {
     @MainActor func testReleaseIgnoresTestLaunchFlags() {
         let app = XCUIApplication()
         app.launchArguments = ["--telemetry-history-fixture", "--diagnostic-survey-fixture", "--simulation-scenario", "overheat", "--adapter-list-fixture", "--adapter-waiting-fixture",
-                               "--glance-preview-fixture", "--carplay-layout-fixture", "--connected-dashboard-fixture", "--daily-trip-fixture", "--coolant-fixture=40", "--custom-band-fixture", "--extra-gauges-fixture"]
+                               "--glance-preview-fixture", "--carplay-layout-fixture", "--connected-dashboard-fixture", "--daily-trip-fixture", "--coolant-fixture=40", "--custom-band-fixture", "--outside-fixture", "--extra-gauges-fixture"]
         app.launch()
         XCTAssertTrue(app.buttons["find-adapter"].waitForExistence(timeout: responseTimeout))
         XCTAssertFalse(app.staticTexts["coolant-value"].exists)
@@ -526,7 +550,7 @@ final class DashboardUITests: XCTestCase {
     @MainActor func testReleaseUpgradeRetainsPreferences() {
         let app = XCUIApplication()
         app.launchArguments = ["--telemetry-history-fixture", "--diagnostic-survey-fixture", "--simulation-scenario", "overheat", "--adapter-list-fixture", "--adapter-waiting-fixture",
-                               "--glance-preview-fixture", "--carplay-layout-fixture", "--connected-dashboard-fixture", "--daily-trip-fixture", "--coolant-fixture=40", "--custom-band-fixture", "--extra-gauges-fixture"]
+                               "--glance-preview-fixture", "--carplay-layout-fixture", "--connected-dashboard-fixture", "--daily-trip-fixture", "--coolant-fixture=40", "--custom-band-fixture", "--outside-fixture", "--extra-gauges-fixture"]
         app.launch()
         XCTAssertTrue(app.buttons["retry-connection"].waitForExistence(timeout: responseTimeout))
         XCTAssertFalse(app.staticTexts["coolant-value"].exists)

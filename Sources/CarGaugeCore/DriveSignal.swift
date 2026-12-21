@@ -42,7 +42,7 @@ public enum DriveSignal: UInt8, CaseIterable, Codable, Sendable, Identifiable {
         case .absoluteLoad: "Абсолютная нагрузка"
         case .commandedLambda: "Заданное отношение смеси"
         case .relativeThrottle: "Относительное положение дросселя"
-        case .ambient: "Температура наружного воздуха"
+        case .ambient: "Наружный воздух · сырой 0146"
         case .adapterVoltage: "Напряжение адаптера"
         }
     }

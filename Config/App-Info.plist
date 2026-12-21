@@ -22,6 +22,10 @@
     <string>$(CURRENT_PROJECT_VERSION)</string>
     <key>CarGaugeAppGroup</key>
     <string>$(CARGAUGE_APP_GROUP)</string>
+    <key>NSLocationDefaultAccuracyReduced</key>
+    <true/>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>Для погоды рядом с машиной CarGauge отправляет в Open-Meteo координаты, округлённые до 0,1°. Маршрут не записывается. Вместо геопозиции можно выбрать город.</string>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>CarGauge подключается к вашему OBD-II адаптеру для чтения температуры, оборотов и напряжения.</string>
     <key>NSSupportsLiveActivities</key>

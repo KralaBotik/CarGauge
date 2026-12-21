@@ -25,8 +25,11 @@ extension TelemetryArchive {
                             sample(.intake, 15), sample(.map, idle ? 32 : 46), sample(.fuelStatus, 2, [2, 0])]
             let input = Dictionary(uniqueKeysWithValues: readings.map { ($0.signal, $0) })
             let fuel = SpeedDensity.estimate(readings: input, at: t, targetProfile: true)
-            try record(owner: owner, frame: TripFrame(timestamp: date, monotonic: t, readings: readings,
-                       rpm: rpm, speed: speed, fuel: fuel, estimatedEngineStart: start - 836, connectedAt: start))
+            var frame = TripFrame(timestamp: date, monotonic: t, readings: readings,
+                       rpm: rpm, speed: speed, fuel: fuel, estimatedEngineStart: start - 836, connectedAt: start)
+            frame.outside = OutsideTemperature(celsius: -24, date: start + floor(t / 900) * 900,
+                                                source: .city, city: "Миасс")
+            try record(owner: owner, frame: frame)
         }
         try end(owner: owner, reason: "fixture")
     }

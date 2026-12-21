@@ -25,6 +25,8 @@ import WidgetKit
     var onEvent: ((Event, UInt64, UUID, Date?) -> Void)?
     // Take the badge and alert together, on the same real sample.
     private var badge: CoolantBadge?
+    weak var outside: OutsideMonitor?
+    private var lastOutside: OutsideTemperature?
     var showsDiagnostics = false {
         didSet { if oldValue != showsDiagnostics { publishActivityIfDue(force: true) } }
     }
@@ -160,7 +162,10 @@ import WidgetKit
         }
         linkIsInterrupted = false
         lastLevel = level
+        let air = outside?.current(at: .now)
         let changed = lastPublishedLevel != level || lastPublishedSource != source || self.badge != badge
+            || air?.source != lastOutside?.source || air?.city != lastOutside?.city
+        lastOutside = air
         self.badge = badge
         buffer.recordTemperature(coolant, level: level)
         lastPublishedLevel = level
@@ -172,7 +177,7 @@ import WidgetKit
         if changed || (lastWidgetAttempt.map { coolant.timestamp.timeIntervalSince($0) >= 30 } ?? true) {
             lastWidgetAttempt = coolant.timestamp
             let snapshot = WidgetSnapshot(source: source, temperature: Int(coolant.value),
-                                          sampleDate: coolant.timestamp, level: level, badge: badge)
+                                          sampleDate: coolant.timestamp, level: level, badge: badge, outside: air)
             if WidgetSnapshotStore.write(snapshot),
                changed || (lastWidgetReload.map { coolant.timestamp.timeIntervalSince($0) >= 60 } ?? true) {
                 lastWidgetReload = coolant.timestamp
@@ -303,7 +308,7 @@ import WidgetKit
         let diagnostics = showsDiagnostics
             ? CarPlayActivityDiagnostics(publication: publication, ble: bleStatus, obd: obdStatus)
             : nil
-        let state = buffer.state(at: now, diagnostics: diagnostics, temperatureOnly: true, badge: badge)
+        let state = buffer.state(at: now, diagnostics: diagnostics, temperatureOnly: true, badge: badge, outside: outside?.current(at: now))
         let staleDate = state.coolant == nil ? now : state.coolantExpiresAt
         return ActivityContent(state: state, staleDate: staleDate, relevanceScore: 0)
     }

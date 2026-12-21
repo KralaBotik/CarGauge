@@ -11,7 +11,7 @@ struct DriveDashboardReadings: View {
 
     var body: some View {
         let signals = drive.supported.filter {
-            ![.rpm, .coolant, .ecuVoltage, .adapterVoltage].contains($0) && (all || drive.visibleSignals.contains($0))
+            ![.rpm, .coolant, .ecuVoltage, .adapterVoltage, .ambient].contains($0) && (all || drive.visibleSignals.contains($0))
         }
         if all || showFuel || !signals.isEmpty {
             TimelineView(.periodic(from: .now, by: 1)) { _ in
@@ -148,6 +148,7 @@ struct DriveTripDetail: View {
     @Environment(\.gaugePalette) private var palette
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var selection: Double?
+    @State private var outside: [OutsideTemperature] = []
     @State private var markers: [HistoryMarker] = []
     @State private var channels: Set<DriveSignal> = [.coolant]
     @State private var series: [DriveSignal: TripChartSeries] = [:]
@@ -176,6 +177,7 @@ struct DriveTripDetail: View {
             if drive.isFixture { SourceIndicator(source: .simulator) }
             #endif
             summary
+            OutsideHistory(records: outside)
             if let fuel {
                 if channels.contains(.coolant) {
                     plotSection(DriveSignal.coolant.title, unit: DriveSignal.coolant.unit, data: series[.coolant],
@@ -220,6 +222,7 @@ struct DriveTripDetail: View {
                     gaps = snapshot.plot.gaps
                     trip = snapshot.trip
                     message = nil
+                    outside = try await drive.archive.outsideHistory(trip: snapshot.trip.id)
                     let events = try await drive.archive.historyMarkers(trip: snapshot.trip.id)
                     try Task.checkCancellation()
                     markers = events

@@ -131,6 +131,7 @@ struct GaugeSettingsView: View {
                 }
                 .accessibilityIdentifier("temperature-settings")
                 .sheet(isPresented: $showsScale) { CoolantScaleSettings(model: model) }
+                OutsideSettingsButton(monitor: model.drive.outside)
                 DashboardOptions(drive: model.drive)
             }
             GaugeSection(title: "Автомобиль") {
@@ -269,7 +270,7 @@ private struct DashboardOptions: View {
             Toggle("Напряжение", isOn: $voltage).accessibilityIdentifier("dashboard-voltage")
             Toggle("Расход топлива · оценка", isOn: $fuel)
             DisclosureGroup("Другие параметры") {
-                ForEach(DriveSignal.allCases.filter { ![.coolant, .rpm, .ecuVoltage, .adapterVoltage].contains($0) }) { signal in
+                ForEach(DriveSignal.allCases.filter { ![.coolant, .rpm, .ecuVoltage, .adapterVoltage, .ambient].contains($0) }) { signal in
                     Toggle(signal.title, isOn: Binding(get: { drive.visibleSignals.contains(signal) }, set: { enabled in
                         if enabled { drive.visibleSignals.insert(signal) } else { drive.visibleSignals.remove(signal) }
                     }))

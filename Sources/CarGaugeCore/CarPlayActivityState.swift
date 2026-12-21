@@ -79,12 +79,14 @@ public struct CarPlayActivityState: Codable, Hashable, Sendable {
     public let fuel: CarPlayFuelReading?
     public let temperaturePoints: [CarPlayChartPoint]
     public let fuelPoints: [CarPlayChartPoint]
+    public let outside: OutsideTemperature?
     public let badge: CoolantBadge?
     public let diagnostics: CarPlayActivityDiagnostics?
 
     public init(coolant: Int?, sampleDate: Date?, level: ThermalLevel, fuel: CarPlayFuelReading? = nil,
                 temperaturePoints: [CarPlayChartPoint] = [], fuelPoints: [CarPlayChartPoint] = [],
-                diagnostics: CarPlayActivityDiagnostics? = nil, badge: CoolantBadge? = nil) {
+                diagnostics: CarPlayActivityDiagnostics? = nil, badge: CoolantBadge? = nil, outside: OutsideTemperature? = nil) {
+        self.outside = coolant == nil ? nil : outside
         self.badge = CoolantBadge.resolve(badge, temperature: coolant, alert: level)
         self.coolant = coolant
         self.sampleDate = sampleDate
@@ -97,7 +99,7 @@ public struct CarPlayActivityState: Codable, Hashable, Sendable {
 
     // ActivityKit can retain the previous app version's three-field payload.
     private enum CodingKeys: String, CodingKey {
-        case coolant, sampleDate, level, fuel, temperaturePoints, fuelPoints, diagnostics, badge
+        case coolant, sampleDate, level, fuel, temperaturePoints, fuelPoints, diagnostics, badge, outside
     }
 
     public init(from decoder: any Decoder) throws {
@@ -109,7 +111,8 @@ public struct CarPlayActivityState: Codable, Hashable, Sendable {
             temperaturePoints: values.decodeIfPresent([CarPlayChartPoint].self, forKey: .temperaturePoints) ?? [],
             fuelPoints: values.decodeIfPresent([CarPlayChartPoint].self, forKey: .fuelPoints) ?? [],
             diagnostics: values.decodeIfPresent(CarPlayActivityDiagnostics.self, forKey: .diagnostics),
-            badge: values.decodeIfPresent(CoolantBadge.self, forKey: .badge))
+            badge: values.decodeIfPresent(CoolantBadge.self, forKey: .badge),
+            outside: values.decodeIfPresent(OutsideTemperature.self, forKey: .outside))
     }
 
     public var coolantExpiresAt: Date? { sampleDate.map { $0 + Self.coolantLifetime } }
@@ -118,6 +121,12 @@ public struct CarPlayActivityState: Codable, Hashable, Sendable {
         guard !systemIsStale, let sampleDate, date >= sampleDate,
               date.timeIntervalSince(sampleDate) < Self.coolantLifetime else { return nil }
         return coolant
+    }
+
+    public func visibleOutside(at date: Date, systemIsStale: Bool) -> OutsideTemperature? {
+        guard temperature(at: date, systemIsStale: systemIsStale) != nil,
+              let outside, outside.fresh(at: date) else { return nil }
+        return outside
     }
 
     public func visibleBadge(at date: Date, systemIsStale: Bool) -> CoolantBadge? {
@@ -207,14 +216,14 @@ public struct CarPlayActivityBuffer: Sendable {
     }
 
     public func state(at now: Date, diagnostics: CarPlayActivityDiagnostics? = nil, temperatureOnly: Bool = false,
-                      badge: CoolantBadge? = nil) -> CarPlayActivityState {
+                      badge: CoolantBadge? = nil, outside: OutsideTemperature? = nil) -> CarPlayActivityState {
         let currentTemperature = latestTemperature.flatMap { sample in
             sample.isFresh(at: now, maxAge: CarPlayActivityState.coolantLifetime) ? sample : nil
         }
         if temperatureOnly {
             return CarPlayActivityState(coolant: currentTemperature.map { Int($0.value.rounded()) },
                 sampleDate: lastTemperatureDate, level: currentTemperature == nil ? .normal : level,
-                diagnostics: diagnostics, badge: badge)
+                diagnostics: diagnostics, badge: badge, outside: outside?.fresh(at: now) == true ? outside : nil)
         }
         let currentFuel = latestFuel.flatMap { $0.isCurrent(at: now) ? $0 : nil }
         return CarPlayActivityState(coolant: currentTemperature.map { Int($0.value.rounded()) },
@@ -224,7 +233,7 @@ public struct CarPlayActivityBuffer: Sendable {
                 window: CarPlayActivityState.temperatureWindow, limit: CarPlayActivityState.maxTemperaturePoints),
             fuelPoints: currentFuel == nil ? [] : chart(rateSeries, now: now,
                 window: CarPlayActivityState.fuelWindow, limit: CarPlayActivityState.maxFuelPoints),
-            diagnostics: diagnostics, badge: badge)
+            diagnostics: diagnostics, badge: badge, outside: outside?.fresh(at: now) == true ? outside : nil)
     }
 
     private func chart(_ series: [Sample], now: Date, window: TimeInterval, limit: Int) -> [CarPlayChartPoint] {

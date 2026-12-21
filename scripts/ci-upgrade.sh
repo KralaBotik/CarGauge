@@ -7,7 +7,7 @@ output="$2"
 derived="$3"
 old="$output/Legacy"
 bundle=com.cargauge.prototype
-base=1bf985081865990e4e3f0b8678cbd0fe53408b8d
+base=e84597271f0c905c56e021df7425533d46305130
 
 mkdir -p "$old"
 git archive "$base" | tar -xf - -C "$old"
@@ -59,6 +59,8 @@ destination.write_bytes(plistlib.dumps({
     "appearance": "light",
     "autoConnect": False,
     "g4fc.warmupGoalC": 57,
+    "carGauge.coolantScale.v1": json.dumps([{"lower": -40, "badge": {
+        "emoji": "☕", "title": "Свой текст", "shortTitle": "", "tint": "teal"}}]).encode(),
     "carGauge.autonomous-probe-consent": True,
     "autoLiveActivity": True,
     "verifiedOBDAdapter": json.dumps({"id": "00000000-0000-0000-0000-000000000001", "name": "Vgate iCar Pro BLE (CI)"}).encode(),
@@ -94,7 +96,7 @@ import plistlib
 import sys
 from pathlib import Path
 
-for app, build in zip(sys.argv[1:3], ["23", "24"], strict=True):
+for app, build in zip(sys.argv[1:3], ["24", "25"], strict=True):
     version = "0.9.2"
     info = plistlib.loads((Path(app) / "Info.plist").read_bytes())
     assert info["CFBundleVersion"] == build
@@ -103,11 +105,12 @@ for app, build in zip(sys.argv[1:3], ["23", "24"], strict=True):
 p = plistlib.loads((Path(sys.argv[3]) / "Library" / "Preferences" / (sys.argv[4] + ".plist")).read_bytes())
 assert "carGauge.daily-standby.v1" not in p
 assert p["g4fc.warmupGoalC"] == 57
+assert json.loads(p["carGauge.coolantScale.v1"])[0]["badge"]["title"] == "Свой текст"
 assert p["appearance"] == "light" and p["autoConnect"] is False and p["autoLiveActivity"] is True
 assert json.loads(p["verifiedOBDAdapter"])["id"] == "00000000-0000-0000-0000-000000000001"
 assert json.loads(p["thermalThresholds"])["warning"] == 108
 assert json.loads(p["verifiedOBDAdapter"])["name"] == "Vgate iCar Pro BLE (CI)"
-print("VERIFIED: CarGauge 0.9.2 (23) -> 0.9.2 (24) update preserved preferences and verified adapter")
+print("VERIFIED: CarGauge 0.9.2 (24) -> 0.9.2 (25) update preserved preferences and verified adapter")
 PY
 # Xcode may reinstall the test app and move its data container. Verify the
 # database through a direct launch of the actual upgraded app first.
@@ -128,6 +131,7 @@ while True:
             version = db.execute("PRAGMA user_version").fetchone()
             last_state = f"user_version={version[0]}"
             if version == (2,):
+                assert db.execute("SELECT COUNT(*) FROM outside_sample").fetchone() == (0,)
                 assert db.execute("PRAGMA quick_check").fetchone() == ("ok",)
                 assert db.execute("SELECT owner, finish FROM trip WHERE id=908").fetchone() == ("upgrade-ci", "engine_stopped")
                 assert db.execute("SELECT value, bytes FROM reading WHERE frame_id=909").fetchone() == (90.0, "82")

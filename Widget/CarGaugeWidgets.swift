@@ -17,7 +17,9 @@ private struct CoolantEntry: TimelineEntry {
     let containerIsAvailable: Bool
 
     var current: WidgetSnapshot? {
-        snapshot.flatMap { $0.isCurrent(at: date) ? $0 : nil }
+        guard var result = snapshot, result.isCurrent(at: date) else { return nil }
+        if result.outside?.fresh(at: date) != true { result.outside = nil }
+        return result
     }
 }
 
@@ -39,6 +41,9 @@ private struct CoolantProvider: TimelineProvider {
         let entry = CoolantEntry(date: now, snapshot: snapshot, containerIsAvailable: available)
         var entries = [entry]
         if let current = entry.current {
+            if let end = current.outside?.expires, end > now, end < current.expiration {
+                entries.append(CoolantEntry(date: end, snapshot: current, containerIsAvailable: available))
+            }
             entries.append(CoolantEntry(date: current.expiration, snapshot: nil, containerIsAvailable: available))
         }
         let nextRequest = now.addingTimeInterval(entry.current == nil ? 15 * 60 : 60)

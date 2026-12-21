@@ -35,6 +35,13 @@ struct GlanceWidgetInstrument: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(ink(badge))
                     .lineLimit(2).minimumScaleFactor(0.7)
+                if let outside = sample.outside {
+                    ViewThatFits(in: .vertical) {
+                        OutsideCaption(item: outside, compact: true).font(.caption2)
+                            .fixedSize(horizontal: false, vertical: true)
+                        EmptyView()
+                    }
+                }
                 SampleClock(label: "Снимок", date: sample.sampleDate)
                 if sample.source == .simulator { testBadge }
             } else {
@@ -149,10 +156,11 @@ struct GlancePreviewFixture: View {
 
     private var legacyPreview: some View {
         let palette = InstrumentPalette(scheme: scheme)
-        let sample = WidgetSnapshot(source: .simulator, temperature: 92, sampleDate: sampleDate, level: .normal)
+        let air = OutsideTemperature(celsius: -24, date: sampleDate - 600, source: .city, city: "Миасс")
+        let sample = WidgetSnapshot(source: .simulator, temperature: 92, sampleDate: sampleDate, level: .normal, outside: air)
         let evaluationDate = sampleDate.addingTimeInterval(mode == .stale ? 60 : 5)
         let displayed = mode != .noGroup && sample.isCurrent(at: evaluationDate) ? sample : nil
-        let state = CarGaugeAttributes.ContentState(coolant: sample.temperature, sampleDate: sampleDate, level: .normal)
+        let state = CarGaugeAttributes.ContentState(coolant: sample.temperature, sampleDate: sampleDate, level: .normal, outside: air)
 
         return ScrollView {
             VStack(alignment: .leading, spacing: 18) {

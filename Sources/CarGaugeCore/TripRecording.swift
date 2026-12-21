@@ -9,6 +9,7 @@ public struct TripFrame: Sendable {
     public let fuel: FuelRate?
     public let estimatedEngineStart: Date?
     public let connectedAt: Date?
+    public var outside: OutsideTemperature? = nil
 
     public init(timestamp: Date, monotonic: Double, readings: [DriveReading], rpm: Double?, speed: Double?,
                 fuel: FuelRate?, estimatedEngineStart: Date? = nil, connectedAt: Date? = nil) {

@@ -14,6 +14,7 @@ struct WidgetSnapshot: Codable {
     let sampleDate: Date
     let level: ThermalLevel
     var badge: CoolantBadge? = nil
+    var outside: OutsideTemperature? = nil
 
     var appearance: CoolantBadge? {
         CoolantBadge.resolve(badge, temperature: temperature, alert: level)

@@ -47,6 +47,13 @@ public actor TelemetryArchive {
                   value REAL,quality TEXT NOT NULL,bytes TEXT NOT NULL,
                   PRIMARY KEY(owner,signal,tick)) WITHOUT ROWID
                 """)
+            try db.execute("""
+                CREATE TABLE IF NOT EXISTS outside_sample(
+                    trip_id INTEGER NOT NULL REFERENCES trip(id) ON DELETE CASCADE,
+                    utc REAL NOT NULL, source TEXT NOT NULL CHECK(source IN ('obd','nearby','city')),
+                    city TEXT NOT NULL, degrees REAL NOT NULL, first_seen REAL NOT NULL,
+                    PRIMARY KEY(trip_id,utc,source,city)) WITHOUT ROWID
+                """)
             try db.execute("UPDATE trip SET finish = 'app_interrupted' WHERE finish IS NULL")
             try db.execute("""
                 INSERT INTO gap(trip_id, started_utc, reason)
@@ -76,6 +83,9 @@ public actor TelemetryArchive {
                 try db.transaction {
                     try Self.saveFrame(frame, id: active.id, elapsed: frame.monotonic - active.origin,
                                        delta: delta, interrupted: interrupted, engineOnly: !streamBreak, database: db)
+                    if frame.outside != active.previous.outside {
+                        try Self.saveOutside(frame, trip: active.id, db: db)
+                    }
                     if abs(frame.timestamp.timeIntervalSince(active.previous.timestamp) - elapsed) > 2 {
                         try db.run("INSERT INTO event(trip_id,utc,kind,payload) VALUES (?,?,?,?)",
                                    [.integer(active.id), .time(frame.timestamp), .text("wall_clock_change"), .text("UTC discontinuity")])
@@ -102,6 +112,7 @@ public actor TelemetryArchive {
                      .time(frame.estimatedEngineStart), .time(frame.connectedAt)])
                 let id = db.lastID
                 try Self.saveFrame(frame, id: id, elapsed: 0, delta: nil, interrupted: false, database: db)
+                try Self.saveOutside(frame, trip: id, db: db)
                 try db.run("UPDATE gap SET resumed_utc=? WHERE resumed_utc IS NULL AND trip_id != ?",
                            [.time(frame.timestamp), .integer(id)])
                 return id
@@ -424,6 +435,28 @@ public actor TelemetryArchive {
         try db.run("INSERT INTO fill(start_utc,end_utc,km,litres,base_litres,engine_seconds,fuel_seconds,paired_km) VALUES(?,?,?,?,?,?,?,?)",
                    [.time(start), .time(date), .real(officialKm), .real(litres), .real(coverage.base),
                     .real(coverage.engine), .real(coverage.fuel), .real(coverage.km)])
+    }
+
+    private static func saveOutside(_ frame: TripFrame, trip: Int64, db: DriveSQL) throws {
+        guard let item = frame.outside, item.fresh(at: frame.timestamp) else { return }
+        try db.run("""
+            INSERT INTO outside_sample(trip_id,utc,source,city,degrees,first_seen) VALUES (?,?,?,?,?,?)
+            ON CONFLICT(trip_id,utc,source,city) DO NOTHING
+            """, [.integer(trip), .time(item.date), .text(item.source.rawValue), .text(item.city ?? ""),
+                  .real(item.celsius), .time(frame.timestamp)])
+    }
+
+    public func outsideHistory(trip: Int64) throws -> [OutsideTemperature] {
+        var result: [OutsideTemperature] = []
+        try database().query("""
+            SELECT utc,source,city,degrees FROM outside_sample WHERE trip_id=? ORDER BY utc DESC
+            """, [.integer(trip)]) { row in
+            guard let time = DriveSQL.number(row, 0), let raw = DriveSQL.string(row, 1),
+                  let source = OutsideTemperature.Source(rawValue: raw), let v = DriveSQL.number(row, 3) else { return }
+            result.append(OutsideTemperature(celsius: v, date: Date(timeIntervalSince1970: time),
+                                             source: source, city: DriveSQL.string(row, 2)))
+        }
+        return result
     }
 
     private static func saveFrame(_ frame: TripFrame, id: Int64, elapsed: Double,

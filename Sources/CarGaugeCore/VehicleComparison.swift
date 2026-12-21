@@ -34,7 +34,9 @@ extension TelemetryArchive {
                   JOIN reading c ON c.frame_id=f.id AND c.signal=5 AND c.quality='received'
                   JOIN reading a ON a.frame_id=(SELECT af.id FROM frame af JOIN reading ar ON ar.frame_id=af.id
                       WHERE af.trip_id=t.id AND af.elapsed<=f.elapsed AND af.elapsed>=f.elapsed-45
-                      AND ar.signal=70 AND ar.quality='received' ORDER BY af.elapsed DESC LIMIT 1) AND a.signal=70
+                      AND ar.signal=70 AND ar.quality='received'
+                      AND EXISTS(SELECT 1 FROM outside_sample o WHERE o.trip_id=t.id AND o.utc=ar.utc
+                            AND o.source='obd' AND o.degrees=ar.value) ORDER BY af.elapsed DESC LIMIT 1) AND a.signal=70
                   JOIN reading l ON l.frame_id=(SELECT lf.id FROM frame lf JOIN reading lr ON lr.frame_id=lf.id
                       WHERE lf.trip_id=t.id AND lf.elapsed<=f.elapsed AND lf.elapsed>=f.elapsed-20
                       AND lr.signal=4 AND lr.quality='received' ORDER BY lf.elapsed DESC LIMIT 1) AND l.signal=4
@@ -82,6 +84,8 @@ extension TelemetryArchive {
             try db.query("""
                 SELECT MIN(f.calibration),MAX(f.calibration),AVG(r.value) FROM frame f
                 LEFT JOIN reading r ON r.frame_id=f.id AND r.signal=70 AND r.quality='received'
+                  AND EXISTS(SELECT 1 FROM outside_sample o WHERE o.trip_id=f.trip_id AND o.utc=r.utc
+                             AND o.source='obd' AND o.degrees=r.value)
                 WHERE f.trip_id=?
                 """, [.integer(trip.id)]) { row in
                 if let minimum = DriveSQL.number(row, 0), minimum == DriveSQL.number(row, 1) { calibration = minimum }

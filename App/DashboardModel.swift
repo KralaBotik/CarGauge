@@ -225,6 +225,12 @@ enum MeasurementPhase {
         if source == .vehicle { diagnosticReport = diagnosticStore.latest() }
         #if !CARGAUGE_BASIC
         presentation.showsDiagnostics = carPlayDiagnosticsEnabled
+        presentation.outside = drive.outside
+        drive.outside.preferencesChanged = { [weak self] in
+            guard let self, let coolant, coolant.isFresh(at: .now), phase == .streaming else { return }
+            presentation.publish(coolant: coolant, source: source, level: level, badge: badge)
+            presentation.publishActivityIfDue(force: true)
+        }
         #endif
         presentation.onEvent = { [weak self] event, publication, id, sampleDate in
             guard let self else { return }
@@ -256,6 +262,7 @@ enum MeasurementPhase {
         if background, backgroundSince == nil { backgroundSince = .now }
         if active { backgroundSince = nil }
         sceneIsActive = active
+        drive.outside.scene(active: active)
         presentation.isForeground = active
         ble.allowsUnfilteredScan = active
         if active { ble.allowsSelectionScanning = !automaticSession }
@@ -449,6 +456,7 @@ enum MeasurementPhase {
         pendingAdapterID = nil
         pendingAdapterName = nil
         standby = nil
+        drive.outside.confirm(false)
         adapterPreferences.clear()
         stop()
         resetHistory()
@@ -1028,6 +1036,7 @@ enum MeasurementPhase {
                 lastCapturedCoolant = nil
                 missingTemperatureReplies = 0
                 if recordsDrive {
+                    drive.outside.connect(source == .vehicle ? targetID : nil)
                     await drive.didConnect(owner: id, at: connectedAt)
                     guard !Task.isCancelled, id == runID else { return }
                 }
@@ -1485,6 +1494,9 @@ extension DashboardModel {
     static func preview(at now: Date, finalTemperature: Int = 92, custom: CoolantBadge? = nil) -> DashboardModel {
         let model = DashboardModel()
         model.previewUsesSamples = true
+        if ProcessInfo.processInfo.arguments.contains("--outside-fixture") {
+            model.drive.outside.preview = OutsideTemperature(celsius: -24, date: now - 600, source: .city, city: "Миасс")
+        }
         if let custom {
             model.scale = CoolantScale.standard.editing(3, with: .init(40, custom)) ?? .standard
         }

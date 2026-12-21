@@ -36,10 +36,12 @@ struct GlanceActivityInstrument: View {
         let badge = state.visibleBadge(at: date, systemIsStale: isStale)
         let tone = badge?.tint.color(isIsland ? .dark : scheme) ?? palette.reading
         let simulated = source == .simulator
+        let air = state.visibleOutside(at: date, systemIsStale: isStale)
         if isSmall {
             GeometryReader { area in
                 let diagnostic = state.diagnostics != nil
-                let room = max(0, area.size.height - (diagnostic ? 28 : 0))
+                let withAir = air != nil && !diagnostic && area.size.height >= 62 && area.size.width >= 148
+                let room = max(0, area.size.height - (diagnostic ? 28 : withAir ? 16 : 0))
                 let size = min(area.size.width < 185 ? 36 : 43, max(17, room * 0.61))
                 VStack(spacing: 1) {
                     HStack(spacing: 5) {
@@ -53,6 +55,11 @@ struct GlanceActivityInstrument: View {
                     caption(badge, compact: true)
                         .font(.system(size: diagnostic ? 11 : 15, weight: .semibold))
                         .lineLimit(1).minimumScaleFactor(0.57)
+                    if withAir, let air {
+                        OutsideCaption(item: air, compact: true)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(palette.reading.opacity(0.9))
+                    }
                     if let diagnostics = state.diagnostics {
                         diagnosticRow(diagnostics, isFresh: value != nil)
                     }
@@ -73,6 +80,10 @@ struct GlanceActivityInstrument: View {
                             .font(.headline).lineLimit(2).minimumScaleFactor(0.64)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if let air, !isIsland, state.diagnostics == nil {
+                    OutsideCaption(item: air).font(.subheadline)
+                        .foregroundStyle(palette.reading.opacity(0.9))
                 }
                 if let diagnostics = state.diagnostics { diagnosticRow(diagnostics, isFresh: value != nil) }
             }
@@ -113,7 +124,10 @@ extension CarPlayActivityState {
     /// Ask for one redraw at expiry. The system controls actual rendering.
     func redrawDates(from now: Date) -> [Date] {
         guard let expiry = coolantExpiresAt, expiry > now else { return [now] }
-        return [now, expiry.addingTimeInterval(0.01)]
+        var dates = [now]
+        if let end = outside?.expires, end > now, end < expiry { dates.append(end) }
+        dates.append(expiry.addingTimeInterval(0.01))
+        return dates
     }
 }
 
@@ -222,11 +236,12 @@ struct CarPlayLayoutFixture: View {
                                  observedAt: time - 2, expiresAt: time + (scenario == .fuelExpired ? -1 : 7))
         let diagnostics: CarPlayActivityDiagnostics? = scenario == .diagnosis
             ? .init(publication: 42, ble: "Подключён", obd: "Есть ответ") : nil
+        let air = OutsideTemperature(celsius: -24, date: time - 600, source: .city, city: "Миасс")
         return .init(coolant: scenario.coolant, sampleDate: time - (scenario == .oldCoolant ? 40 : 2),
                      level: scenario.level, fuel: fuel,
                      temperaturePoints: [.init(ageSeconds: 2, value: 92, startsSegment: true)],
                      fuelPoints: [.init(ageSeconds: 2, value: 7.4, startsSegment: true)],
-                     diagnostics: diagnostics, badge: scenario == .custom ? .longFixture : nil)
+                     diagnostics: diagnostics, badge: scenario == .custom ? .longFixture : nil, outside: air)
     }
 }
 #endif

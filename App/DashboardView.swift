@@ -10,6 +10,7 @@ struct DashboardView: View {
     @AppStorage("dashboard.voltage") private var showVoltage = false
     @AppStorage("dashboard.chart") private var showChart = true
     @State private var showsReadings = false
+    @State private var outsideDetails = false
     var previewDate: Date? = nil
     let showHistory: () -> Void
     let showAdapter: () -> Void
@@ -35,6 +36,9 @@ struct DashboardView: View {
                         VStack(spacing: GaugeSpacing.medium) {
                             TemperatureInstrument(value: coolant, thresholds: model.thresholds,
                                                   alert: model.level, badge: model.badge)
+                            if coolant != nil {
+                                OutsideLine(monitor: model.drive.outside, now: now) { outsideDetails = true }
+                            }
                             if showRPM || showVoltage {
                                 GaugeRule()
                                 metrics(at: now)
@@ -59,6 +63,7 @@ struct DashboardView: View {
             }
         }
         .accessibilityIdentifier("instruments-screen")
+        .sheet(isPresented: $outsideDetails) { OutsideSettings(monitor: model.drive.outside) }
         .sheet(isPresented: $showsReadings) {
             NavigationStack {
                 GaugePage {
