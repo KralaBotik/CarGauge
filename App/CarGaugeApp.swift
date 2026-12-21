@@ -27,8 +27,11 @@ import UIKit
             if ProcessInfo.processInfo.arguments.contains("--extra-gauges-fixture") {
                 UserDefaults.standard.register(defaults: ["dashboard.rpm": true, "dashboard.voltage": true])
             }
-            let cold = ProcessInfo.processInfo.arguments.contains("--goal-fixture")
-            _model = StateObject(wrappedValue: DashboardModel.preview(at: date, finalTemperature: cold ? 40 : 92))
+            let temperature = ProcessInfo.processInfo.arguments
+                .first(where: { $0.hasPrefix("--coolant-fixture=") })
+                .flatMap { Int($0.dropFirst("--coolant-fixture=".count)) } ?? 92
+            _model = StateObject(wrappedValue: DashboardModel.preview(at: date, finalTemperature: temperature,
+                custom: ProcessInfo.processInfo.arguments.contains("--custom-band-fixture") ? .longFixture : nil))
             return
         }
         #endif

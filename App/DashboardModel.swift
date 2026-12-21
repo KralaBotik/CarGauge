@@ -9,14 +9,22 @@ enum MeasurementPhase {
 
 @MainActor final class DashboardModel: ObservableObject {
     static let shared = DashboardModel()
-    @Published private(set) var coolant: Reading?
+    @Published private(set) var coolant: Reading? {
+        didSet {
+            if coolant == nil {
+                display = CoolantDisplay()
+                badge = nil
+            }
+        }
+    }
     @Published private(set) var supplementary: TelemetrySnapshot?
     @Published private(set) var history: [WarmupHistory.Point] = []
     private(set) var tripStartedAt: Date?
     @Published private(set) var level: ThermalLevel = .normal
     @Published private(set) var phase: MeasurementPhase = .idle
-    @Published private(set) var guide = CoolantGuide()
-    private static let goalKey = "g4fc.warmupGoalC"
+    @Published private(set) var scale = CoolantScale.load()
+    @Published private(set) var badge: CoolantBadge?
+    private var display = CoolantDisplay()
     @Published private(set) var thresholds: ThermalThresholds
     @Published private(set) var status = "Ожидание запуска"
     @Published private(set) var isRunning = false
@@ -213,7 +221,6 @@ enum MeasurementPhase {
         let saved = UserDefaults.standard.data(forKey: Self.thresholdsKey)
             .flatMap { try? JSONDecoder().decode(ThermalThresholds.self, from: $0) }
         thresholds = saved ?? .standard
-        updateGuide()
         monitor.apply(thresholds)
         if source == .vehicle { diagnosticReport = diagnosticStore.latest() }
         #if !CARGAUGE_BASIC
@@ -354,15 +361,25 @@ enum MeasurementPhase {
         }
     }
 
-    func setWarmupGoal(_ value: Int) {
-        guard (0...thresholds.operating).contains(value) else { return }
-        UserDefaults.standard.set(value, forKey: Self.goalKey)
-        updateGuide()
+    func setScale(_ value: CoolantScale) throws {
+        try value.save()
+        scale = value
+        refreshDisplay()
     }
 
-    private func updateGuide() {
-        let saved = UserDefaults.standard.object(forKey: Self.goalKey) as? Int
-        guide = CoolantGuide(goal: saved ?? CoolantGuide.defaultGoal, thresholds: thresholds)
+    private func refreshDisplay() {
+        display = CoolantDisplay()
+        guard let coolant else { badge = nil; return }
+        #if DEBUG
+        if previewUsesSamples {
+            badge = display.update(coolant, at: coolant.timestamp, scale: scale, alert: level)
+            return
+        }
+        #endif
+        guard coolant.isFresh(at: .now) else { badge = nil; return }
+        badge = display.update(coolant, at: .now, scale: scale, alert: level)
+        presentation.publish(coolant: coolant, source: source, level: level, badge: badge)
+        presentation.publishActivityIfDue(force: true)
     }
 
     func setThreshold(_ limit: ThermalThresholds.Limit, to value: Int) {
@@ -374,10 +391,10 @@ enum MeasurementPhase {
 
     private func applyThresholds(_ values: ThermalThresholds) {
         thresholds = values
-        updateGuide()
         UserDefaults.standard.set(try? JSONEncoder().encode(values), forKey: Self.thresholdsKey)
         monitor.apply(values)
         level = monitor.update(coolant, at: Date())
+        refreshDisplay()
     }
 
     func selectDevice(_ id: UUID) {
@@ -825,7 +842,7 @@ enum MeasurementPhase {
                AutonomousStartProbePolicy.classify(coolant: coolant, rpm: supplementary?.rpm, at: .now) == .running,
                presentation.canRequestFromSystemControl {
                 do {
-                    try presentation.requestFromSystemControl(coolant: coolant, level: level, guide: guide)
+                    try presentation.requestFromSystemControl(coolant: coolant, level: level, badge: badge)
                 } catch {
                     failure = TelemetryPresentation.controlFailureReason(error)
                     throw error
@@ -873,7 +890,7 @@ enum MeasurementPhase {
         do {
             try presentation.startActivity(source: source) { [weak self] in
                 guard let self, self.runID == id, let coolant = self.coolant else { return nil }
-                return (coolant, self.level, self.guide)
+                return (coolant, self.level, self.badge)
             } onDeferredResult: { [weak self] error in
                 guard let self, self.runID == id else { return }
                 self.refreshActivityState()
@@ -1105,7 +1122,7 @@ enum MeasurementPhase {
                     if recordsDrive, unverifiedControlOwner != id {
                         drive.observeCoolant(owner: id, reading: client.latestDriveReadings[.coolant], thresholds: thresholds)
                     }
-                    presentation.publish(coolant: reading, source: source, level: level, guide: guide)
+                    presentation.publish(coolant: reading, source: source, level: level, badge: badge)
                     startAutomaticActivityIfPossible()
                     logTelemetry(reading, level: level)
                     presentation.publishActivityIfDue()
@@ -1441,7 +1458,14 @@ enum MeasurementPhase {
         warmup.append(reading, maximumGap: 8)
         history = warmup.points
         let oldLevel = monitor.level
-        level = monitor.update(reading, at: Date())
+        let now: Date
+        #if DEBUG
+        now = previewUsesSamples ? reading.timestamp : Date()
+        #else
+        now = Date()
+        #endif
+        level = monitor.update(reading, at: now)
+        badge = display.update(reading, at: now, scale: scale, alert: level)
         if source == .vehicle, allowsNotifications, level != .normal,
            (oldLevel == .normal || (oldLevel == .warning && level == .critical)) {
             let content = UNMutableNotificationContent()
@@ -1458,9 +1482,12 @@ enum MeasurementPhase {
 
 #if DEBUG
 extension DashboardModel {
-    static func preview(at now: Date, finalTemperature: Int = 92) -> DashboardModel {
+    static func preview(at now: Date, finalTemperature: Int = 92, custom: CoolantBadge? = nil) -> DashboardModel {
         let model = DashboardModel()
         model.previewUsesSamples = true
+        if let custom {
+            model.scale = CoolantScale.standard.editing(3, with: .init(40, custom)) ?? .standard
+        }
         model.hasConfiguredAdapter = true
         model.thresholds = .standard
         model.monitor.apply(.standard)

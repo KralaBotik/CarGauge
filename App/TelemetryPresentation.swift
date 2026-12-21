@@ -23,8 +23,8 @@ import WidgetKit
     enum Event { case started, submitting, updateReturned, stale, ended, observedEnd, dismissed }
     var measurementSession = UUID()
     var onEvent: ((Event, UInt64, UUID, Date?) -> Void)?
-    // Take the guide and alert together, on the same real sample.
-    private var guide = CoolantGuide()
+    // Take the badge and alert together, on the same real sample.
+    private var badge: CoolantBadge?
     var showsDiagnostics = false {
         didSet { if oldValue != showsDiagnostics { publishActivityIfDue(force: true) } }
     }
@@ -80,7 +80,7 @@ import WidgetKit
     }
 
     func startActivity(source: DataSource,
-                       latestSample: @escaping @MainActor () -> (Reading, ThermalLevel, CoolantGuide)?,
+                       latestSample: @escaping @MainActor () -> (Reading, ThermalLevel, CoolantBadge?)?,
                        onDeferredResult: @escaping @MainActor (Error?) -> Void) throws {
         guard isForeground else { throw PresentationError.needsForeground }
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { throw PresentationError.activitiesDisabled }
@@ -89,10 +89,10 @@ import WidgetKit
         let session = generation
         if lifecycle == nil {
             defer { startGate.release() }
-            guard let (coolant, level, guide) = latestSample(), coolant.isFresh(at: Date()) else {
+            guard let (coolant, level, badge) = latestSample(), coolant.isFresh(at: Date()) else {
                 throw PresentationError.noFreshData
             }
-            try request(source: source, coolant: coolant, level: level, guide: guide)
+            try request(source: source, coolant: coolant, level: level, badge: badge)
         } else {
             // Wait for the previous Activity to finish before requesting another one.
             deferredStartCompletion = onDeferredResult
@@ -103,10 +103,10 @@ import WidgetKit
                 do {
                     guard self.isForeground else { throw PresentationError.needsForeground }
                     guard ActivityAuthorizationInfo().areActivitiesEnabled else { throw PresentationError.activitiesDisabled }
-                    guard let (coolant, level, guide) = latestSample(), coolant.isFresh(at: Date()) else {
+                    guard let (coolant, level, badge) = latestSample(), coolant.isFresh(at: Date()) else {
                         throw PresentationError.noFreshData
                     }
-                    try self.request(source: source, coolant: coolant, level: level, guide: guide)
+                    try self.request(source: source, coolant: coolant, level: level, badge: badge)
                     completion(nil)
                 } catch { completion(error) }
             }
@@ -121,14 +121,14 @@ import WidgetKit
         return .unknown
     }
 
-    func requestFromSystemControl(coolant: Reading, level: ThermalLevel, guide: CoolantGuide) throws {
+    func requestFromSystemControl(coolant: Reading, level: ThermalLevel, badge: CoolantBadge?) throws {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { throw PresentationError.activitiesDisabled }
         guard coolant.isFresh(at: .now) else { throw PresentationError.noFreshData }
         guard canRequestFromSystemControl, startGate.reserve(hasActiveHandle: hasActiveHandle) else {
             throw PresentationError.interrupted
         }
         defer { startGate.release() }
-        try request(source: .vehicle, coolant: coolant, level: level, guide: guide)
+        try request(source: .vehicle, coolant: coolant, level: level, badge: badge)
     }
 
     func endActivity() {
@@ -153,16 +153,16 @@ import WidgetKit
         }
     }
 
-    func publish(coolant: Reading, source: DataSource, level: ThermalLevel, guide: CoolantGuide) {
+    func publish(coolant: Reading, source: DataSource, level: ThermalLevel, badge: CoolantBadge?) {
         guard coolant.isFresh(at: Date()) else {
             markActivityStale()
             return
         }
         linkIsInterrupted = false
         lastLevel = level
-        self.guide = guide
+        let changed = lastPublishedLevel != level || lastPublishedSource != source || self.badge != badge
+        self.badge = badge
         buffer.recordTemperature(coolant, level: level)
-        let changed = lastPublishedLevel != level || lastPublishedSource != source
         lastPublishedLevel = level
         lastPublishedSource = source
         if let expires = activity?.content.staleDate, expires.timeIntervalSinceNow <= 5 {
@@ -172,7 +172,7 @@ import WidgetKit
         if changed || (lastWidgetAttempt.map { coolant.timestamp.timeIntervalSince($0) >= 30 } ?? true) {
             lastWidgetAttempt = coolant.timestamp
             let snapshot = WidgetSnapshot(source: source, temperature: Int(coolant.value),
-                                          sampleDate: coolant.timestamp, level: level)
+                                          sampleDate: coolant.timestamp, level: level, badge: badge)
             if WidgetSnapshotStore.write(snapshot),
                changed || (lastWidgetReload.map { coolant.timestamp.timeIntervalSince($0) >= 60 } ?? true) {
                 lastWidgetReload = coolant.timestamp
@@ -233,10 +233,10 @@ import WidgetKit
         clock.resetSpacing()
     }
 
-    private func request(source: DataSource, coolant: Reading, level: ThermalLevel, guide: CoolantGuide) throws {
+    private func request(source: DataSource, coolant: Reading, level: ThermalLevel, badge: CoolantBadge?) throws {
         linkIsInterrupted = false
         lastLevel = level
-        self.guide = guide
+        self.badge = badge
         buffer.recordTemperature(coolant, level: level)
         let publication = publications.next
         let initial = content(at: .now, publication: publication)
@@ -303,7 +303,7 @@ import WidgetKit
         let diagnostics = showsDiagnostics
             ? CarPlayActivityDiagnostics(publication: publication, ble: bleStatus, obd: obdStatus)
             : nil
-        let state = buffer.state(at: now, diagnostics: diagnostics, temperatureOnly: true, guide: guide)
+        let state = buffer.state(at: now, diagnostics: diagnostics, temperatureOnly: true, badge: badge)
         let staleDate = state.coolant == nil ? now : state.coolantExpiresAt
         return ActivityContent(state: state, staleDate: staleDate, relevanceScore: 0)
     }

@@ -13,6 +13,11 @@ struct WidgetSnapshot: Codable {
     let temperature: Int
     let sampleDate: Date
     let level: ThermalLevel
+    var badge: CoolantBadge? = nil
+
+    var appearance: CoolantBadge? {
+        CoolantBadge.resolve(badge, temperature: temperature, alert: level)
+    }
 
     // The widget is a dated snapshot. Its reloads are scheduled by WidgetKit.
     var expiration: Date { sampleDate.addingTimeInterval(60) }

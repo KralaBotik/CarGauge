@@ -9,93 +9,87 @@ struct TemperatureInstrument: View {
     let value: Double?
     let thresholds: ThermalThresholds
     let alert: ThermalLevel
-    let guide: CoolantGuide
+    let badge: CoolantBadge?
     var compact = false
+    @Environment(\.colorScheme) private var scheme
+
+    private var visible: CoolantBadge? {
+        CoolantBadge.resolve(badge, temperature: value.flatMap { Int(exactly: $0) }, alert: alert)
+    }
+
+    private var ink: Color { visible?.tint.color(scheme) ?? palette.muted }
 
     var body: some View {
-        Group {
-            if compact {
-                let content = statusContent
-                let number = value.map { "\(Int($0)) °C" } ?? "—"
-                VStack(alignment: .leading, spacing: GaugeSpacing.xsmall) {
-                    Text("Температура ОЖ  \(number)").font(.headline.monospacedDigit())
-                    GaugeStatus(title: content.title, symbol: content.symbol, tone: content.tone)
+        if compact {
+            VStack(alignment: .leading, spacing: GaugeSpacing.xsmall) {
+                if let value, let visible {
+                    HStack {
+                        CoolantNumber(temperature: Int(value), size: 26, emoji: visible.emoji)
+                        Text("Температура ОЖ").font(.subheadline)
+                    }
+                    .foregroundStyle(ink)
+                } else {
+                    Text("Температура ОЖ  —").font(.headline)
                 }
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("readings-coolant")
-            } else if typeSize >= .xxLarge {
-                VStack(alignment: .leading, spacing: GaugeSpacing.small) { readout }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.vertical, GaugeSpacing.small)
-            } else {
+                caption
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("readings-coolant")
+        } else if typeSize >= .xxLarge {
+            VStack(alignment: .leading, spacing: GaugeSpacing.small) {
+                readout
+                caption
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, GaugeSpacing.small)
+        } else {
+            VStack(spacing: 0) {
                 ZStack(alignment: .bottom) {
-                    ThermalDial(value: value, thresholds: thresholds, state: state)
-                        .frame(height: 230)
+                    ThermalDial(value: value, thresholds: thresholds, marker: ink)
+                        .frame(height: 222)
                         .accessibilityHidden(true)
                     VStack(spacing: 0) { readout }
-                        .padding(.horizontal, 26)
-                        .padding(.bottom, 12)
-                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 236)
+                        .padding(.horizontal, 44)
+                        .padding(.bottom, 7)
                 }
+                caption.padding(.horizontal, 10)
             }
+            .multilineTextAlignment(.center)
         }
+    }
+
+    private var caption: some View {
+        let title = visible?.title ?? "Нет свежих данных"
+        let identifier = visible == nil || alert == .normal ? "temperature-state"
+            : alert == .critical ? "overheat-critical" : "overheat-warning"
+        return Text(verbatim: title)
+            .font(.headline).foregroundStyle(ink)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier(identifier)
     }
 
     @ViewBuilder private var readout: some View {
         Text(typeSize.isAccessibilitySize ? "Температура ОЖ" : "Охлаждающая жидкость")
-            .font(.subheadline.weight(.medium))
-            .foregroundStyle(palette.muted)
+            .font(.subheadline.weight(.medium)).foregroundStyle(palette.muted)
             .accessibilityLabel("Температура охлаждающей жидкости")
             .accessibilityAddTraits(.isHeader)
-        digits
-        let presentation = statusContent
-        GaugeStatus(title: presentation.title, symbol: presentation.symbol, tone: presentation.tone)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(presentation.title))
-            .accessibilityIdentifier(presentation.id)
-    }
-
-    private var state: EngineTemperatureState? {
-        value.map { thresholds.state(at: $0, alert: alert) }
-    }
-
-    private var digits: some View {
-        let number = value.map { String(Int($0)) } ?? "—"
-        let digit = Text(number)
-            .font(.system(size: typeSize >= .xxLarge ? digitalDigitSize : digitSize, weight: .semibold))
-            .monospacedDigit()
-            .tracking(-3)
-        let unit = Text("°C").font(.title2.weight(.medium)).foregroundColor(palette.muted)
-        let readout: LocalizedStringKey = value == nil ? "\(digit)" : "\(digit) \(unit)"
-        let tone = switch state {
-        case .critical: palette.critical
-        case .warning: palette.warning
-        case nil: palette.muted
-        default: palette.text
-        }
-        return Text(readout)
-            .foregroundStyle(tone)
-            .lineLimit(1)
-            .minimumScaleFactor(0.45)
-            .accessibilityLabel(value == nil ? "Нет свежих данных" : "\(number) градусов Цельсия")
-            .accessibilityIdentifier("coolant-value")
-    }
-
-    private var statusContent: (title: String, symbol: String, tone: Color, id: String) {
-        switch state {
-        case .warmingUp where guide.stage(for: value.map { Int($0) }, alert: alert) == .reached:
-            ("Цель достигнута", "checkmark", palette.accent, "temperature-state")
-        case .warmingUp: ("Прогрев до \(guide.goal) °C", "thermometer.low", palette.warming, "temperature-state")
-        case .operating: ("Рабочая температура", "checkmark.circle", palette.operating, "temperature-state")
-        case .warning: ("Высокая температура", "exclamationmark.triangle", palette.warning, "overheat-warning")
-        case .critical: ("Перегрев", "exclamationmark.triangle.fill", palette.critical, "overheat-critical")
-        case nil where alert == .critical:
-            ("Ранее был перегрев", "exclamationmark.triangle.fill", palette.critical, "stale-temperature-alert")
-        case nil where alert == .warning:
-            ("Ранее была высокая температура", "exclamationmark.triangle", palette.warning, "stale-temperature-alert")
-        case nil:
-            ("Нет свежих данных", "circle.dotted", palette.muted, "temperature-state")
+        let size = typeSize >= .xxLarge ? digitalDigitSize : min(digitSize, 88)
+        let number = value.flatMap { Int(exactly: $0) }.map { String($0) } ?? "—"
+        let digit = Text(verbatim: number.replacingOccurrences(of: "-", with: "−"))
+            .font(.system(size: size, weight: .semibold)).monospacedDigit().tracking(-3)
+        let unit = Text("°C").font(.title2.weight(.medium))
+        HStack(spacing: 10) {
+            if let visible {
+                Text(verbatim: visible.emoji).font(.system(size: min(45, size * 0.53)))
+                    .fixedSize().accessibilityHidden(true)
+            }
+            let reading: LocalizedStringKey = visible == nil ? "\(digit)" : "\(digit) \(unit)"
+            Text(reading)
+                .foregroundStyle(ink)
+                .lineLimit(1).minimumScaleFactor(0.44)
+                .accessibilityLabel(Text(verbatim: visible == nil ? "Нет свежих данных" : "\(number) градусов Цельсия"))
+                .accessibilityIdentifier("coolant-value")
         }
     }
 }
@@ -105,7 +99,7 @@ private struct ThermalDial: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let value: Double?
     let thresholds: ThermalThresholds
-    let state: EngineTemperatureState?
+    let marker: Color
 
     private let lower = -40.0
     private var upper: Double { Double(max(130, thresholds.critical + 12)) }
@@ -144,9 +138,9 @@ private struct ThermalDial: View {
             }
         }
         .overlay {
-            if let value, let state {
+            if let value {
                 let position = fraction(value)
-                palette.tone(for: state)
+                marker
                     .mask {
                         DialMarker(position: position)
                             .animation(reduceMotion ? nil : .easeOut(duration: 0.26), value: position)

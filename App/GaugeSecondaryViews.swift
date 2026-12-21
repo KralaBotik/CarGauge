@@ -13,7 +13,7 @@ struct GaugeHistoryView: View {
                 if model.source == .simulator { SourceIndicator(source: model.source) }
                 #endif
                 WarmupChart(points: model.history, thresholds: model.thresholds, compact: false,
-                            alert: model.level, tripStartedAt: model.tripStartedAt)
+                            latestBadge: model.badge, tripStartedAt: model.tripStartedAt)
                 DisclosureGroup("Сводка замеров") {
                     LabeledContent("В начале", value: "\(Int(first.reading.value)) °C")
                     LabeledContent("Последний замер", value: "\(Int(last.reading.value)) °C")
@@ -116,20 +116,21 @@ struct GaugeSettingsView: View {
     let showDiagnostics: () -> Void
     @State private var confirmsReset = false
     @State private var showsCarPlayLog = false
+    @State private var showsScale = false
 
     var body: some View {
         GaugePage(spacing: GaugeSpacing.section) {
             GaugeSection(title: "Главный экран") {
-                Stepper(value: Binding(get: { model.guide.goal }, set: { model.setWarmupGoal($0) }),
-                        in: 0...model.thresholds.operating) {
-                    LabeledContent("Моя цель прогрева", value: "\(model.guide.goal) °C")
-                        .monospacedDigit()
+                Button { showsScale = true } label: {
+                    HStack {
+                        Text("Температурные состояния")
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                    }
+                    .contentShape(Rectangle()).frame(minHeight: 44)
                 }
-                .accessibilityLabel("Моя цель прогрева")
-                .accessibilityValue(Text(verbatim: "\(model.guide.goal) °C"))
-                .accessibilityIdentifier("warmup-goal")
-                Text("Личный ориентир. Не определяет готовность к поездке и не меняет предупреждения.")
-                    .font(.footnote).foregroundStyle(palette.muted)
+                .accessibilityIdentifier("temperature-settings")
+                .sheet(isPresented: $showsScale) { CoolantScaleSettings(model: model) }
                 DashboardOptions(drive: model.drive)
             }
             GaugeSection(title: "Автомобиль") {

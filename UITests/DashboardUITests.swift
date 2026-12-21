@@ -44,35 +44,83 @@ final class DashboardUITests: XCTestCase {
         snapshot(app, named: "03-Connecting")
     }
 
-    @MainActor func testDailyDashboardPersonalGoalAndReadings() {
-        let app = launch(options: ["--connected-dashboard-fixture", "--goal-fixture"])
+    @MainActor func testDailyDashboardStatesAndReadings() {
+        let app = launch(options: ["--connected-dashboard-fixture", "--coolant-fixture=40"])
         XCTAssertTrue(app.staticTexts["coolant-value"].waitForLabel(matching: "40 градусов Цельсия", timeout: responseTimeout))
         XCTAssertTrue(app.descendants(matching: .any)["temperature-state"].firstMatch.waitForLabel(
-            matching: "Цель достигнута", timeout: responseTimeout))
+            matching: "Потихоньку", timeout: responseTimeout))
         XCTAssertFalse(app.staticTexts["rpm-value"].exists)
         XCTAssertFalse(app.staticTexts["voltage-value"].exists)
         XCTAssertFalse(app.staticTexts["Телеметрия"].exists)
         let all = app.buttons["all-readings"]
         XCTAssertTrue(all.isHittable)
-        snapshot(app, named: "64-Daily-Goal")
+        snapshot(app, named: "64-Daily-State")
         all.tap()
         XCTAssertTrue(app.staticTexts["rpm-value"].waitForLabel(matching: "850 оборотов в минуту", timeout: responseTimeout))
         XCTAssertTrue(app.descendants(matching: .any)["readings-coolant"].firstMatch.exists)
         snapshot(app, named: "65-Other-Readings")
         app.buttons["Готово"].tap()
         app.buttons["settings-nav"].tap()
-        let goal = app.steppers["warmup-goal"]
-        XCTAssertTrue(goal.waitForTemperature(40, timeout: responseTimeout))
+        let settings = app.buttons["temperature-settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: responseTimeout))
         snapshot(app, named: "66-Daily-Settings")
-        goal.buttons.element(boundBy: 1).tap()
-        XCTAssertTrue(goal.waitForTemperature(41, timeout: responseTimeout))
+        settings.tap()
+        let band = app.buttons["band-3"]
+        XCTAssertTrue(band.waitForExistence(timeout: responseTimeout))
+        snapshot(app, named: "77-Temperature-Scale")
+        band.tap()
+        let stepper = app.steppers["band-boundary"]
+        XCTAssertTrue(stepper.waitForExistence(timeout: responseTimeout))
+        snapshot(app, named: "78-Temperature-Editor")
+        stepper.buttons.element(boundBy: 1).tap()
+        app.buttons["save-band"].tap()
+        XCTAssertTrue(band.waitForLabel(matching: ".*41.*", timeout: responseTimeout))
+        app.buttons["close-scale"].tap()
         app.buttons["instruments-nav"].tap()
-        XCTAssertTrue(app.descendants(matching: .any)["temperature-state"].firstMatch.waitForLabel(
-            matching: ".*Прогрев до 41.*", timeout: responseTimeout))
+        let state = app.descendants(matching: .any)["temperature-state"].firstMatch
+        XCTAssertTrue(state.waitForLabel(matching: "Прогреваемся", timeout: responseTimeout))
         snapshot(app, named: "67-Daily-Warming")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(state.waitForLabel(matching: "Прогреваемся", timeout: responseTimeout))
         app.buttons["settings-nav"].tap()
-        goal.buttons.element(boundBy: 0).tap()
-        XCTAssertTrue(goal.waitForTemperature(40, timeout: responseTimeout))
+        settings.tap()
+        band.tap()
+        stepper.buttons.element(boundBy: 0).tap()
+        app.buttons["save-band"].tap()
+        XCTAssertTrue(band.waitForLabel(matching: ".*40.*", timeout: responseTimeout))
+        app.buttons["close-scale"].tap()
+        app.buttons["instruments-nav"].tap()
+        XCTAssertTrue(state.waitForLabel(matching: "Потихоньку", timeout: responseTimeout))
+    }
+
+    @MainActor func testAllTemperatureStates() {
+        let cases = [
+            (-18, "Замёрзла", "80-Phone-Frost"),
+            (8, "Холодная", "81-Phone-Cold"),
+            (32, "Прогреваемся", "82-Phone-Warm"),
+            (47, "Потихоньку", "83-Phone-Cruise"),
+            (68, "До 3000 об/мин", "84-Phone-Gentle"),
+            (89, "Рабочая температура", "85-Phone-Normal"),
+            (108, "Высокая температура", "86-Phone-High"),
+            (117, "Перегрев", "87-Phone-Hot"),
+            (47, "Прогреваемся после долгой зимней стоянки у дома", "88-Phone-Long"),
+            (47, "Прогреваемся после долгой зимней стоянки у дома", "89-Phone-Long-Light")
+        ]
+        for (degree, caption, name) in cases {
+            var flags = ["--connected-dashboard-fixture", "--coolant-fixture=\(degree)"]
+            if name.contains("Long") { flags.append("--custom-band-fixture") }
+            let app = launch(appearance: name.hasSuffix("-Light") ? "light" : "dark", options: flags)
+            let identifier = degree >= 115 ? "overheat-critical" : degree >= 105 ? "overheat-warning" : "temperature-state"
+            let text = app.descendants(matching: .any)[identifier].firstMatch
+            XCTAssertTrue(text.waitForLabel(matching: caption, timeout: responseTimeout))
+            XCTAssertTrue(app.staticTexts["coolant-value"].waitForLabel(
+                matching: "\(degree) градусов Цельсия", timeout: responseTimeout))
+            XCTAssertTrue(text.isHittable)
+            XCTAssertLessThan(text.frame.maxY, app.buttons["settings-nav"].frame.minY)
+            snapshot(app, named: name)
+            app.terminate()
+        }
     }
 
     @MainActor func testDailyTripLongRecordingWithGaps() {
@@ -466,7 +514,7 @@ final class DashboardUITests: XCTestCase {
     @MainActor func testReleaseIgnoresTestLaunchFlags() {
         let app = XCUIApplication()
         app.launchArguments = ["--telemetry-history-fixture", "--diagnostic-survey-fixture", "--simulation-scenario", "overheat", "--adapter-list-fixture", "--adapter-waiting-fixture",
-                               "--glance-preview-fixture", "--carplay-layout-fixture", "--connected-dashboard-fixture", "--daily-trip-fixture", "--goal-fixture", "--extra-gauges-fixture"]
+                               "--glance-preview-fixture", "--carplay-layout-fixture", "--connected-dashboard-fixture", "--daily-trip-fixture", "--coolant-fixture=40", "--custom-band-fixture", "--extra-gauges-fixture"]
         app.launch()
         XCTAssertTrue(app.buttons["find-adapter"].waitForExistence(timeout: responseTimeout))
         XCTAssertFalse(app.staticTexts["coolant-value"].exists)
@@ -478,7 +526,7 @@ final class DashboardUITests: XCTestCase {
     @MainActor func testReleaseUpgradeRetainsPreferences() {
         let app = XCUIApplication()
         app.launchArguments = ["--telemetry-history-fixture", "--diagnostic-survey-fixture", "--simulation-scenario", "overheat", "--adapter-list-fixture", "--adapter-waiting-fixture",
-                               "--glance-preview-fixture", "--carplay-layout-fixture", "--connected-dashboard-fixture", "--daily-trip-fixture", "--goal-fixture", "--extra-gauges-fixture"]
+                               "--glance-preview-fixture", "--carplay-layout-fixture", "--connected-dashboard-fixture", "--daily-trip-fixture", "--coolant-fixture=40", "--custom-band-fixture", "--extra-gauges-fixture"]
         app.launch()
         XCTAssertTrue(app.buttons["retry-connection"].waitForExistence(timeout: responseTimeout))
         XCTAssertFalse(app.staticTexts["coolant-value"].exists)
@@ -487,7 +535,7 @@ final class DashboardUITests: XCTestCase {
         XCTAssertTrue(adapter.waitForExistence(timeout: responseTimeout))
         XCTAssertEqual(adapter.value as? String, "Vgate iCar Pro BLE (CI)")
         let automatic = app.switches["auto-connect"]
-        XCTAssertTrue(app.steppers["warmup-goal"].waitForTemperature(40, timeout: responseTimeout))
+        XCTAssertTrue(app.buttons["temperature-settings"].waitForExistence(timeout: responseTimeout))
         XCTAssertTrue(automatic.waitForExistence(timeout: responseTimeout))
         XCTAssertEqual(automatic.value as? String, "0")
         let stepper = app.steppers["warning-threshold"]

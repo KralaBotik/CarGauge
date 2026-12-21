@@ -89,9 +89,11 @@ private struct CoolantLiveActivity: Widget {
                     Text("Тест").font(.caption2).accessibilityLabel("Тестовые данные")
                 } else {
                     TimelineView(.explicit(context.state.redrawDates(from: .now))) { clock in
-                        let temperature = context.state.temperature(at: clock.date, systemIsStale: context.isStale)
-                        Image(systemName: temperature == nil ? "clock" : context.state.level.glanceSymbol)
-                            .accessibilityLabel(temperature == nil ? "Нет свежих данных" : context.state.level.glanceTitle ?? "Температура ОЖ")
+                        if let badge = context.state.visibleBadge(at: clock.date, systemIsStale: context.isStale) {
+                            Text(verbatim: badge.emoji).accessibilityLabel(Text(verbatim: badge.title))
+                        } else {
+                            Image(systemName: "clock").accessibilityLabel("Нет свежих данных")
+                        }
                     }
                 }
             } compactTrailing: {
@@ -113,11 +115,11 @@ private struct CoolantLiveActivity: Widget {
 
     private func compactTemperature(_ context: ActivityViewContext<CarGaugeAttributes>, at date: Date) -> some View {
         let temperature = context.state.temperature(at: date, systemIsStale: context.isStale)
-        let palette = InstrumentPalette(scheme: .dark)
-        let label = temperature.map { "\($0) °C, \(context.state.level.glanceTitle ?? "Температура ОЖ")" }
+        let badge = context.state.visibleBadge(at: date, systemIsStale: context.isStale)
+        let label = temperature.map { "\($0) °C, \(badge?.title ?? "Температура ОЖ")" }
         return Text(temperature.map { "\($0)°" } ?? "—")
-            .monospacedDigit()
-            .foregroundStyle(temperature == nil ? palette.reading : palette.tone(for: context.state.level))
+            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.55)
+            .foregroundStyle(badge?.tint.color(.dark) ?? Color.white)
             .accessibilityLabel(label ?? "Нет свежих данных")
     }
 }

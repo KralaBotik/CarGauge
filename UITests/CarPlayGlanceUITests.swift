@@ -6,38 +6,49 @@ final class CarPlayGlanceUITests: XCTestCase {
     @MainActor func testCarPlayTemperatureAndStatusAcrossSizes() {
         let app = launch("dark")
         let cards = surfaces(in: app)
-        assertReadout(cards, temperature: 92, status: "Рабочая")
+        assertReadout(cards, temperature: 92, status: "Рабочая температура")
         capture(app, "50-CarPlay-Temperature")
         tap("carplay-state-warming", in: app)
-        assertReadout(cards, temperature: 43, status: "Цель достигнута")
+        assertReadout(cards, temperature: 43, status: "Потихоньку")
         capture(app, "51-CarPlay-Warming")
         tap("carplay-state-warning", in: app)
-        assertReadout(cards, temperature: 107, status: "Повышена")
+        assertReadout(cards, temperature: 107, status: "Высокая температура")
         capture(app, "52-CarPlay-Warning")
         tap("carplay-state-hot", in: app)
         assertReadout(cards, temperature: 117, status: "Перегрев")
         capture(app, "53-CarPlay-Overheat")
         tap("carplay-state-idle", in: app)
-        assertReadout(cards, temperature: 92, status: "Рабочая")
+        assertReadout(cards, temperature: 92, status: "Рабочая температура")
         capture(app, "54-CarPlay-Idle")
         tap("carplay-state-missing", in: app)
-        assertReadout(cards, temperature: 92, status: "Рабочая")
+        assertReadout(cards, temperature: 92, status: "Рабочая температура")
         capture(app, "55-CarPlay-No-Fuel")
         tap("carplay-state-stale", in: app)
         assertUnavailable(cards)
         capture(app, "56-CarPlay-Lost-Link")
         tap("carplay-state-diagnosis", in: app)
-        assertReadout(cards, temperature: 92, status: "Рабочая", diagnostics: true)
+        assertReadout(cards, temperature: 92, status: "Рабочая температура", diagnostics: true)
         capture(app, "57-CarPlay-Diagnostics")
+        for (id, degrees, status, image) in [
+            ("frost", -18, "Замёрзла", "72-CarPlay-Frost"),
+            ("cold", 8, "Холодная", "73-CarPlay-Cold"),
+            ("warm", 32, "Прогреваемся", "74-CarPlay-Warm"),
+            ("gentle", 68, "До 3000 об/мин", "75-CarPlay-Gentle"),
+            ("custom", 47, "Прогреваемся после долгой зимней стоянки у дома", "76-CarPlay-Custom")
+        ] {
+            tap("carplay-state-\(id)", in: app)
+            assertReadout(cards, temperature: degrees, status: status)
+            capture(app, image)
+        }
     }
 
     @MainActor func testCarPlayCardLightThemeKeepsTemperatureWhenOnlyFuelExpires() {
         let app = launch("light")
         let cards = surfaces(in: app)
-        assertReadout(cards, temperature: 92, status: "Рабочая")
+        assertReadout(cards, temperature: 92, status: "Рабочая температура")
         capture(app, "58-CarPlay-Light")
         tap("carplay-state-fuelExpired", in: app)
-        assertReadout(cards, temperature: 92, status: "Рабочая")
+        assertReadout(cards, temperature: 92, status: "Рабочая температура")
         capture(app, "59-CarPlay-Fuel-Expired")
         tap("carplay-state-noCoolant", in: app)
         assertUnavailable(cards)
@@ -45,6 +56,9 @@ final class CarPlayGlanceUITests: XCTestCase {
         tap("carplay-state-oldCoolant", in: app)
         assertUnavailable(cards)
         capture(app, "62-CarPlay-Expired-Coolant")
+        tap("carplay-state-custom", in: app)
+        assertReadout(cards, temperature: 47, status: "Прогреваемся после долгой зимней стоянки у дома")
+        capture(app, "79-CarPlay-Custom-Light")
     }
 
     @MainActor private func surfaces(in app: XCUIApplication) -> [XCUIElement] {

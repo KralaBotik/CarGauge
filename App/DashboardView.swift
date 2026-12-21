@@ -34,7 +34,7 @@ struct DashboardView: View {
                     } else {
                         VStack(spacing: GaugeSpacing.medium) {
                             TemperatureInstrument(value: coolant, thresholds: model.thresholds,
-                                                  alert: model.level, guide: model.guide)
+                                                  alert: model.level, badge: model.badge)
                             if showRPM || showVoltage {
                                 GaugeRule()
                                 metrics(at: now)
@@ -75,7 +75,7 @@ struct DashboardView: View {
                         let now = previewDate ?? context.date
                         let reading = model.phase == .parked ? nil : model.coolant?.gaugeValue(at: now)
                         TemperatureInstrument(value: reading, thresholds: model.thresholds,
-                                              alert: model.level, guide: model.guide, compact: true)
+                                              alert: model.level, badge: model.badge, compact: true)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, GaugeSpacing.page)
@@ -260,7 +260,7 @@ struct DashboardView: View {
             .accessibilityHint("Открывает историю замеров")
             .accessibilityIdentifier("chart-preview")
             WarmupChart(points: model.history, thresholds: model.thresholds, compact: true,
-                        alert: model.level, tripStartedAt: model.tripStartedAt)
+                        latestBadge: model.badge, tripStartedAt: model.tripStartedAt)
                 .accessibilityIdentifier("warmup-plot")
         }
     }

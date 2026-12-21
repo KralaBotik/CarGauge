@@ -32,75 +32,65 @@ struct GlanceActivityInstrument: View {
     }
 
     @ViewBuilder private func content(at date: Date) -> some View {
-        let temperature = state.temperature(at: date, systemIsStale: isStale)
+        let value = state.temperature(at: date, systemIsStale: isStale)
+        let badge = state.visibleBadge(at: date, systemIsStale: isStale)
+        let tone = badge?.tint.color(isIsland ? .dark : scheme) ?? palette.reading
+        let simulated = source == .simulator
         if isSmall {
             GeometryReader { area in
-                let compact = area.size.width < 190
-                let availableHeight = max(0, area.size.height - (state.diagnostics == nil ? 0 : 28))
-                let size = min(compact ? 38 : 50, availableHeight * 0.78)
-                face(temperature, digits: max(20, size), narrow: compact)
-                    .frame(width: area.size.width, height: area.size.height)
-            }
-        } else {
-            face(temperature, digits: min(temperatureSize, isIsland ? 40 : 56), narrow: false)
-        }
-    }
-
-    private func face(_ temperature: Int?, digits: CGFloat, narrow: Bool) -> some View {
-        let tint = temperature == nil ? palette.reading.opacity(0.82) : palette.tone(for: state.level)
-        let compact = isSmall && state.diagnostics != nil
-        let heading = narrow || (isSmall && source == .simulator) ? "Темп. ОЖ" : "Температура ОЖ"
-        let labelSize: CGFloat = narrow ? 14 : 16
-        let statusFont = Font.system(size: compact ? 12 : labelSize, weight: .bold)
-        let statusText = status(for: temperature)
-        return VStack(alignment: .leading, spacing: isSmall ? 2 : 5) {
-            HStack(spacing: isSmall ? 6 : 12) {
-                Group {
-                    if let temperature {
-                        CoolantNumber(temperature: temperature, size: digits)
-                    } else {
-                        Text("—").font(.system(size: digits, weight: .semibold))
+                let diagnostic = state.diagnostics != nil
+                let room = max(0, area.size.height - (diagnostic ? 28 : 0))
+                let size = min(area.size.width < 185 ? 36 : 43, max(17, room * 0.61))
+                VStack(spacing: 1) {
+                    HStack(spacing: 5) {
+                        readout(value, badge: badge, digits: size)
+                        Text(simulated ? "ОЖ · Тест" : "ОЖ")
+                            .font(.system(size: diagnostic ? 9 : 11, weight: .medium))
+                            .foregroundStyle(palette.reading.opacity(0.86))
+                            .lineLimit(1).minimumScaleFactor(0.72)
+                            .accessibilityLabel(simulated ? "Температура ОЖ, Тестовые данные" : "Температура ОЖ")
+                    }
+                    caption(badge, compact: true)
+                        .font(.system(size: diagnostic ? 11 : 15, weight: .semibold))
+                        .lineLimit(1).minimumScaleFactor(0.57)
+                    if let diagnostics = state.diagnostics {
+                        diagnosticRow(diagnostics, isFresh: value != nil)
                     }
                 }
-                .foregroundStyle(tint)
-                .frame(maxWidth: .infinity)
-                VStack(alignment: .leading, spacing: compact ? 1 : 3) {
-                    Text(source == .simulator ? "\(heading) · Тест" : heading)
-                        .accessibilityLabel(source == .simulator ? "Температура ОЖ, Тестовые данные" : "Температура ОЖ")
-                        .font(isSmall ? .system(size: compact ? 10 : 12, weight: .medium) : .subheadline)
-                        .foregroundStyle(palette.reading.opacity(0.82))
-                        .lineLimit(1)
-                    Text(statusText)
-                        .font(isSmall ? statusFont : .headline)
-                        .foregroundStyle(tint)
-                        .lineLimit((temperature == nil || narrow) && !compact ? 2 : 1)
-                        .accessibilityLabel(temperature == nil ? "Нет свежих данных" : statusText)
+                .foregroundStyle(tone)
+                .frame(width: area.size.width, height: area.size.height)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 12) {
+                    readout(value, badge: badge, digits: min(temperatureSize, isIsland ? 37 : 49))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(simulated ? "Температура ОЖ · Тест" : "Температура ОЖ")
+                            .font(.caption.weight(.medium)).foregroundStyle(palette.reading.opacity(0.86))
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                            .accessibilityLabel(simulated ? "Температура ОЖ, Тестовые данные" : "Температура ОЖ")
+                        caption(badge, compact: true)
+                            .font(.headline).lineLimit(2).minimumScaleFactor(0.64)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .minimumScaleFactor(0.7)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                if let diagnostics = state.diagnostics { diagnosticRow(diagnostics, isFresh: value != nil) }
             }
-            if let diagnostics = state.diagnostics {
-                diagnosticRow(diagnostics, isFresh: temperature != nil)
-            }
+            .foregroundStyle(tone)
         }
     }
 
-    private func status(for temperature: Int?) -> String {
-        guard temperature != nil else {
-            return isSmall && state.diagnostics != nil ? "Нет данных" : "Нет свежих данных"
+    @ViewBuilder private func readout(_ value: Int?, badge: CoolantBadge?, digits: CGFloat) -> some View {
+        if let value, let badge {
+            CoolantNumber(temperature: value, size: digits, emoji: badge.emoji)
+        } else {
+            Text("—").font(.system(size: digits, weight: .semibold))
         }
-        switch state.level {
-        case .normal:
-            guard let guide = state.guide else { return "Замер" }
-            switch guide.stage(for: temperature, alert: .normal) {
-            case .warming: return "Цель \(guide.goal) °C"
-            case .reached: return "Цель достигнута"
-            case .operating: return "Рабочая"
-            default: return "Замер"
-            }
-        case .warning: return "Повышена"
-        case .critical: return "Перегрев"
-        }
+    }
+
+    private func caption(_ badge: CoolantBadge?, compact: Bool) -> some View {
+        Text(verbatim: badge.map { compact ? $0.compactTitle : $0.title } ?? "Нет свежих данных")
+            .accessibilityLabel(Text(verbatim: badge?.title ?? "Нет свежих данных"))
     }
 
     private func diagnosticRow(_ value: CarPlayActivityDiagnostics, isFresh: Bool) -> some View {
@@ -135,9 +125,15 @@ struct CarPlayLayoutFixture: View {
 
     private enum Scenario: String, CaseIterable {
         case operating, warming, warning, hot, idle, missing, stale, diagnosis, fuelExpired, noCoolant, oldCoolant
+        case frost, cold, warm, gentle, custom
 
         var title: String {
             switch self {
+            case .frost: "Мороз"
+            case .cold: "Холодная"
+            case .warm: "Зимой"
+            case .gentle: "В пути"
+            case .custom: "Свой текст"
             case .operating: "Движение"
             case .warming: "Прогрев"
             case .warning: "Повышение"
@@ -154,6 +150,11 @@ struct CarPlayLayoutFixture: View {
 
         var coolant: Int? {
             switch self {
+            case .frost: -18
+            case .cold: 8
+            case .warm: 32
+            case .gentle: 68
+            case .custom: 47
             case .warming: 43
             case .warning: 107
             case .hot, .stale, .oldCoolant: 117
@@ -225,7 +226,7 @@ struct CarPlayLayoutFixture: View {
                      level: scenario.level, fuel: fuel,
                      temperaturePoints: [.init(ageSeconds: 2, value: 92, startsSegment: true)],
                      fuelPoints: [.init(ageSeconds: 2, value: 7.4, startsSegment: true)],
-                     diagnostics: diagnostics, guide: CoolantGuide())
+                     diagnostics: diagnostics, badge: scenario == .custom ? .longFixture : nil)
     }
 }
 #endif

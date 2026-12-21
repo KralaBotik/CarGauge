@@ -7,7 +7,7 @@ output="$2"
 derived="$3"
 old="$output/Legacy"
 bundle=com.cargauge.prototype
-base=00c59c0e8a65f2703ed2f942055bff8712c4bb44
+base=1bf985081865990e4e3f0b8678cbd0fe53408b8d
 
 mkdir -p "$old"
 git archive "$base" | tar -xf - -C "$old"
@@ -58,6 +58,7 @@ destination.parent.mkdir(parents=True, exist_ok=True)
 destination.write_bytes(plistlib.dumps({
     "appearance": "light",
     "autoConnect": False,
+    "g4fc.warmupGoalC": 57,
     "carGauge.autonomous-probe-consent": True,
     "autoLiveActivity": True,
     "verifiedOBDAdapter": json.dumps({"id": "00000000-0000-0000-0000-000000000001", "name": "Vgate iCar Pro BLE (CI)"}).encode(),
@@ -93,7 +94,7 @@ import plistlib
 import sys
 from pathlib import Path
 
-for app, build in zip(sys.argv[1:3], ["22", "23"], strict=True):
+for app, build in zip(sys.argv[1:3], ["23", "24"], strict=True):
     version = "0.9.2"
     info = plistlib.loads((Path(app) / "Info.plist").read_bytes())
     assert info["CFBundleVersion"] == build
@@ -101,11 +102,12 @@ for app, build in zip(sys.argv[1:3], ["22", "23"], strict=True):
     assert info["CFBundleIdentifier"] == sys.argv[4], (app, info["CFBundleIdentifier"], sys.argv[4])
 p = plistlib.loads((Path(sys.argv[3]) / "Library" / "Preferences" / (sys.argv[4] + ".plist")).read_bytes())
 assert "carGauge.daily-standby.v1" not in p
+assert p["g4fc.warmupGoalC"] == 57
 assert p["appearance"] == "light" and p["autoConnect"] is False and p["autoLiveActivity"] is True
 assert json.loads(p["verifiedOBDAdapter"])["id"] == "00000000-0000-0000-0000-000000000001"
 assert json.loads(p["thermalThresholds"])["warning"] == 108
 assert json.loads(p["verifiedOBDAdapter"])["name"] == "Vgate iCar Pro BLE (CI)"
-print("VERIFIED: CarGauge 0.9.2 (22) -> 0.9.2 (23) update preserved preferences and verified adapter")
+print("VERIFIED: CarGauge 0.9.2 (23) -> 0.9.2 (24) update preserved preferences and verified adapter")
 PY
 # Xcode may reinstall the test app and move its data container. Verify the
 # database through a direct launch of the actual upgraded app first.

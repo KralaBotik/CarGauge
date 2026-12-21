@@ -28,15 +28,13 @@ struct GlanceWidgetInstrument: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
             Spacer(minLength: 4)
-            if let sample {
-                number(sample.temperature, size: 42)
-                if let alert = sample.level.glanceTitle {
-                    Text(alert)
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(alertTone(sample.level))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.65)
-                }
+            if let sample, let badge = sample.appearance {
+                CoolantNumber(temperature: sample.temperature, size: 37, emoji: badge.emoji)
+                    .foregroundStyle(ink(badge))
+                Text(verbatim: badge.compactTitle)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(ink(badge))
+                    .lineLimit(2).minimumScaleFactor(0.7)
                 SampleClock(label: "Снимок", date: sample.sampleDate)
                 if sample.source == .simulator { testBadge }
             } else {
@@ -58,22 +56,15 @@ struct GlanceWidgetInstrument: View {
 
     private var accessoryFace: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Label("Температура ОЖ", systemImage: "thermometer.medium")
-                .font(.caption2.weight(.semibold))
-                .lineLimit(1)
-            if let sample {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    number(sample.temperature, size: 21)
-                    if sample.source == .simulator {
-                        testBadge
-                    } else if let alert = sample.level.glanceTitle {
-                        Text(alert)
-                            .font(.caption2.bold())
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.65)
-                    }
+            if let sample, let badge = sample.appearance {
+                HStack(spacing: 4) {
+                    CoolantNumber(temperature: sample.temperature, size: 22, emoji: badge.emoji)
+                        .foregroundStyle(ink(badge))
+                    if sample.source == .simulator { testBadge }
                 }
-                SampleClock(label: "Снимок", date: sample.sampleDate)
+                Text(verbatim: badge.compactTitle)
+                    .font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.62)
+                SampleClock(label: "ОЖ", date: sample.sampleDate)
             } else {
                 Text(unavailableTitle).font(.caption.weight(.semibold))
             }
@@ -85,29 +76,8 @@ struct GlanceWidgetInstrument: View {
         containerIsAvailable ? "Нет свежих данных" : "Данные недоступны"
     }
 
-    private func number(_ temperature: Int, size: CGFloat) -> some View {
-        CoolantNumber(temperature: temperature, size: size)
-            .foregroundStyle(useAppColors ? InstrumentPalette(scheme: scheme).reading : .primary)
-    }
-
-    private func alertTone(_ level: ThermalLevel) -> Color {
-        useAppColors ? InstrumentPalette(scheme: scheme).tone(for: level) : .primary
-    }
-}
-
-struct CoolantNumber: View {
-    let temperature: Int
-    let size: CGFloat
-
-    var body: some View {
-        let digits = Text("\(temperature)")
-            .font(.system(size: size, weight: .semibold))
-            .monospacedDigit()
-        let unit = Text("°C").font(.system(size: size * 0.48, weight: .medium))
-        Text("\(digits) \(unit)")
-            .lineLimit(1)
-            .minimumScaleFactor(0.55)
-            .accessibilityLabel("\(temperature) °C")
+    private func ink(_ badge: CoolantBadge) -> Color {
+        useAppColors ? badge.tint.color(scheme) : .primary
     }
 }
 
@@ -141,31 +111,6 @@ struct InstrumentPalette {
 
     var reading: Color {
         scheme == .dark ? Color(red: 0.91, green: 0.96, blue: 0.95) : Color(red: 0.07, green: 0.15, blue: 0.16)
-    }
-
-    func tone(for level: ThermalLevel) -> Color {
-        switch level {
-        case .normal:
-            scheme == .dark ? Color(red: 0.60, green: 0.82, blue: 0.79) : Color(red: 0.10, green: 0.36, blue: 0.34)
-        case .warning:
-            scheme == .dark ? Color(red: 1, green: 0.75, blue: 0.38) : Color(red: 0.53, green: 0.28, blue: 0.06)
-        case .critical:
-            scheme == .dark ? Color(red: 1, green: 0.61, blue: 0.59) : Color(red: 0.62, green: 0.16, blue: 0.16)
-        }
-    }
-}
-
-extension ThermalLevel {
-    var glanceTitle: String? {
-        switch self {
-        case .normal: nil
-        case .warning: "Выше нормы"
-        case .critical: "Перегрев"
-        }
-    }
-
-    var glanceSymbol: String {
-        self == .normal ? "thermometer.medium" : "exclamationmark.triangle.fill"
     }
 }
 
@@ -207,7 +152,7 @@ struct GlancePreviewFixture: View {
         let sample = WidgetSnapshot(source: .simulator, temperature: 92, sampleDate: sampleDate, level: .normal)
         let evaluationDate = sampleDate.addingTimeInterval(mode == .stale ? 60 : 5)
         let displayed = mode != .noGroup && sample.isCurrent(at: evaluationDate) ? sample : nil
-        let state = CarGaugeAttributes.ContentState(coolant: sample.temperature, sampleDate: sampleDate, level: .normal, guide: CoolantGuide())
+        let state = CarGaugeAttributes.ContentState(coolant: sample.temperature, sampleDate: sampleDate, level: .normal)
 
         return ScrollView {
             VStack(alignment: .leading, spacing: 18) {
