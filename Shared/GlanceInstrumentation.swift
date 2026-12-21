@@ -36,11 +36,16 @@ struct GlanceWidgetInstrument: View {
                     .foregroundStyle(ink(badge))
                     .lineLimit(2).minimumScaleFactor(0.7)
                 if let outside = sample.outside {
-                    ViewThatFits(in: .vertical) {
-                        OutsideCaption(item: outside, compact: true).font(.caption2)
-                            .fixedSize(horizontal: false, vertical: true)
-                        EmptyView()
+                    // Measure both axes at the intrinsic size. An ellipsis in
+                    // a number or unit is not a valid compact representation.
+                    ViewThatFits(in: [.horizontal, .vertical]) {
+                        OutsideCaption(item: outside, compact: true)
+                            .font(.caption2).fixedSize()
+                        OutsideCaption(item: outside, compact: true, showSymbol: false)
+                            .font(.system(size: 10)).fixedSize()
+                        Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
                     }
+                    .layoutPriority(-1)
                 }
                 SampleClock(label: "Снимок", date: sample.sampleDate)
                 if sample.source == .simulator { testBadge }

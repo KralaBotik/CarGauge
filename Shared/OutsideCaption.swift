@@ -13,10 +13,11 @@ struct WeatherCredit: View {
 struct OutsideCaption: View {
     let item: OutsideTemperature
     var compact = false
+    var showSymbol = true
 
     var body: some View {
         let place = item.city.map { compact && $0.count > 9 ? "Город" : $0 } ?? "За бортом"
-        let symbol = item.celsius < 0 ? "❄️ " : ""
+        let symbol = showSymbol && item.celsius < 0 ? "❄️ " : ""
         HStack(spacing: compact ? 3 : 6) {
             Text(verbatim: "\(symbol)\(place) \(item.degrees)")
                 .monospacedDigit()
