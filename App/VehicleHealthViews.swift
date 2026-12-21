@@ -7,31 +7,22 @@ struct VehicleQuickStatus: View {
     let openDiagnosis: () -> Void
     let openService: () -> Void
 
+    @Environment(\.gaugePalette) private var palette
     var body: some View {
-        if health.update != nil || !health.openIssues.isEmpty || service.next != nil {
-            GaugeSection(title: "Автомобиль") {
-                Button(action: openDiagnosis) {
-                    VStack(alignment: .leading) {
-                        Text("Диагностика").font(.headline)
-                        Text(diagnosticSummary).font(.caption)
-                    }
-                }.buttonStyle(GaugeActionStyle())
-                Button(action: openService) {
-                    VStack(alignment: .leading) {
-                        Text("Обслуживание").font(.headline)
-                        Text(service.next.map { "\($0.component.title) · \($0.state.title)" } ?? "Добавьте пробег и историю работ")
-                            .font(.caption)
-                    }
-                }.buttonStyle(GaugeActionStyle())
-            }
+        let alerts = health.openIssues.filter { $0.severity != .info }
+        if let issue = alerts.first(where: { $0.severity == .critical }) ?? alerts.first {
+            let title = health.rules.first { $0.id == issue.ruleID }?.title ?? "Проверьте диагностику"
+            Button(action: openDiagnosis) {
+                Label(alerts.count == 1 ? title : "\(title) · ещё \(alerts.count - 1)",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(issue.severity == .critical ? palette.critical : palette.warning)
+            }.buttonStyle(GaugeActionStyle())
         }
-    }
-
-    private var diagnosticSummary: String {
-        if let first = health.openIssues.first {
-            return health.rules.first { $0.id == first.ruleID }?.title ?? first.ruleID
+        if let item = service.next, [.overdue, .replacementRecommended].contains(item.state) {
+            Button(action: openService) {
+                Label("\(item.component.title) · \(item.state.title)", systemImage: "wrench")
+            }.buttonStyle(GaugeActionStyle())
         }
-        return health.update.map { "Наблюдение · \($0.regime.title)" } ?? "Ожидаются данные"
     }
 }
 

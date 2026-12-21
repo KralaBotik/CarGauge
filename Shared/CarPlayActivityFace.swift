@@ -90,7 +90,14 @@ struct GlanceActivityInstrument: View {
             return isSmall && state.diagnostics != nil ? "Нет данных" : "Нет свежих данных"
         }
         switch state.level {
-        case .normal: return "Ниже порога"
+        case .normal:
+            guard let guide = state.guide else { return "Замер" }
+            switch guide.stage(for: temperature, alert: .normal) {
+            case .warming: return "Цель \(guide.goal) °C"
+            case .reached: return "Цель достигнута"
+            case .operating: return "Рабочая"
+            default: return "Замер"
+            }
         case .warning: return "Повышена"
         case .critical: return "Перегрев"
         }
@@ -218,7 +225,7 @@ struct CarPlayLayoutFixture: View {
                      level: scenario.level, fuel: fuel,
                      temperaturePoints: [.init(ageSeconds: 2, value: 92, startsSegment: true)],
                      fuelPoints: [.init(ageSeconds: 2, value: 7.4, startsSegment: true)],
-                     diagnostics: diagnostics)
+                     diagnostics: diagnostics, guide: CoolantGuide())
     }
 }
 #endif

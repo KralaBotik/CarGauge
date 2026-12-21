@@ -280,7 +280,7 @@ final class DashboardUITests: XCTestCase {
         for item in [widget, activity, lock] { expect("92", in: item) }
         for item in [activity, lock] {
             expect("Тестовые данные", in: item)
-            expect("Ниже порога", in: item)
+            expect("Рабочая", in: item)
             XCTAssertFalse(item.label.contains("расход"))
             XCTAssertFalse(item.label.contains("График"))
         }
@@ -297,7 +297,7 @@ final class DashboardUITests: XCTestCase {
         expect("Данные недоступны", in: widget)
         for item in [activity, lock] {
             expect("92", in: item)
-            expect("Ниже порога", in: item)
+            expect("Рабочая", in: item)
             XCTAssertFalse(item.label.contains("Нет свежих данных"))
         }
         snapshot(app, named: "16-Glance-No-Group")

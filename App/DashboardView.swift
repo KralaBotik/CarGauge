@@ -6,6 +6,10 @@ struct DashboardView: View {
     @Environment(\.gaugePalette) private var palette
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.locale) private var locale
+    @AppStorage("dashboard.rpm") private var showRPM = false
+    @AppStorage("dashboard.voltage") private var showVoltage = false
+    @AppStorage("dashboard.chart") private var showChart = true
+    @State private var showsReadings = false
     var previewDate: Date? = nil
     let showHistory: () -> Void
     let showAdapter: () -> Void
@@ -29,21 +33,53 @@ struct DashboardView: View {
                         waitingState
                     } else {
                         VStack(spacing: GaugeSpacing.medium) {
-                            TemperatureInstrument(value: coolant, thresholds: model.thresholds, alert: model.level)
-                            GaugeRule()
-                            metrics(at: now)
+                            TemperatureInstrument(value: coolant, thresholds: model.thresholds,
+                                                  alert: model.level, guide: model.guide)
+                            if showRPM || showVoltage {
+                                GaugeRule()
+                                metrics(at: now)
+                            }
                             if model.phase == .failed || model.phase == .stopped { retryButton }
                         }
                     }
                 }
 
-                if !model.history.isEmpty { chartSection }
-                DriveDashboardReadings(drive: model.drive)
             }
             VehicleQuickStatus(health: model.drive.health, service: model.drive.service,
                                openDiagnosis: showDiagnostics, openService: showMaintenance)
+            if !needsAdapter {
+                DriveDashboardReadings(drive: model.drive)
+                if showChart && !model.history.isEmpty { chartSection }
+                if !model.history.isEmpty || model.phase == .streaming {
+                    Button { showsReadings = true } label: {
+                        Label("Все показания", systemImage: "list.bullet")
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                    .accessibilityIdentifier("all-readings")
+                }
+            }
         }
         .accessibilityIdentifier("instruments-screen")
+        .sheet(isPresented: $showsReadings) {
+            NavigationStack {
+                GaugePage {
+                    #if DEBUG
+                    if isSimulation { SourceIndicator(source: model.source) }
+                    #endif
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        metrics(at: previewDate ?? context.date, all: true)
+                    }
+                    DriveDashboardReadings(drive: model.drive, all: true)
+                }
+                .navigationTitle("Показания")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Готово") { showsReadings = false }
+                    }
+                }
+            }
+        }
     }
 
     private var isSimulation: Bool {
@@ -196,7 +232,7 @@ struct DashboardView: View {
                     VStack(alignment: .leading, spacing: GaugeSpacing.xsmall) {
                         Text(typeSize.isAccessibilitySize ? "График" : "Температура в поездке")
                             .font(.headline)
-                        Text(typeSize.isAccessibilitySize ? "До 5 минут" : "Последние 5 минут")
+                        Text(model.phase == .streaming ? "Последние 5 минут" : "Последние 5 минут записи")
                             .font(.caption).foregroundStyle(palette.muted)
                     }
                     Spacer(minLength: GaugeSpacing.small)
@@ -218,7 +254,7 @@ struct DashboardView: View {
         }
     }
 
-    private func metrics(at now: Date) -> some View {
+    private func metrics(at now: Date, all: Bool = false) -> some View {
         let rpm = model.supplementary?.rpm?.gaugeValue(at: now)
         let voltage = model.supplementary?.voltage?.gaugeValue(at: now)
         let rpmLabel = rpm.map { Int($0.rounded()).formatted(.number.grouping(.never)) }
@@ -228,12 +264,16 @@ struct DashboardView: View {
             : AnyLayout(HStackLayout(alignment: .top, spacing: GaugeSpacing.large))
 
         return layout {
-            GaugeMetric(title: "Обороты", value: rpmLabel, unit: "об/мин", spokenUnit: "оборотов в минуту",
-                        id: "rpm-value")
-            if typeSize >= .xxLarge { GaugeRule() }
-            GaugeMetric(title: "Напряжение", value: voltageLabel, unit: "В", spokenUnit: "вольт",
-                        detail: voltage == nil ? nil : model.supplementary?.voltageSource == .adapter ? "Оценка адаптера" : "Блок управления",
-                        id: "voltage-value")
+            if all || showRPM {
+                GaugeMetric(title: "Обороты", value: rpmLabel, unit: "об/мин", spokenUnit: "оборотов в минуту",
+                            id: "rpm-value")
+            }
+            if typeSize >= .xxLarge && (all || (showRPM && showVoltage)) { GaugeRule() }
+            if all || showVoltage {
+                GaugeMetric(title: "Напряжение", value: voltageLabel, unit: "В", spokenUnit: "вольт",
+                            detail: voltage == nil ? nil : model.supplementary?.voltageSource == .adapter ? "Оценка адаптера" : "Блок управления",
+                            id: "voltage-value")
+            }
         }
     }
 }

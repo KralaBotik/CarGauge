@@ -15,6 +15,8 @@ enum MeasurementPhase {
     private(set) var tripStartedAt: Date?
     @Published private(set) var level: ThermalLevel = .normal
     @Published private(set) var phase: MeasurementPhase = .idle
+    @Published private(set) var guide = CoolantGuide()
+    private static let goalKey = "g4fc.warmupGoalC"
     @Published private(set) var thresholds: ThermalThresholds
     @Published private(set) var status = "Ожидание запуска"
     @Published private(set) var isRunning = false
@@ -211,6 +213,7 @@ enum MeasurementPhase {
         let saved = UserDefaults.standard.data(forKey: Self.thresholdsKey)
             .flatMap { try? JSONDecoder().decode(ThermalThresholds.self, from: $0) }
         thresholds = saved ?? .standard
+        updateGuide()
         monitor.apply(thresholds)
         if source == .vehicle { diagnosticReport = diagnosticStore.latest() }
         #if !CARGAUGE_BASIC
@@ -351,6 +354,18 @@ enum MeasurementPhase {
         }
     }
 
+    func setWarmupGoal(_ value: Int) {
+        guard (0...thresholds.operating).contains(value) else { return }
+        UserDefaults.standard.set(value, forKey: Self.goalKey)
+        updateGuide()
+    }
+
+    private func updateGuide() {
+        let saved = UserDefaults.standard.object(forKey: Self.goalKey) as? Int
+        guide = CoolantGuide(goal: saved ?? CoolantGuide.defaultGoal, thresholds: thresholds)
+        presentation.guide = guide
+    }
+
     func setThreshold(_ limit: ThermalThresholds.Limit, to value: Int) {
         guard let adjusted = thresholds.setting(limit, to: value) else { return }
         applyThresholds(adjusted)
@@ -360,6 +375,7 @@ enum MeasurementPhase {
 
     private func applyThresholds(_ values: ThermalThresholds) {
         thresholds = values
+        updateGuide()
         UserDefaults.standard.set(try? JSONEncoder().encode(values), forKey: Self.thresholdsKey)
         monitor.apply(values)
         level = monitor.update(coolant, at: Date())

@@ -6,36 +6,50 @@ struct DriveDashboardReadings: View {
     @ObservedObject var drive: DriveMonitor
     @Environment(\.gaugePalette) private var palette
 
+    @AppStorage("dashboard.fuel") private var showFuel = false
+    var all = false
+
     var body: some View {
-        if !drive.supported.isEmpty {
-            GaugeSection(title: "Телеметрия") {
-                TimelineView(.periodic(from: .now, by: 1)) { _ in
-                    let now = DriveClock.now
-                    let rate = drive.fuel?.validUntil.map { now <= $0 } == true ? drive.fuel : nil
-                    let speed = drive.readings[.speed].flatMap { $0.isFresh(at: now, within: 3) ? $0.value : nil }
-                    LabeledContent("Расход · расчёт", value: driveValue(rate?.litresPerHour, unit: "л/ч"))
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(Text("Расход · расчёт, \(driveValue(rate?.litresPerHour, unit: "л/ч"))"))
-                        .accessibilityIdentifier("live-fuel-rate")
-                    LabeledContent("Расход в движении", value: driveValue(rate?.litresPer100km(speed: speed), unit: "л/100 км"))
-                    Text("Speed Density · экспериментальная оценка")
-                        .font(.caption).foregroundStyle(palette.muted)
-                    if rate == nil {
-                        Text(drive.targetProfileConfirmed
-                             ? "Оценка доступна при свежих данных и штатном замкнутом контуре."
-                             : "Ожидание совпадения карт PID с профилем G4FC.")
-                            .font(.caption).foregroundStyle(palette.muted)
-                    }
-                    ForEach(drive.supported.filter { drive.visibleSignals.contains($0) }) { signal in
-                        LabeledContent(signal.title, value: liveValue(signal, at: now))
-                    }
-                }
-                if let storageError = drive.storageError {
-                    Text("Запись истории недоступна. \(storageError)")
-                        .font(.footnote).foregroundStyle(palette.warning)
+        let signals = drive.supported.filter {
+            ![.rpm, .coolant, .ecuVoltage, .adapterVoltage].contains($0) && (all || drive.visibleSignals.contains($0))
+        }
+        if all || showFuel || !signals.isEmpty {
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                let now = DriveClock.now
+                if all || showFuel { fuel(at: now) }
+                ForEach(signals) { signal in
+                    LabeledContent(signal.title, value: liveValue(signal, at: now))
                 }
             }
             .monospacedDigit()
+        }
+        if let storageError = drive.storageError {
+            Text(all ? "Запись истории недоступна. \(storageError)" : "Не удалось сохранить историю")
+                .font(.footnote).foregroundStyle(palette.warning)
+        }
+    }
+
+    @ViewBuilder private func fuel(at now: Double) -> some View {
+        let rate = drive.fuel?.validUntil.map { now < $0 } == true ? drive.fuel : nil
+        let speed = drive.readings[.speed].flatMap { $0.isFresh(at: now, within: 3) ? $0.value : nil }
+        let hourly = driveValue(rate?.litresPerHour, unit: "л/ч")
+        let moving = driveValue(rate?.litresPer100km(speed: speed), unit: "л/100 км")
+        if all {
+            LabeledContent("Расход · оценка", value: hourly)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text("Расход · оценка, \(hourly)"))
+                .accessibilityIdentifier("live-fuel-rate")
+            LabeledContent("В движении", value: moving)
+            Text("Speed Density · экспериментальная оценка")
+                .font(.caption).foregroundStyle(palette.muted)
+            if rate == nil {
+                Text(drive.targetProfileConfirmed
+                     ? "Для оценки нужны свежие данные и замкнутый контур."
+                     : "Ожидаем подтверждения профиля двигателя.")
+                    .font(.caption).foregroundStyle(palette.muted)
+            }
+        } else {
+            LabeledContent("Расход · оценка", value: (speed ?? 0) > 0 ? moving : hourly)
         }
     }
 
@@ -300,13 +314,6 @@ struct DriveSettingsSection: View {
 
     var body: some View {
         GaugeSection(title: "Показания автомобиля") {
-            DisclosureGroup("Выбрать показания на приборах") {
-                ForEach(DriveSignal.allCases.filter { ![.coolant, .rpm, .ecuVoltage, .adapterVoltage].contains($0) }) { signal in
-                    Toggle(signal.title, isOn: Binding(get: { drive.visibleSignals.contains(signal) }, set: { enabled in
-                        if enabled { drive.visibleSignals.insert(signal) } else { drive.visibleSignals.remove(signal) }
-                    }))
-                }
-            }
             Button("Калибровка по заправкам") { showsCalibration = true }.buttonStyle(GaugeActionStyle())
         }
         .sheet(isPresented: $showsCalibration) { DriveCalibrationView(drive: drive) }

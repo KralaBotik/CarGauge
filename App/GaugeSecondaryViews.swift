@@ -8,13 +8,13 @@ struct GaugeHistoryView: View {
     var body: some View {
         GaugePage(spacing: GaugeSpacing.section) {
             if let first = model.history.first, let last = model.history.last {
-                GaugeHeading(title: "Температура за сеанс", subtitle: "До 30 минут текущей или последней поездки.")
+                GaugeHeading(title: "Температура за сеанс", subtitle: "Последние 30 минут записи")
                 #if DEBUG
                 if model.source == .simulator { SourceIndicator(source: model.source) }
                 #endif
                 WarmupChart(points: model.history, thresholds: model.thresholds, compact: false,
                             alert: model.level, tripStartedAt: model.tripStartedAt)
-                GaugeSection(title: "Сводка замеров") {
+                DisclosureGroup("Сводка замеров") {
                     LabeledContent("В начале", value: "\(Int(first.reading.value)) °C")
                     LabeledContent("Последний замер", value: "\(Int(last.reading.value)) °C")
                     if let maximum = model.history.map(\.reading.value).max() {
@@ -23,7 +23,7 @@ struct GaugeHistoryView: View {
                 }
                 .monospacedDigit()
                 .accessibilityIdentifier("session-history")
-            } else {
+            } else if model.source == .simulator && !model.drive.isFixture {
                 Image(systemName: "chart.xyaxis.line")
                     .font(.system(size: 34, weight: .light))
                     .foregroundStyle(palette.accent)
@@ -119,6 +119,19 @@ struct GaugeSettingsView: View {
 
     var body: some View {
         GaugePage(spacing: GaugeSpacing.section) {
+            GaugeSection(title: "Главный экран") {
+                Stepper(value: Binding(get: { model.guide.goal }, set: { model.setWarmupGoal($0) }),
+                        in: 0...model.thresholds.operating) {
+                    LabeledContent("Моя цель прогрева", value: "\(model.guide.goal) °C")
+                        .monospacedDigit()
+                }
+                .accessibilityLabel("Моя цель прогрева")
+                .accessibilityValue(Text(verbatim: "\(model.guide.goal) °C"))
+                .accessibilityIdentifier("warmup-goal")
+                Text("Личный ориентир. Не определяет готовность к поездке и не меняет предупреждения.")
+                    .font(.footnote).foregroundStyle(palette.muted)
+                DashboardOptions(drive: model.drive)
+            }
             GaugeSection(title: "Автомобиль") {
                 if let name = model.configuredName {
                     LabeledContent("Адаптер", value: name)
@@ -238,5 +251,30 @@ struct GaugeSettingsView: View {
         .accessibilityLabel(Text(title))
         .accessibilityValue(Text(verbatim: "\(model.thresholds[limit]) °C"))
         .accessibilityIdentifier(id)
+    }
+}
+
+private struct DashboardOptions: View {
+    @ObservedObject var drive: DriveMonitor
+    @AppStorage("dashboard.rpm") private var rpm = false
+    @AppStorage("dashboard.voltage") private var voltage = false
+    @AppStorage("dashboard.fuel") private var fuel = false
+    @AppStorage("dashboard.chart") private var chart = true
+
+    var body: some View {
+        DisclosureGroup("Показания на главном экране") {
+            Toggle("График температуры", isOn: $chart)
+            Toggle("Обороты", isOn: $rpm).accessibilityIdentifier("dashboard-rpm")
+            Toggle("Напряжение", isOn: $voltage).accessibilityIdentifier("dashboard-voltage")
+            Toggle("Расход топлива · оценка", isOn: $fuel)
+            DisclosureGroup("Другие параметры") {
+                ForEach(DriveSignal.allCases.filter { ![.coolant, .rpm, .ecuVoltage, .adapterVoltage].contains($0) }) { signal in
+                    Toggle(signal.title, isOn: Binding(get: { drive.visibleSignals.contains(signal) }, set: { enabled in
+                        if enabled { drive.visibleSignals.insert(signal) } else { drive.visibleSignals.remove(signal) }
+                    }))
+                }
+            }
+        }
+        .accessibilityIdentifier("dashboard-options")
     }
 }

@@ -207,7 +207,7 @@ struct GlancePreviewFixture: View {
         let sample = WidgetSnapshot(source: .simulator, temperature: 92, sampleDate: sampleDate, level: .normal)
         let evaluationDate = sampleDate.addingTimeInterval(mode == .stale ? 60 : 5)
         let displayed = mode != .noGroup && sample.isCurrent(at: evaluationDate) ? sample : nil
-        let state = CarGaugeAttributes.ContentState(coolant: sample.temperature, sampleDate: sampleDate, level: .normal)
+        let state = CarGaugeAttributes.ContentState(coolant: sample.temperature, sampleDate: sampleDate, level: .normal, guide: CoolantGuide())
 
         return ScrollView {
             VStack(alignment: .leading, spacing: 18) {

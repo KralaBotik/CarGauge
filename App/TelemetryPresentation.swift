@@ -23,6 +23,9 @@ import WidgetKit
     enum Event { case started, submitting, updateReturned, stale, ended, observedEnd, dismissed }
     var measurementSession = UUID()
     var onEvent: ((Event, UInt64, UUID, Date?) -> Void)?
+    var guide = CoolantGuide() {
+        didSet { if oldValue != guide { publishActivityIfDue(force: true) } }
+    }
     var showsDiagnostics = false {
         didSet { if oldValue != showsDiagnostics { publishActivityIfDue(force: true) } }
     }
@@ -299,7 +302,7 @@ import WidgetKit
         let diagnostics = showsDiagnostics
             ? CarPlayActivityDiagnostics(publication: publication, ble: bleStatus, obd: obdStatus)
             : nil
-        let state = buffer.state(at: now, diagnostics: diagnostics, temperatureOnly: true)
+        let state = buffer.state(at: now, diagnostics: diagnostics, temperatureOnly: true, guide: guide)
         let staleDate = state.coolant == nil ? now : state.coolantExpiresAt
         return ActivityContent(state: state, staleDate: staleDate, relevanceScore: 0)
     }

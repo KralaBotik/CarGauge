@@ -9,6 +9,7 @@ struct TemperatureInstrument: View {
     let value: Double?
     let thresholds: ThermalThresholds
     let alert: ThermalLevel
+    let guide: CoolantGuide
 
     var body: some View {
         Group {
@@ -71,7 +72,9 @@ struct TemperatureInstrument: View {
 
     private var statusContent: (title: String, symbol: String, tone: Color, id: String) {
         switch state {
-        case .warmingUp: ("Прогрев", "thermometer.low", palette.warming, "temperature-state")
+        case .warmingUp where guide.stage(for: value.map { Int($0) }, alert: alert) == .reached:
+            ("Цель достигнута", "checkmark", palette.accent, "temperature-state")
+        case .warmingUp: ("Прогрев до \(guide.goal) °C", "thermometer.low", palette.warming, "temperature-state")
         case .operating: ("Рабочая температура", "checkmark.circle", palette.operating, "temperature-state")
         case .warning: ("Высокая температура", "exclamationmark.triangle", palette.warning, "overheat-warning")
         case .critical: ("Перегрев", "exclamationmark.triangle.fill", palette.critical, "overheat-critical")

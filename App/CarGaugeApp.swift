@@ -137,7 +137,7 @@ struct CarGaugeShell: View {
                 .toolbar(.hidden, for: .navigationBar)
         case .history:
             GaugeHistoryView(model: model)
-                .navigationTitle("Поездка")
+                .navigationTitle("Поездки")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar(.visible, for: .navigationBar)
         case .maintenance:

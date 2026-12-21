@@ -79,11 +79,13 @@ public struct CarPlayActivityState: Codable, Hashable, Sendable {
     public let fuel: CarPlayFuelReading?
     public let temperaturePoints: [CarPlayChartPoint]
     public let fuelPoints: [CarPlayChartPoint]
+    public let guide: CoolantGuide?
     public let diagnostics: CarPlayActivityDiagnostics?
 
     public init(coolant: Int?, sampleDate: Date?, level: ThermalLevel, fuel: CarPlayFuelReading? = nil,
                 temperaturePoints: [CarPlayChartPoint] = [], fuelPoints: [CarPlayChartPoint] = [],
-                diagnostics: CarPlayActivityDiagnostics? = nil) {
+                diagnostics: CarPlayActivityDiagnostics? = nil, guide: CoolantGuide? = nil) {
+        self.guide = guide
         self.coolant = coolant
         self.sampleDate = sampleDate
         self.level = level
@@ -95,7 +97,7 @@ public struct CarPlayActivityState: Codable, Hashable, Sendable {
 
     // ActivityKit can retain the previous app version's three-field payload.
     private enum CodingKeys: String, CodingKey {
-        case coolant, sampleDate, level, fuel, temperaturePoints, fuelPoints, diagnostics
+        case coolant, sampleDate, level, fuel, temperaturePoints, fuelPoints, diagnostics, guide
     }
 
     public init(from decoder: any Decoder) throws {
@@ -106,7 +108,8 @@ public struct CarPlayActivityState: Codable, Hashable, Sendable {
             fuel: values.decodeIfPresent(CarPlayFuelReading.self, forKey: .fuel),
             temperaturePoints: values.decodeIfPresent([CarPlayChartPoint].self, forKey: .temperaturePoints) ?? [],
             fuelPoints: values.decodeIfPresent([CarPlayChartPoint].self, forKey: .fuelPoints) ?? [],
-            diagnostics: values.decodeIfPresent(CarPlayActivityDiagnostics.self, forKey: .diagnostics))
+            diagnostics: values.decodeIfPresent(CarPlayActivityDiagnostics.self, forKey: .diagnostics),
+            guide: values.decodeIfPresent(CoolantGuide.self, forKey: .guide))
     }
 
     public var coolantExpiresAt: Date? { sampleDate.map { $0 + Self.coolantLifetime } }
@@ -194,14 +197,15 @@ public struct CarPlayActivityBuffer: Sendable {
         recordFuel(nil)
     }
 
-    public func state(at now: Date, diagnostics: CarPlayActivityDiagnostics? = nil, temperatureOnly: Bool = false) -> CarPlayActivityState {
+    public func state(at now: Date, diagnostics: CarPlayActivityDiagnostics? = nil, temperatureOnly: Bool = false,
+                      guide: CoolantGuide? = nil) -> CarPlayActivityState {
         let currentTemperature = latestTemperature.flatMap { sample in
             sample.isFresh(at: now, maxAge: CarPlayActivityState.coolantLifetime) ? sample : nil
         }
         if temperatureOnly {
             return CarPlayActivityState(coolant: currentTemperature.map { Int($0.value.rounded()) },
                 sampleDate: lastTemperatureDate, level: currentTemperature == nil ? .normal : level,
-                diagnostics: diagnostics)
+                diagnostics: diagnostics, guide: guide)
         }
         let currentFuel = latestFuel.flatMap { $0.isCurrent(at: now) ? $0 : nil }
         return CarPlayActivityState(coolant: currentTemperature.map { Int($0.value.rounded()) },
@@ -211,7 +215,7 @@ public struct CarPlayActivityBuffer: Sendable {
                 window: CarPlayActivityState.temperatureWindow, limit: CarPlayActivityState.maxTemperaturePoints),
             fuelPoints: currentFuel == nil ? [] : chart(rateSeries, now: now,
                 window: CarPlayActivityState.fuelWindow, limit: CarPlayActivityState.maxFuelPoints),
-            diagnostics: diagnostics)
+            diagnostics: diagnostics, guide: guide)
     }
 
     private func chart(_ series: [Sample], now: Date, window: TimeInterval, limit: Int) -> [CarPlayChartPoint] {

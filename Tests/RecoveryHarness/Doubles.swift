@@ -97,6 +97,7 @@ extension URL {
   enum Event { case started, submitting, updateReturned, stale, ended, observedEnd, dismissed }
   var measurementSession = UUID()
   var onEvent: ((Event, UInt64, UUID, Date?) -> Void)?
+  var guide = CoolantGuide()
   var showsDiagnostics = false
   var isForeground = false
   var groupIsAvailable: Bool { false }

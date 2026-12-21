@@ -56,7 +56,7 @@ import Foundation
         if let saved = UserDefaults.standard.array(forKey: Self.signalsKey) as? [Int] {
             visibleSignals = Set(saved.compactMap { UInt8(exactly: $0).flatMap(DriveSignal.init(rawValue:)) })
         } else {
-            visibleSignals = [.speed]
+            visibleSignals = []
         }
     }
 

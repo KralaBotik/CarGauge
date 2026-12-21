@@ -6,7 +6,7 @@ enum GaugeMainSection: String, CaseIterable {
     var title: String {
         switch self {
         case .instruments: "Приборы"
-        case .history: "Поездка"
+        case .history: "Поездки"
         case .maintenance: "ТО"
         case .settings: "Настройки"
         }

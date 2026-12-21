@@ -75,9 +75,11 @@ struct WarmupChart: View {
             AxisMarks(values: ticks) { value in
                 AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 3]))
                     .foregroundStyle(palette.line.opacity(0.55))
-                AxisValueLabel(anchor: .top, collisionResolution: .greedy) {
+                AxisValueLabel(anchor: value.index == 0 ? .topLeading : value.index == ticks.count - 1 ? .topTrailing : .top,
+                               collisionResolution: .greedy) {
                     if let seconds = value.as(Double.self) {
-                        Text(durationLabel(seconds))
+                        Text(TripChartSeries.timeLabel(seconds))
+                            .fixedSize(horizontal: true, vertical: false)
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(palette.muted)
                     }
@@ -105,10 +107,5 @@ struct WarmupChart: View {
             .first(where: { $0 >= minimumStep }) ?? 10 * magnitude
         let first = ceil(start / step) * step
         return (0..<maximumCount).map { first + Double($0) * step }.filter { $0 <= end }
-    }
-
-    private func durationLabel(_ seconds: Double) -> String {
-        let total = max(0, Int(seconds.rounded()))
-        return "\(total / 60):\(String(format: "%02d", total % 60))"
     }
 }
