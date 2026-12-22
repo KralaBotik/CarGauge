@@ -22,7 +22,7 @@ jobs:
   core:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 18
     container: swift:6.2.3-noble@sha256:6dd90eb2359663a2cde8f03e9951f488b23134b3b8fce20e9dcb6cada75dd803
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,6 +42,7 @@ jobs:
           {
             swift test
             bash scripts/test-recovery.sh
+            bash scripts/test-incident.sh
             for scenario in warmup overheat noVoltagePID disconnect reconnect missingCoolant invalidCoolant hangingAdapter engineOff; do
               swift run cargauge-simulator "$scenario"
             done
