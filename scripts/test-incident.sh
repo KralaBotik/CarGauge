@@ -11,4 +11,10 @@ swiftc -swift-version 6 -D DEBUG -D CARGAUGE_APPLICATION \
   -I .build/debug/Modules -I Sources/CSQLite -I "$tmp" -L "$tmp" -lCombine -lUserNotifications -lCoreBluetooth \
   App/{DashboardModel,OutsideMonitor,DriveMonitor,VehicleHealthMonitor,DiagnosticLocalStore,AdapterWait}.swift \
   "$harness"/{Doubles,Incident}.swift .build/debug/CarGaugeCore.build/*.swift.o -o "$tmp/replay"
-(cd "$tmp" && HOME="$tmp" XDG_CONFIG_HOME="$tmp/config" LD_LIBRARY_PATH="$tmp:${LD_LIBRARY_PATH:-}" "$tmp/replay" "${1:-170.243}")
+scenarios=("${@}")
+if (( $# == 0 )); then scenarios=(delegates handshake join radio noData 170.243); fi
+for scenario in "${scenarios[@]}"; do
+  mkdir "$tmp/$scenario"
+  (cd "$tmp/$scenario" && HOME="$PWD" XDG_CONFIG_HOME="$PWD/config" \
+    LD_LIBRARY_PATH="$tmp:${LD_LIBRARY_PATH:-}" "$tmp/replay" "$scenario")
+done

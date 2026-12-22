@@ -75,6 +75,7 @@ enum BLEDiagnostic: Equatable {
     }
 
     private static let profiles = [Profile("18F0", "2AF0", "2AF1"), Profile("FFF0", "FFF1", "FFF2"), Profile("FFE0", "FFE1", "FFE1")]
+    static var knownServices: [CBUUID] { profiles.map(\.service) }
     @Published private(set) var devices: [BLEDevice] = []
     @Published private(set) var scanState: BLEScanState = .idle
     @Published private(set) var advertisingEvidence: BLEAdvertisingEvidence?
@@ -128,6 +129,7 @@ enum BLEDiagnostic: Equatable {
     private var ready = false
     private var closed = false
     var isClosed: Bool { closed }
+    private(set) var didObserveDisconnect = false
     var permitsAutomaticRetry: Bool {
         switch diagnosticDetail {
         case .unauthorized, .poweredOff, .unavailable, .unsupportedProfile: false
@@ -632,12 +634,12 @@ extension BLETransport: @preconcurrency CBCentralManagerDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didConnect device: CBPeripheral) {
-        guard central === manager, device === peripheral, !closed, connectWaiter != nil else { return }
+        guard central === manager, device === peripheral, !closed, connectWaiter != nil, device.state == .connected else { return }
         device.discoverServices(nil)
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect device: CBPeripheral, error: Error?) {
-        guard central === manager, device === peripheral, !closed else { return }
+        guard central === manager, device === peripheral, !closed, device.state == .disconnected else { return }
         if retrievalDeadline != nil && connectWaiter != nil {
             reportBluetoothError(error)
             abandonRetrievedDevice(device)
@@ -647,11 +649,12 @@ extension BLETransport: @preconcurrency CBCentralManagerDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral device: CBPeripheral, error: Error?) {
-        guard central === manager, device === peripheral, !closed else { return }
+        guard central === manager, device === peripheral, !closed, device.state == .disconnected else { return }
         if retrievalDeadline != nil && connectWaiter != nil {
             reportBluetoothError(error)
             abandonRetrievedDevice(device)
         } else {
+            didObserveDisconnect = true
             fail(error ?? OBDError.disconnected, detail: error == nil ? .disconnected : nil)
         }
     }

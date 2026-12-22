@@ -36,7 +36,7 @@ public protocol CBCentralManagerDelegate: AnyObject {}
         item.state = .disconnecting
     }
     public func connect(_ item: CBPeripheral, options: [String:Any]?) {
-        precondition(item.state == .disconnected, "Overlap with a pending, retiring or live connection")
+        precondition(item.state == .disconnected || (item.state == .connected && linked.contains { $0 === item }), "Overlap with a pending, retiring or live connection")
         item.state = .connecting
         delays.append((options?[CBConnectPeripheralOptionStartDelayKey] as? NSNumber)?.doubleValue ?? 0)
     }

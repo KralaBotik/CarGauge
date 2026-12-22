@@ -23,6 +23,7 @@ public struct AdapterStandby: Codable, Equatable, Sendable {
         fileprivate static let delays: [TimeInterval] = [AdapterStandby.lostLinkDelay, 20, 40]
         public let started: Date
         public fileprivate(set) var attempt: Int
+        public fileprivate(set) var quickStep: Int?
 
         public func remaining(at now: Date) -> TimeInterval {
             let elapsed = now.timeIntervalSince(started)
@@ -32,15 +33,49 @@ public struct AdapterStandby: Codable, Equatable, Sendable {
     }
     public private(set) var recovery: Recovery?
 
+    /// Move the short background retries onto CoreBluetooth before iOS can
+    /// suspend the app. These replace (not supplement) the 2/8 second sleeps.
+    public mutating func beginBackgroundRecovery(at now: Date) -> Bool {
+        guard phase == .driving, recovery == nil, hasSpare else { return false }
+        phase = .waiting
+        recoveringDrive = true
+        departureRetries = nil
+        recovery = Recovery(started: now, attempt: 0, quickStep: 1)
+        notBefore = now + 2
+        return true
+    }
+
+    /// A distinct system signal permits bounded retries before engine evidence.
+    /// No new budget on process restart, duplicate intent or scene change.
+    public private(set) var departureRetries: Int?
+    public mutating func retryDeparture(at now: Date, pendingFailed: Bool = false) -> Bool {
+        let delays: [TimeInterval] = [1, 3, 8, 20]
+        guard phase == .waiting || phase == .checking, recovery == nil,
+              let lastTripSignal, let count = departureRetries, delays.indices.contains(count),
+              now >= lastTripSignal, now.timeIntervalSince(lastTripSignal) + delays[count] < 60,
+              pendingFailed || delay(at: now) == 0 else { return false }
+        phase = .waiting
+        departureRetries = count + 1
+        notBefore = now + delays[count]
+        return true
+    }
+
     /// Request a successor only after a concrete failure. Re-entry, scene
     /// changes and a pending connect are not failures and spend no attempts.
-    public mutating func retryDrive(at now: Date) -> Bool {
+    public mutating func retryDrive(at now: Date, pendingFailed: Bool = false) -> Bool {
         guard var budget = recovery, hasSpare,
               (recoveringDrive && (phase == .waiting || phase == .checking)) || phase == .driving,
-              delay(at: now) == 0, (1..<Recovery.delays.count).contains(budget.attempt) else { return false }
-        let delay = Recovery.delays[budget.attempt]
+              pendingFailed || delay(at: now) == 0, Recovery.delays.indices.contains(budget.attempt) else { return false }
+        let delay: TimeInterval
+        if budget.quickStep == 1 {
+            delay = 8
+            budget.quickStep = 2
+        } else {
+            delay = Recovery.delays[budget.attempt]
+            budget.attempt += 1
+            budget.quickStep = nil
+        }
         guard budget.remaining(at: now) > delay else { return false }
-        budget.attempt += 1
         recovery = budget
         phase = .waiting
         recoveringDrive = true
@@ -69,19 +104,29 @@ public struct AdapterStandby: Codable, Equatable, Sendable {
             guard phase == .checking || phase == .driving else { return .ignore }
             // A suspended task can still look "running" hours later. Only
             // an external event may retire it beyond both watchdog windows.
-            if silence < 90 { return .join }
+            if silence < 90 {
+                // didConnect can precede the intent. Join the same transport,
+                // but allow this departure to recover a failed initial handshake.
+                if phase == .checking, recovery == nil,
+                   lastTripSignal.map({ now.timeIntervalSince($0) >= 180 }) ?? true {
+                    lastTripSignal = now
+                    departureRetries = 0
+                }
+                return .join
+            }
         } else if phase != .waiting && phase != .held { return .ignore }
         if let lastTripSignal, (0..<180).contains(now.timeIntervalSince(lastTripSignal)) {
             return .duplicate
         }
         lastTripSignal = now
         let early = delay(at: now) > 0
-        if phase == .held || running {
+        if phase == .held || running || recovery?.remaining(at: now) == 0 {
             // Permit this explicit check, never a new chain of parked retries.
             recoveringDrive = false
             recovery = nil
             hasSpare = false
         }
+        departureRetries = recovery == nil ? 0 : nil
         phase = .waiting
         notBefore = nil
         if running { return .replaceStalled }
@@ -91,6 +136,7 @@ public struct AdapterStandby: Codable, Equatable, Sendable {
     public init(adapter: UUID) { self.adapter = adapter }
 
     public mutating func manualStop() {
+        departureRetries = nil
         recovery = nil
         phase = .paused
         notBefore = nil
@@ -98,6 +144,7 @@ public struct AdapterStandby: Codable, Equatable, Sendable {
     }
 
     public mutating func manualStart() {
+        departureRetries = nil
         recovery = nil
         phase = .checking
         notBefore = nil
@@ -140,11 +187,13 @@ public struct AdapterStandby: Codable, Equatable, Sendable {
     public mutating func engineObserved() {
         guard phase == .checking else { return }
         phase = .driving
+        departureRetries = nil
         recoveringDrive = false
         hasSpare = true
     }
 
     public mutating func hold() {
+        departureRetries = nil
         guard phase != .paused else { return }
         recovery = nil
         phase = .held
@@ -153,6 +202,7 @@ public struct AdapterStandby: Codable, Equatable, Sendable {
     }
 
     public mutating func release(at now: Date, linkLost: Bool) {
+        departureRetries = nil
         guard phase != .paused, phase != .held else { return }
         guard hasSpare else { hold(); return }
         recoveringDrive = linkLost && phase == .driving && recovery == nil

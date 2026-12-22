@@ -83,3 +83,52 @@ private func interrupted() -> AdapterStandby {
     plan.release(at: lost + 16, linkLost: false)
     #expect(plan.recovery == nil && !plan.recoveringDrive)
 }
+
+@Test func backgroundRetrySurvivesEarlyFailureRelaunchAndHasOneBudget() throws {
+    var plan = AdapterStandby(adapter: UUID())
+    plan.manualStart()
+    plan.engineObserved()
+    #expect(plan.beginBackgroundRecovery(at: lost) == true)
+    #expect(plan.delay(at: lost) == 2)
+    var now = lost
+    for wait in [8, 15, 20, 40] {
+        plan = try JSONDecoder().decode(AdapterStandby.self, from: JSONEncoder().encode(plan))
+        plan.restore(at: now)
+        #expect(plan.retryDrive(at: now) == false)
+        #expect(plan.retryDrive(at: now, pendingFailed: true) == true)
+        #expect(plan.delay(at: now) == Double(wait))
+        now += 1
+    }
+    #expect(plan.retryDrive(at: now, pendingFailed: true) == false)
+    plan.manualStop()
+    plan.restore(at: now)
+    #expect(plan.tripSignal(verified: plan.adapter, running: false, at: now + 500) == .ignore)
+    #expect(plan.retryDeparture(at: now, pendingFailed: true) == false)
+}
+
+@Test func freshDepartureAfterExpiredDriveDoesNotRenewOnDuplicateSignal() throws {
+    var plan = AdapterStandby(adapter: UUID())
+    let id = plan.adapter
+    plan.manualStart()
+    plan.engineObserved()
+    #expect(plan.beginBackgroundRecovery(at: lost) == true)
+    let signal = lost + 170.337
+    #expect(plan.tripSignal(verified: id, running: false, at: signal) == .awaitAdapter)
+    #expect(plan.recovery == nil)
+    var now = signal
+    for delay in [1, 3, 8, 20] {
+        #expect(plan.retryDeparture(at: now, pendingFailed: true) == true)
+        #expect(plan.delay(at: now) == Double(delay))
+        plan = try JSONDecoder().decode(AdapterStandby.self, from: JSONEncoder().encode(plan))
+        plan.restore(at: now)
+        #expect(plan.tripSignal(verified: id, running: false, at: now) == .duplicate)
+        now += Double(delay)
+    }
+    #expect(plan.retryDeparture(at: now) == false)
+    #expect(plan.takeConnection(id, verified: id, at: now) == true)
+    plan.engineObserved()
+    #expect(plan.departureRetries == nil)
+    plan.release(at: now, linkLost: false)
+    #expect(plan.delay(at: now) == 2100)
+    #expect(plan.retryDeparture(at: now + 2100) == false)
+}

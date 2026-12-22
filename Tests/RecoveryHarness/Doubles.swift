@@ -22,7 +22,7 @@ import CoreBluetooth
 }
 #endif
 @MainActor final class BLETransport: OBDTransport {
-  enum Diagnostic { case poweredOff, unauthorized, unavailable, unsupportedProfile, empty }
+  enum Diagnostic { case poweredOff, resetting, unauthorized, unavailable, unsupportedProfile, empty }
   var diagnosticDetail: Diagnostic = .empty
   var radioDidPowerOn: (@MainActor () -> Void)?
   var didReportBluetoothError: ((Int) -> Void)?
@@ -32,6 +32,7 @@ import CoreBluetooth
   var allowsSelectionScanning = true
   var restoreOnNewConnection = false
   var isClosed = false
+  var didObserveDisconnect = false
   var permitsAutomaticRetry = true
   var radioIsPoweredOn = true
 
@@ -39,6 +40,9 @@ import CoreBluetooth
   #if canImport(CoreBluetooth)
   static let knownServices = ["18F0"]
   static var lossStep = 0
+  static var onlyNoData = false
+  static var failHandshake = false
+  static var dropRadio = false
   private var adopted = false
   func adoptConnectedPeripheral(_ device: CBPeripheral, central: CBCentralManager) -> Bool {
     guard selectedID == device.identifier, device.state == .connected else { return false }
@@ -79,9 +83,20 @@ import CoreBluetooth
       try await Task.sleep(for: .seconds(timeout + 0.25))
     }
     #if canImport(CoreBluetooth)
+    if Self.failHandshake {
+      Self.failHandshake = false
+      try await Task.sleep(for: .milliseconds(350))
+      if Self.dropRadio {
+        diagnosticDetail = .poweredOff
+        permitsAutomaticRetry = false
+        isClosed = true
+        throw OBDError.adapter("Bluetooth off")
+      }
+      throw OBDError.timeout
+    }
     if command == "0105", Self.lossStep > 0 {
       Self.lossStep -= 1
-      if Self.lossStep == 0 { throw OBDError.disconnected }
+      if Self.lossStep == 0 && !Self.onlyNoData { didObserveDisconnect = true; isClosed = true; throw OBDError.disconnected }
       return "NO DATA\r>"
     }
     #endif
@@ -98,12 +113,14 @@ import CoreBluetooth
 #if !canImport(CoreBluetooth)
 @MainActor final class AdapterWait {
   enum Event {
-    case restored, waiting, radioOff, unavailable
-    case failed(Int?)
+    case restored, waiting
+    case failed(CarPlayDiagnosticJournal.Reason, Int?)
+    case trace(CarPlayDiagnosticJournal.Kind, CarPlayDiagnosticJournal.Reason?, Int?)
     case connected(BLETransport)
   }
   static var latest: AdapterWait?
   static var expedited = 0
+  func update(_ plan: AdapterStandby) {}
   func expedite(_ plan: AdapterStandby) { Self.expedited += 1 }
   private var callback: ((Event) -> Void)?
   var active: Bool { callback != nil }

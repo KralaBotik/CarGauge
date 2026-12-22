@@ -191,6 +191,7 @@ enum MeasurementPhase {
     private var recoveryExpiry: Task<Void, Never>?
     private var recoveryStability = RecoveryStability()
     private var driveStart = ContinuousClock.now
+    private var connectingSince: Double?
     private var confirmedOnLink = false
     private var firstCurrent: Set<String> = []
     private var lastCurrent: [String: Reading] = [:]
@@ -570,6 +571,7 @@ enum MeasurementPhase {
         runID = UUID()
         session?.cancel()
         session = nil
+        connectingSince = nil
         transport?.disconnect()
         transport = nil
         if resetBLE {
@@ -659,7 +661,15 @@ enum MeasurementPhase {
             }
         }
         if standby?.recoveringDrive == true { status = "Связь прервалась. Ждём возвращения адаптера." }
-        waiter.wait(for: standby) { [weak self] event in self?.handleWait(event) }
+        let owner = runID
+        waiter.wait(for: standby) { [weak self] event in
+            guard let self, self.runID == owner, self.waitingForAdapter, !self.manuallyStopped else {
+                if case .connected(let orphan) = event { orphan.disconnect() }
+                self?.logCarPlay(.ignoredCallback, session: owner, reason: .staleOwner)
+                return
+            }
+            self.handleWait(event)
+        }
     }
 
     private func handleWait(_ event: AdapterWait.Event) {
@@ -673,35 +683,52 @@ enum MeasurementPhase {
                     + ". Раньше — через автоматизацию CarPlay или вручную."
             } else { status = "Ожидаем сохранённый адаптер. При появлении связи проверим обороты." }
             logCarPlay(.bleWaiting)
-        case .radioOff:
-            logCarPlay(.standbyRadioOff, reason: .bluetoothUnavailable)
-            status = "Включите Bluetooth. Ожидание возобновится автоматически."
-        case .unavailable:
-            // No cached device, no permission, or an incompatible restoration.
-            logCarPlay(.bleError, reason: .bluetoothUnavailable)
-            holdStandby()
-        case .failed(let code):
-            logCarPlay(.bleError, reason: .coreBluetooth, code: code)
+        case .trace(let kind, let reason, let code):
+            logCarPlay(kind, reason: reason, code: code)
+            if reason == .radioOff { status = "Включите Bluetooth. Ожидание возобновится автоматически." }
+            if reason == .radioResetting { status = "Ждём перезапуска Bluetooth." }
+            if reason == .peripheralMissing { status = "Ждём сохранённый адаптер." }
+        case .failed(let reason, let code):
+            logCarPlay(.bleError, reason: reason, code: code)
+            switch reason {
+            case .radioUnsupported, .radioUnauthorized, .invalidHandoff, .prematureConnection:
+                holdStandby(reason)
+                return
+            default: break
+            }
             if standby?.recoveringDrive == true {
-                logCarPlay(.driveRecoveryFailed, reason: .coreBluetooth, code: code)
-                if continueDriveRecovery(reason: .coreBluetooth) { return }
+                logCarPlay(.driveRecoveryFailed, reason: reason, code: code)
+                if continueDriveRecovery(reason: reason) { return }
                 if recoveryExpiry != nil { endActivity() }
             }
+            if retryDeparture(reason) { return }
+            logCarPlay(.adapterRetryExhausted, reason: reason)
             if standby?.hasSpare == true {
                 standby?.release(at: .now, linkLost: false)
                 submitWait()
-            } else { holdStandby() }
+            } else { holdStandby(reason) }
         case .connected(let link):
             guard !isRunning, !isAdapterSetupOpen, let identifier = link.selectedID,
                   standby?.takeConnection(identifier, verified: adapterPreferences.verifiedID, at: .now) == true else {
                 link.disconnect()
-                if !isRunning { holdStandby() }
+                if !isRunning { holdStandby(.invalidHandoff) }
                 return
             }
+            logCarPlay(.handoff, code: standby?.departureRetries)
             preparePresentationOnce()
             start(preservingHistory: standby?.recoveringDrive == true, adopted: link)
             logCarPlay(.autonomyAdapterConnected)
         }
+    }
+
+    private func retryDeparture(_ reason: CarPlayDiagnosticJournal.Reason) -> Bool {
+        guard var plan = standby, plan.adapter == monitoringTargetID, !manuallyStopped,
+              !isAdapterSetupOpen, plan.retryDeparture(at: .now, pendingFailed: !isRunning) else { return false }
+        if isRunning { stopSession() }
+        standby = plan
+        logCarPlay(.adapterRetry, reason: reason, code: plan.departureRetries)
+        submitWait()
+        return true
     }
 
     /// One budget covers a failed system connect, an ELM timeout after
@@ -711,7 +738,7 @@ enum MeasurementPhase {
               !isAdapterSetupOpen, plan.recovery != nil else { return false }
         let now = Date()
         guard driveStart.duration(to: .now) < .seconds(VehicleSessionPolicy.maximumSessionTime),
-              plan.retryDrive(at: now), let budget = plan.recovery else {
+              plan.retryDrive(at: now, pendingFailed: !isRunning), let budget = plan.recovery else {
             logCarPlay(.driveRecoveryExhausted, reason: reason)
             return false
         }
@@ -727,12 +754,17 @@ enum MeasurementPhase {
         return true
     }
 
-    private func holdStandby() {
+    private func holdStandby(_ reason: CarPlayDiagnosticJournal.Reason? = nil) {
         if recoveryExpiry != nil { endActivity() }
         standby?.hold()
-        logCarPlay(.standbyHeld)
+        logCarPlay(.standbyHeld, reason: reason)
         phase = .parked
-        status = "Автопроверка приостановлена. Следующий запуск — через автоматизацию CarPlay или вручную."
+        switch reason {
+        case .radioUnauthorized: status = "Разрешите Bluetooth для CarGauge в настройках iPhone."
+        case .radioUnsupported: status = "Устройство не поддерживает Bluetooth LE."
+        case .profileUnsupported: status = "Адаптер не поддерживается."
+        default: status = "Автопроверка приостановлена. Следующий запуск — через автоматизацию CarPlay или вручную."
+        }
     }
 
     private func returnToStandby(linkLost: Bool = false) {
@@ -756,21 +788,33 @@ enum MeasurementPhase {
             logCarPlay(.tripSignalIgnored, reason: .denied)
             return
         }
-        guard systemControlDeadline == nil else { logCarPlay(.tripSignalDuplicate); return }
+        let tick = DriveClock.now
+        let silence = max(0, tick - lastRunProgress)
+        logCarPlay(.tripSignalReceived, reason: sceneIsActive ? nil : .background,
+                   code: Int(min(86400, silence) * 1000))
+        guard !isAwaitingSystemControl else { logCarPlay(.tripSignalDuplicate); return }
+        systemControlDeadline = nil
+        // A just-started BLE operation is progress for ownership only. It
+        // cannot freshen coolant, RPM or the last engine observation.
+        let progress = phase == .connecting ? max(lastRunProgress, connectingSince ?? 0) : lastRunProgress
         let action = plan.tripSignal(verified: adapterPreferences.verifiedID, running: isRunning,
-                                     at: .now, silence: DriveClock.now - lastRunProgress)
+                                     at: .now, silence: tick - progress)
         switch action {
         case .ignore: logCarPlay(.tripSignalIgnored, reason: .denied); return
         case .duplicate: logCarPlay(.tripSignalDuplicate); return
-        case .join: logCarPlay(.tripSignalJoined)
+        case .join:
+            if standby != plan { standby = plan }
+            logCarPlay(.tripSignalJoined)
         case .awaitAdapter, .expedite, .replaceStalled:
             if action == .replaceStalled {
+                logCarPlay(.tripSignalReplaced, reason: .stale)
                 logCarPlay(.pollStopped, reason: .stale)
                 stopSession()
             }
             standby = plan
             logCarPlay(action == .expedite ? .tripSignalExpedited : .tripSignalWaiting)
             if action == .expedite { waiter.expedite(plan) }
+            else { waiter.update(plan) }
             submitWait()
         }
         // BLE remains armed independently, including on ActivityKit failure.
@@ -795,30 +839,15 @@ enum MeasurementPhase {
         guard systemControlDeadline == nil else { throw MonitoringControlError.inProgress }
         let limit = ContinuousClock.now.advanced(by: .seconds(AutonomousStartProbePolicy.observationLimit))
         systemControlDeadline = limit
-        defer { systemControlDeadline = nil }
+        defer { if systemControlDeadline == limit { systemControlDeadline = nil } }
         logCarPlay(.monitoringControlInvoked)
-        if automatic {
-            // Wait for the existing BLE handoff. No second central, no scan,
-            // no timer beyond this particular intent's observation window.
-            while !isRunning && waitingForAdapter && standby?.adapter == target && ContinuousClock.now < limit {
-                do { try await Task.sleep(for: .milliseconds(120)) }
-                catch {
-                    logCarPlay(.monitoringControlFailed, reason: .interrupted)
-                    throw error
-                }
-            }
-            guard isRunning, automaticSession, standby?.adapter == target else {
-                logCarPlay(.monitoringControlFailed, reason: .noData)
-                throw MonitoringControlError.noTelemetry
-            }
-        }
-        let startedHere = !isRunning
+        let startedHere = !automatic && !isRunning
         if startedHere {
             start(preservingHistory: true)
             if !automaticSession { unverifiedControlOwner = runID }
             if !sceneIsActive { backgroundSince = .now }
         }
-        let owner = runID
+        var owner = runID
         var succeeded = false
         var failure: CarPlayDiagnosticJournal.Reason = .timeLimit
         defer {
@@ -831,6 +860,28 @@ enum MeasurementPhase {
             if Task.isCancelled {
                 failure = .interrupted
                 throw CancellationError()
+            }
+            // The grant belongs to this invocation and adapter, not to the
+            // first transport. A failed handshake can change the run ID.
+            if automatic {
+                guard systemControlDeadline == limit, adapterPreferences.verifiedID == target,
+                      !manuallyStopped, !isAdapterSetupOpen, standby?.adapter == target,
+                      pendingAdapterID == nil, source == .vehicle else {
+                    failure = .interrupted
+                    throw MonitoringControlError.noTelemetry
+                }
+                if !isRunning && waitingForAdapter {
+                    failure = .intentExpired
+                    do { try await Task.sleep(for: .milliseconds(120)) }
+                    catch { failure = .interrupted; throw error }
+                    continue
+                }
+                guard automaticSession else {
+                    failure = .pendingAdapter
+                    throw MonitoringControlError.noTelemetry
+                }
+                owner = runID
+                failure = .timeLimit
             }
             guard runID == owner, isRunning, !isAdapterSetupOpen else {
                 failure = .noData
@@ -1018,6 +1069,7 @@ enum MeasurementPhase {
                 phase = .connecting
                 status = "Подключение…"
                 adapterStage = "Связь по Bluetooth"
+                connectingSince = DriveClock.now
                 logCarPlay(.bleConnecting)
                 presentation.setLinkStatus(ble: "Подключение", obd: "Ожидание")
                 try await link.connect()
@@ -1270,13 +1322,26 @@ enum MeasurementPhase {
                 guard !Task.isCancelled, id == runID else { return }
                 evidence.disconnected(at: DriveClock.now)
                 let timeout = error as? OBDError == .timeout || error is SupplementaryTimeout
-                if let command = client.lastCommand {
-                    logCarPlay(timeout ? .obdTimeout : .obdError, command: command,
-                               reason: timeout ? .timeout : .transport)
-                } else {
-                    logCarPlay(.bleError, reason: timeout ? .timeout : .transport)
+                let reason: CarPlayDiagnosticJournal.Reason
+                switch error as? OBDError {
+                case .noData: reason = .noData
+                case .malformedResponse, .ambiguousResponse, .unsupported: reason = .invalidResponse
+                default:
+                    switch ble.diagnosticDetail {
+                    case .unauthorized: reason = .radioUnauthorized
+                    case .poweredOff: reason = .radioOff
+                    case .resetting: reason = .radioResetting
+                    case .unavailable: reason = .radioUnsupported
+                    case .unsupportedProfile: reason = .profileUnsupported
+                    default: reason = timeout ? .timeout : .transport
+                    }
                 }
-                logCarPlay(.bleDisconnected, reason: timeout ? .timeout : .transport)
+                if let command = client.lastCommand {
+                    logCarPlay(timeout ? .obdTimeout : .obdError, command: command, reason: reason)
+                } else {
+                    logCarPlay(.bleError, reason: reason)
+                }
+                logCarPlay(ble.didObserveDisconnect ? .bleDisconnected : .linkReleased, reason: reason)
                 presentation.setLinkStatus(ble: "Нет связи", obd: "Нет данных")
                 presentation.markActivityStale()
                 logFuel(nil)
@@ -1310,19 +1375,48 @@ enum MeasurementPhase {
                 #endif
                 let avoidWake = automaticSession && (evidence.lastWasZero || evidence.expired(at: DriveClock.now)
                     || (!evidence.lostWhileRunning && (error as? OBDError) == .noData))
+                // A powered-off radio cannot reconnect in the transport.
+                // Keep one passive manager for the next poweredOn instead.
+                let canRearm = ble.permitsAutomaticRetry || reason == .radioOff
+                if automaticSession && [.radioUnauthorized, .radioUnsupported, .profileUnsupported].contains(reason) {
+                    logCarPlay(.pollStopped, reason: reason)
+                    stopSession()
+                    holdStandby(reason)
+                    return
+                }
                 if automaticSession, standby?.recovery != nil {
                     // Do not allocate a fresh foreground/background retry
                     // budget each time a restored GATT connection fails.
-                    let reason: CarPlayDiagnosticJournal.Reason = timeout ? .timeout : .transport
                     if !confirmedOnLink {
                         logCarPlay(.driveRecoveryHandshakeFailed, command: client.lastCommand, reason: reason)
                     }
-                    if shouldRetry, !avoidWake, ble.permitsAutomaticRetry,
+                    if shouldRetry, !avoidWake, canRearm,
                        continueDriveRecovery(reason: reason) { return }
                     logCarPlay(.pollStopped, reason: reason)
                     stopSession()
                     returnToStandby()
                     return
+                }
+                if automaticSession, shouldRetry, !avoidWake, canRearm {
+                    if !sceneIsActive || reason == .radioOff, evidence.lostWhileRunning, var plan = standby,
+                       plan.beginBackgroundRecovery(at: .now) {
+                        // Register a delayed system connection now. A sleeping
+                        // process cannot initiate a connection on a Swift timer.
+                        let keep = presentation.hasActiveHandle
+                        if keep { retainInterruptedCard(for: AdapterStandby.Recovery.lifetime) }
+                        logCarPlay(.driveRecoveryWaiting, reason: reason, code: 2)
+                        stopSession(preserveCard: keep)
+                        standby = plan
+                        submitWait()
+                        return
+                    }
+                    if !confirmedOnLink, standby?.departureRetries != nil {
+                        if retryDeparture(reason) { return }
+                        logCarPlay(.adapterRetryExhausted, reason: reason)
+                        stopSession()
+                        returnToStandby()
+                        return
+                    }
                 }
                 guard shouldRetry, !avoidWake, source == .simulator || ble.permitsAutomaticRetry,
                       let seconds = retryBudget.nextDelay(inForeground: sceneIsActive,
@@ -1353,8 +1447,17 @@ enum MeasurementPhase {
                     attemptedAutoActivity = false
                     activityWasAutomatic = false
                 }
+                let due = DriveClock.now + seconds
                 do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
                 guard !Task.isCancelled, id == runID else { return }
+                let late = max(0, DriveClock.now - due)
+                logCarPlay(.retryWoke, code: Int(min(86400, late) * 1000))
+                if automaticSession, evidence.expired(at: DriveClock.now) {
+                    logCarPlay(.retrySuppressed, reason: .stale)
+                    stopSession()
+                    returnToStandby()
+                    return
+                }
                 if (!sceneIsActive && !canRecoverInBackground) || (source == .vehicle && !autoConnect && !automaticSession) {
                     finishFailure(error)
                     return

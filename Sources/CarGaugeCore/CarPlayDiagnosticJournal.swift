@@ -21,10 +21,17 @@ public actor CarPlayDiagnosticJournal {
         case tripSignalIgnored, tripSignalDuplicate, tripSignalJoined, tripSignalWaiting, tripSignalExpedited
         case tripActivitySkipped, tripActivityReused
         case monitoringControlInvoked, monitoringControlFailed
+        case retryWoke, retrySuppressed, pendingSubmitted, pendingCompleted, linkReleased, pendingCancelled, pendingRetired
+        case adapterLookup, adapterLookupRetry, adapterRetry, adapterRetryExhausted
+        case centralState, tripSignalReceived, tripSignalReplaced, ignoredCallback, handoff
     }
 
     public enum Reason: String, Codable, Sendable {
         case manual, engineOff, bluetoothUnavailable, transport, coreBluetooth, timeout, invalidResponse
+        case peripheralMissing, cachedPeripheral, connectedPeripheral, peripheralStateUnknown
+        case profileUnsupported, radioResetting, radioOff, radioUnsupported, radioUnauthorized, radioUnknown
+        case prematureConnection, invalidHandoff, handoffLost, staleOwner, retiringConnection
+        case connectFailed, pendingDisconnected, pendingTimeout, intentExpired, pendingAdapter
         case noData, outOfRange, background, stale, timeLimit, denied, interrupted, unknown, activityVisibility
     }
 

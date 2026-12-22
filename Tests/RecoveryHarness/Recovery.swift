@@ -34,6 +34,14 @@ import Foundation
     precondition(BLETransport.connects == 1 && model.activityIsRunning)
     model.sceneChanged(active: false, background: true)
     BLETransport.timeouts = 3
+    for quickStep in 1...2 {
+      try await wait(seconds: 15) {
+        model.waitingForAdapter && model.standby?.recovery?.quickStep == quickStep
+      }
+      precondition(TelemetryPresentation.stale && model.coolant == nil)
+      try await wait(seconds: 10) { model.standby?.delay(at: .now) == 0 }
+      AdapterWait.latest?.emit(.connected(BLETransport(targetID: adapter)))
+    }
     try await wait(seconds: 25) { model.waitingForAdapter && !model.isRunning }
     precondition(model.standby?.recoveringDrive == true && BLETransport.timeouts == 0)
     precondition(model.coolant == nil && model.supplementary == nil && TelemetryPresentation.stale)
@@ -43,7 +51,7 @@ import Foundation
     let scenario = CommandLine.arguments.last!
     if scenario == "failed" || scenario == "late" {
       if scenario == "failed" {
-        AdapterWait.latest?.emit(.failed(8))
+        AdapterWait.latest?.emit(.failed(.connectFailed, 8))
       } else {
         BLETransport.delayReset = true
         AdapterWait.latest?.emit(.connected(BLETransport(targetID: adapter)))
