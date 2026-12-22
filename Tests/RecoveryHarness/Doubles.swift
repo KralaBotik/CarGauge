@@ -12,11 +12,15 @@ extension URL {
   init(archive: TelemetryArchive, testData: Bool) {}
   func refresh() async {}
 }
+#if canImport(CoreBluetooth)
+import CoreBluetooth
+#else
 @MainActor enum CarPlayRuntimeJournal {
   static let journal = CarPlayDiagnosticJournal(
     directory: URL.applicationSupportDirectory.appending(path: "Journal"),
     appVersion: "recovery-test", osVersion: "Linux")
 }
+#endif
 @MainActor final class BLETransport: OBDTransport {
   enum Diagnostic { case poweredOff, unauthorized, unavailable, unsupportedProfile, empty }
   var diagnosticDetail: Diagnostic = .empty
@@ -32,6 +36,17 @@ extension URL {
   var radioIsPoweredOn = true
 
   static var delayReset = false
+  #if canImport(CoreBluetooth)
+  static let knownServices = ["18F0"]
+  static var lossStep = 0
+  private var adopted = false
+  func adoptConnectedPeripheral(_ device: CBPeripheral, central: CBCentralManager) -> Bool {
+    guard selectedID == device.identifier, device.state == .connected else { return false }
+    central.delegate = nil
+    adopted = true
+    return true
+  }
+  #endif
   static var timeouts = 0
   static var connects = 0
   static var disconnects = 0
@@ -46,6 +61,9 @@ extension URL {
   func cancelDiscovery() {}
   func connect() async throws {
     Self.connects += 1
+    #if canImport(CoreBluetooth)
+    if !adopted { try await Task.sleep(for: .seconds(2)) }
+    #endif
     try await adapter.connect()
   }
   func disconnect() {
@@ -60,6 +78,13 @@ extension URL {
       // Simulate delivery after a suspended deadline task and callback queue.
       try await Task.sleep(for: .seconds(timeout + 0.25))
     }
+    #if canImport(CoreBluetooth)
+    if command == "0105", Self.lossStep > 0 {
+      Self.lossStep -= 1
+      if Self.lossStep == 0 { throw OBDError.disconnected }
+      return "NO DATA\r>"
+    }
+    #endif
     if Self.timeouts > 0 {
       Self.timeouts -= 1
       throw OBDError.timeout
@@ -70,6 +95,7 @@ extension URL {
     return reply
   }
 }
+#if !canImport(CoreBluetooth)
 @MainActor final class AdapterWait {
   enum Event {
     case restored, waiting, radioOff, unavailable
@@ -94,6 +120,7 @@ extension URL {
   }
   func cancel() { callback = nil }
 }
+#endif
 @MainActor final class TelemetryPresentation {
   weak var outside: OutsideMonitor?
   enum Event { case started, submitting, updateReturned, stale, ended, observedEnd, dismissed }

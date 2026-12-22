@@ -1,0 +1,43 @@
+// Linux delegate driver. The central does not deliver any events on its own.
+import Foundation
+
+public let CBCentralManagerOptionRestoreIdentifierKey = "id"
+public let CBCentralManagerOptionShowPowerAlertKey = "alert"
+public let CBConnectPeripheralOptionStartDelayKey = "delay"
+public let CBCentralManagerRestoredStatePeripheralsKey = "peers"
+public enum CBManagerState: Int { case unknown, resetting, unsupported, unauthorized, poweredOff, poweredOn }
+public enum CBPeripheralState: Int { case disconnected, connecting, connected, disconnecting }
+public protocol CBCentralManagerDelegate: AnyObject {}
+@MainActor public final class CBPeripheral {
+    public let identifier: UUID
+    public var state: CBPeripheralState = .disconnected
+    public init(_ id: UUID) { identifier = id }
+}
+@MainActor public final class CBCentralManager {
+    public static var latest: CBCentralManager?
+    public weak var delegate: (any CBCentralManagerDelegate)?
+    public var state: CBManagerState = .poweredOn
+    public var cached: [CBPeripheral] = []
+    public var linked: [CBPeripheral] = []
+    public var lookups = 0
+    public var delays: [Double] = []
+    public var cancellations = 0
+    public init(delegate: any CBCentralManagerDelegate, queue: DispatchQueue, options: [String:Any]) {
+        self.delegate = delegate
+        Self.latest = self
+    }
+    public func retrievePeripherals(withIdentifiers ids: [UUID]) -> [CBPeripheral] {
+        lookups += 1
+        return cached.filter { ids.contains($0.identifier) }
+    }
+    public func retrieveConnectedPeripherals(withServices services: [String]) -> [CBPeripheral] { linked }
+    public func cancelPeripheralConnection(_ item: CBPeripheral) {
+        cancellations += 1
+        item.state = .disconnecting
+    }
+    public func connect(_ item: CBPeripheral, options: [String:Any]?) {
+        precondition(item.state == .disconnected, "Overlap with a pending, retiring or live connection")
+        item.state = .connecting
+        delays.append((options?[CBConnectPeripheralOptionStartDelayKey] as? NSNumber)?.doubleValue ?? 0)
+    }
+}
