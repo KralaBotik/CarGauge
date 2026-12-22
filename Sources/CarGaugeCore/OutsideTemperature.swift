@@ -8,7 +8,18 @@ public struct OutsideTemperature: Codable, Hashable, Sendable {
     public let source: Source
     public let city: String?
 
-    public init(celsius: Double, date: Date, source: Source, city: String? = nil) {
+    private let ownerCheck: Bool?
+    public var checkedECU: Bool { source == .obd && ownerCheck == true }
+    public var caption: String {
+        switch source {
+        case .obd: checkedECU ? "ЭБУ" : "ЭБУ · не проверено"
+        case .city: city ?? "Город"
+        case .nearby: "Погода рядом"
+        }
+    }
+
+    public init(celsius: Double, date: Date, source: Source, city: String? = nil, checked: Bool = false) {
+        ownerCheck = source == .obd && checked ? true : nil
         self.celsius = celsius
         self.date = date
         self.source = source
@@ -27,13 +38,13 @@ public struct OutsideTemperature: Codable, Hashable, Sendable {
         switch source {
         case .city: return city?.isEmpty == false
         case .nearby: return true
-        case .obd: return celsius > -40 && celsius <= 60 && celsius.rounded() == celsius
+        case .obd: return celsius >= -40 && celsius <= 60 && celsius.rounded() == celsius
         }
     }
 
     public var origin: String {
         switch source {
-        case .obd: "OBD · 0146"
+        case .obd: checkedECU ? "0146 · сверено владельцем" : "0146 · показание ЭБУ не проверено"
         case .nearby: "Примерное местоположение"
         case .city: city ?? "Город"
         }
@@ -90,7 +101,18 @@ public struct AmbientProbe: Sendable, Equatable {
     }
 
     public func verified(confirmed: Bool, at now: Date, tick: Double) -> OutsideTemperature? {
-        stable && confirmed ? candidate(at: now, tick: tick) : nil
+        guard stable, confirmed, let item = candidate(at: now, tick: tick) else { return nil }
+        return OutsideTemperature(celsius: item.celsius, date: item.date, source: .obd, checked: true)
+    }
+
+    /// The display accepts the first real reply. This does not bypass the stricter
+    /// gates for comparison, diagnostics or confirmation with a reference.
+    public func display(confirmed: Bool, at now: Date, tick: Double) -> OutsideTemperature? {
+        if let checked = verified(confirmed: confirmed, at: now, tick: tick) { return checked }
+        guard let last, last.isFresh(at: tick, within: DriveSignal.ambient.displayLifetime),
+              last.bytes.count == 1, let v = last.value, v == Double(last.bytes[0]) - 40 else { return nil }
+        let item = OutsideTemperature(celsius: v, date: last.timestamp, source: .obd)
+        return item.fresh(at: now) ? item : nil
     }
 }
 
@@ -148,5 +170,47 @@ public enum OutsideWeather {
         guard response.current_units["temperature_2m"] == "°C", response.current_units["time"] == "unixtime",
               response.utc_offset_seconds == 0, value.fresh(at: now) else { throw URLError(.cannotParseResponse) }
         return value
+    }
+}
+
+/// Advances only on completed wire attempts. Re-reading a published value,
+/// repainting the view and waiting for the bus cannot extend the observed span.
+public struct AmbientResponses: Sendable {
+    public private(set) var successes = 0
+    public private(set) var failures = 0
+    public private(set) var minimum: Int?
+    public private(set) var maximum: Int?
+    public private(set) var lastSuccess: DriveReading?
+    public private(set) var lastFailed = false
+    public private(set) var unchangedSeconds: TimeInterval = 0
+    private var lastAttempt: Double?
+    private var since: Double?
+    public init() {}
+
+    public mutating func record(_ sample: DriveReading) {
+        guard sample.signal == .ambient, sample.monotonic.isFinite,
+              sample.monotonic > (lastAttempt ?? -.infinity) else { return }
+        lastAttempt = sample.monotonic
+        guard sample.quality == .received, sample.bytes.count == 1,
+              sample.value == Double(sample.bytes[0]) - 40 else {
+            failures += 1
+            lastFailed = true
+            since = nil
+            unchangedSeconds = 0
+            return
+        }
+        let v = Int(sample.bytes[0]) - 40
+        if let old = lastSuccess, old.bytes == sample.bytes, let since,
+           sample.monotonic - old.monotonic < DriveSignal.ambient.displayLifetime {
+            unchangedSeconds = sample.monotonic - since
+        } else {
+            since = sample.monotonic
+            unchangedSeconds = 0
+        }
+        lastFailed = false
+        lastSuccess = sample
+        successes += 1
+        minimum = min(minimum ?? v, v)
+        maximum = max(maximum ?? v, v)
     }
 }

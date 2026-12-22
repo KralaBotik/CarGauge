@@ -7,7 +7,7 @@ output="$2"
 derived="$3"
 old="$output/Legacy"
 bundle=com.cargauge.prototype
-base=e84597271f0c905c56e021df7425533d46305130
+base=6a21973cad4de49e2af90498ce8b4decdfa90322
 
 mkdir -p "$old"
 git archive "$base" | tar -xf - -C "$old"
@@ -76,6 +76,8 @@ with sqlite3.connect(history.as_uri() + "?mode=rw", uri=True) as db:
                ("odometer", odometer["id"], 1778307200.0, json.dumps(odometer).encode("utf-8")))
     db.executescript("""
     INSERT INTO trip(id,owner,started_utc,last_utc,finish) VALUES(908,'upgrade-ci',100,105,'engine_stopped');
+    INSERT INTO outside_sample(trip_id,utc,source,city,degrees,first_seen)
+      VALUES(908,103,'city','Миасс',-18,104);
     INSERT INTO frame(id,trip_id,utc,elapsed,observed,km,base_litres,litres,idle,discontinuous)
       VALUES(909,908,104,4,4,.04,.001,.002,0,0);
     INSERT INTO reading(frame_id,signal,utc,offset,value,quality,bytes)
@@ -96,7 +98,7 @@ import plistlib
 import sys
 from pathlib import Path
 
-for app, build in zip(sys.argv[1:3], ["24", "25"], strict=True):
+for app, build in zip(sys.argv[1:3], ["25", "26"], strict=True):
     version = "0.9.2"
     info = plistlib.loads((Path(app) / "Info.plist").read_bytes())
     assert info["CFBundleVersion"] == build
@@ -110,7 +112,7 @@ assert p["appearance"] == "light" and p["autoConnect"] is False and p["autoLiveA
 assert json.loads(p["verifiedOBDAdapter"])["id"] == "00000000-0000-0000-0000-000000000001"
 assert json.loads(p["thermalThresholds"])["warning"] == 108
 assert json.loads(p["verifiedOBDAdapter"])["name"] == "Vgate iCar Pro BLE (CI)"
-print("VERIFIED: CarGauge 0.9.2 (24) -> 0.9.2 (25) update preserved preferences and verified adapter")
+print("VERIFIED: CarGauge 0.9.2 (25) -> 0.9.2 (26) update preserved preferences and verified adapter")
 PY
 # Xcode may reinstall the test app and move its data container. Verify the
 # database through a direct launch of the actual upgraded app first.
@@ -131,7 +133,8 @@ while True:
             version = db.execute("PRAGMA user_version").fetchone()
             last_state = f"user_version={version[0]}"
             if version == (2,):
-                assert db.execute("SELECT COUNT(*) FROM outside_sample").fetchone() == (0,)
+                assert db.execute("SELECT COUNT(*) FROM air_reference").fetchone() == (0,)
+                assert db.execute("SELECT city,degrees FROM outside_sample WHERE trip_id=908").fetchone() == ("Миасс",-18.0)
                 assert db.execute("PRAGMA quick_check").fetchone() == ("ok",)
                 assert db.execute("SELECT owner, finish FROM trip WHERE id=908").fetchone() == ("upgrade-ci", "engine_stopped")
                 assert db.execute("SELECT value, bytes FROM reading WHERE frame_id=909").fetchone() == (90.0, "82")

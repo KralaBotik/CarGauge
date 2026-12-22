@@ -16,8 +16,8 @@ struct OutsideCaption: View {
     var showSymbol = true
 
     var body: some View {
-        let place = item.city.map { compact && $0.count > 9 ? "Город" : $0 } ?? "За бортом"
-        let symbol = showSymbol && item.celsius < 0 ? "❄️ " : ""
+        let place = item.city.map { compact && $0.count > 9 ? "Город" : $0 } ?? item.caption
+        let symbol = showSymbol && item.celsius < 0 && !(compact && item.source == .obd) ? "❄️ " : ""
         HStack(spacing: compact ? 3 : 6) {
             Text(verbatim: "\(symbol)\(place) \(item.degrees)")
                 .monospacedDigit()

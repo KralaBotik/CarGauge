@@ -3,6 +3,19 @@ import XCTest
 
 #if DEBUG && !CARGAUGE_BASIC
 final class CarPlayGlanceUITests: XCTestCase {
+    @MainActor func testUnverifiedECUIsLabelledAcrossSizes() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-appearance", "dark", "--glance-preview-fixture", "--carplay-layout-fixture", "--outside-fixture-ecu"]
+        app.launch()
+        for card in surfaces(in: app) {
+            let text = card.label
+            XCTAssertTrue(text.contains("92") && text.contains("−18"), text)
+            XCTAssertTrue(text.contains("ЭБУ") && text.contains("не проверено"), text)
+            XCTAssertFalse(text.contains("Миасс"), text)
+        }
+        capture(app, "94-CarPlay-ECU")
+    }
+
     @MainActor func testCarPlayTemperatureAndStatusAcrossSizes() {
         let app = launch("dark")
         let cards = surfaces(in: app)

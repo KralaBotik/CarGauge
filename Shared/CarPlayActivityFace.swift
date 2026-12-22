@@ -236,7 +236,9 @@ struct CarPlayLayoutFixture: View {
                                  observedAt: time - 2, expiresAt: time + (scenario == .fuelExpired ? -1 : 7))
         let diagnostics: CarPlayActivityDiagnostics? = scenario == .diagnosis
             ? .init(publication: 42, ble: "Подключён", obd: "Есть ответ") : nil
-        let air = OutsideTemperature(celsius: -24, date: time - 600, source: .city, city: "Миасс")
+        let air = ProcessInfo.processInfo.arguments.contains("--outside-fixture-ecu")
+            ? OutsideTemperature(celsius: -18, date: time - 2, source: .obd)
+            : OutsideTemperature(celsius: -24, date: time - 600, source: .city, city: "Миасс")
         return .init(coolant: scenario.coolant, sampleDate: time - (scenario == .oldCoolant ? 40 : 2),
                      level: scenario.level, fuel: fuel,
                      temperaturePoints: [.init(ageSeconds: 2, value: 92, startsSegment: true)],

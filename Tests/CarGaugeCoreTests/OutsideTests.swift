@@ -115,3 +115,102 @@ private let epoch = Date(timeIntervalSince1970: 1797883200)
     #expect(try db.scalar("SELECT COUNT(*) FROM reading") == 0)
     #expect(try db.scalar("SELECT COUNT(*) FROM pragma_table_info('outside_sample') WHERE name NOT IN ('trip_id','source','utc','first_seen','degrees','city')") == 0)
 }
+
+@Test func ambientUsesSpareSerialBudgetInBackground() {
+    var plan = VehiclePollPlan()
+    for page in OBDSupportPage.allCases {
+        plan.record(page: page, bits: VehiclePollPlan.referenceMasks[page.base]!)
+    }
+    var sent = [Double]()
+    for t in stride(from: 0, to: 600, by: 2) {
+        let now = Double(t)
+        let turn = plan.next(at: now, background: true, timeBudget: 0.61)
+        for signal in turn {
+            plan.started(signal, at: now)
+            plan.completed(signal, at: now + 0.15, received: true)
+            if signal == .ambient { sent.append(now) }
+        }
+    }
+    print("0146 / 600s background", sent)
+    #expect(sent.count >= 17)
+    #expect((sent.first ?? 600) < 15)
+    for (a,b) in zip(sent,sent.dropFirst()) { #expect((30...36).contains(b-a)) }
+    #expect(!plan.next(at: 700, background: true, excluding: [.ambient]).contains(.ambient))
+    #expect(plan.next(at: 702, background: true, timeBudget: 0.01).isEmpty)
+}
+
+@Test func actualAmbientResponsesAdvanceOnlyOnWire() throws {
+    var probe = AmbientProbe()
+    var stats = AmbientResponses()
+    func sample(_ seconds: Double, _ response: String = "41 46 16") throws -> DriveReading {
+        try .decode(.ambient, response: response, timestamp: epoch + seconds, monotonic: seconds)
+    }
+    for i in 0...6 {
+        let t = Double(i * 30)
+        let r = try sample(t)
+        probe.receive(r, advertised: true)
+        stats.record(r)
+        stats.record(r)
+        let raw = try #require(probe.display(confirmed: false, at: epoch + t, tick: t))
+        #expect(raw.celsius == -18 && !raw.checkedECU)
+        #expect(raw.caption.contains("не проверено"))
+        #expect(raw.date == epoch + t)
+        #expect(stats.successes == i+1 && stats.unchangedSeconds == t)
+        #expect(stats.lastSuccess?.ambientReply == "41 46 16")
+    }
+    #expect(probe.display(confirmed: true, at: epoch + 180, tick: 180)?.checkedECU == true)
+    #expect(probe.display(confirmed: false, at: epoch + 255, tick: 255) == nil)
+    #expect(stats.unchangedSeconds == 180)
+    stats.record(try sample(270))
+    #expect(stats.unchangedSeconds == 0)
+    for (i,q) in [DriveReading.Quality.noData, .malformed, .ambiguous, .timeout, .linkFailure].enumerated() {
+        let t = 300 + Double(i)
+        let r = DriveReading(signal: .ambient, value: nil, bytes: [], timestamp: epoch + t, monotonic: t, quality: q)
+        stats.record(r)
+        probe.receive(r, advertised: true)
+        #expect(probe.display(confirmed: false, at: epoch+t, tick: t) == nil)
+    }
+    #expect(stats.lastFailed && stats.failures == 5 && stats.successes == 8)
+    #expect(stats.lastSuccess?.timestamp == epoch + 270)
+    stats.record(try sample(335, "414614"))
+    stats.record(try sample(365, "414618"))
+    #expect(stats.minimum == -20 && stats.maximum == -16 && stats.unchangedSeconds == 0)
+}
+
+@Test func airHistorySeparatesRawECUFromTrustedInputsAndCachedWeather() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let url = dir.appendingPathComponent("History.sqlite3")
+    let owner = UUID()
+    let weather = OutsideTemperature(celsius: -19.1, date: epoch - 60, source: .city, city: "Миасс")
+    do {
+        let archive = TelemetryArchive(url: url)
+        for t in [0.0,30,60,90] {
+            let time = epoch + t
+            let ecu = try DriveReading.decode(.ambient, response: "414616", timestamp: time, monotonic: t)
+            let inlet = try DriveReading.decode(.intake, response: "410F28", timestamp: time, monotonic: t)
+            let failed = DriveReading(signal: .ambient, value: nil, bytes: [], timestamp: time, monotonic: t, quality: .timeout)
+            var frame = TripFrame(timestamp: time, monotonic: t, readings: [inlet, t == 60 ? failed : ecu],
+                                  rpm: 850, speed: nil, fuel: nil)
+            frame.outside = t == 60 ? weather : OutsideTemperature(celsius: -18, date: time, source: .obd, checked: t == 90)
+            frame.outsideWeather = weather
+            try await archive.record(owner: owner, frame: frame)
+        }
+        try await archive.end(owner: owner, reason: "test")
+    }
+    let reopened = TelemetryArchive(url: url)
+    let selected = try await reopened.outsideHistory(trip: 1)
+    #expect(selected.count == 4 && selected.first?.checkedECU == true)
+    #expect(selected.filter { $0.source == .obd && !$0.checkedECU }.count == 2)
+    let db = try DriveSQL(url: url)
+    #expect(try db.scalar("SELECT COUNT(*) FROM outside_sample WHERE source='obd'") == 1)
+    let report = try await reopened.airComparison(trip: 1)
+    let air = report.points.filter { $0.channel == .ambient }
+    #expect(air.map(\.quality) == ["unverifiedECU","unverifiedECU","timeout","ownerChecked"])
+    #expect(air[0].payloadHex == "16" && air[2].celsius == nil)
+    #expect(report.points.filter { $0.channel == .intake && $0.celsius == 0 }.count == 4)
+    #expect(report.points.filter { $0.channel == .weather }.count == 1)
+    let json = String(decoding: try report.json(), as: UTF8.self)
+    #expect(json.contains("Миасс") && json.contains("0146") && json.contains("010F") && json.contains("Open-Meteo"))
+    #expect(!json.contains("latitude") && !json.contains("longitude"))
+}

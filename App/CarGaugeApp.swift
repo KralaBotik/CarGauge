@@ -22,7 +22,8 @@ import UIKit
     init() {
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--connected-dashboard-fixture") {
-            let date = Date(timeIntervalSince1970: 1_700_000_000)
+            let date = ProcessInfo.processInfo.arguments.contains("--outside-fixture-ecu")
+                ? Date() : Date(timeIntervalSince1970: 1_700_000_000)
             fixtureDate = date
             if ProcessInfo.processInfo.arguments.contains("--extra-gauges-fixture") {
                 UserDefaults.standard.register(defaults: ["dashboard.rpm": true, "dashboard.voltage": true])

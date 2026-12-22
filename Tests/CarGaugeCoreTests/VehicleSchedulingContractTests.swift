@@ -38,7 +38,7 @@ func requiredChannelsProgressWithinFiniteWireBudget(slots: Int, cycles: Int) {
             last[signal] = tick
         }
     }
-    #expect(Set(first.keys) == required)
+    #expect(Set(first.keys) == required.union([.ambient]))
     for signal in required {
         #expect((first[signal] ?? cycles) < 24)
         #expect((worst[signal] ?? cycles) < 24)

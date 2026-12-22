@@ -21,8 +21,12 @@ extension TelemetryArchive {
             func sample(_ signal: DriveSignal, _ value: Double, _ bytes: [UInt8] = []) -> DriveReading {
                 DriveReading(signal: signal, value: value, bytes: bytes, timestamp: date, monotonic: t)
             }
-            let readings = [sample(.coolant, temperature), sample(.speed, speed), sample(.rpm, rpm),
-                            sample(.intake, 15), sample(.map, idle ? 32 : 46), sample(.fuelStatus, 2, [2, 0])]
+            var readings = [sample(.coolant, temperature), sample(.speed, speed), sample(.rpm, rpm),
+                            sample(.intake, 15, [55]), sample(.map, idle ? 32 : 46), sample(.fuelStatus, 2, [2, 0])]
+            if seconds.isMultiple(of: 30) {
+                let ambient = seconds < 1800 ? -18.0 : -20.0
+                readings.append(sample(.ambient, ambient, [UInt8(ambient + 40)]))
+            }
             let input = Dictionary(uniqueKeysWithValues: readings.map { ($0.signal, $0) })
             let fuel = SpeedDensity.estimate(readings: input, at: t, targetProfile: true)
             var frame = TripFrame(timestamp: date, monotonic: t, readings: readings,

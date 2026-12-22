@@ -1494,6 +1494,9 @@ extension DashboardModel {
     static func preview(at now: Date, finalTemperature: Int = 92, custom: CoolantBadge? = nil) -> DashboardModel {
         let model = DashboardModel()
         model.previewUsesSamples = true
+        if ProcessInfo.processInfo.arguments.contains("--outside-fixture-ecu") {
+            try? model.drive.outside.previewECU(at: now)
+        }
         if ProcessInfo.processInfo.arguments.contains("--outside-fixture") {
             model.drive.outside.preview = OutsideTemperature(celsius: -24, date: now - 600, source: .city, city: "Миасс")
         }

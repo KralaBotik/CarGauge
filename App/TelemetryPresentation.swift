@@ -165,6 +165,7 @@ import WidgetKit
         let air = outside?.current(at: .now)
         let changed = lastPublishedLevel != level || lastPublishedSource != source || self.badge != badge
             || air?.source != lastOutside?.source || air?.city != lastOutside?.city
+            || air?.checkedECU != lastOutside?.checkedECU
         lastOutside = air
         self.badge = badge
         buffer.recordTemperature(coolant, level: level)

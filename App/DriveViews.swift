@@ -177,7 +177,7 @@ struct DriveTripDetail: View {
             if drive.isFixture { SourceIndicator(source: .simulator) }
             #endif
             summary
-            OutsideHistory(records: outside)
+            OutsideHistory(archive: drive.archive, trip: trip.id, records: outside)
             if let fuel {
                 if channels.contains(.coolant) {
                     plotSection(DriveSignal.coolant.title, unit: DriveSignal.coolant.unit, data: series[.coolant],
@@ -542,7 +542,7 @@ private func driveVolume(_ litres: Double?) -> String {
     return driveValue(litres, unit: "л")
 }
 
-private func driveDuration(_ seconds: Double) -> String {
+func driveDuration(_ seconds: Double) -> String {
     let value = Int(max(0, seconds.rounded()))
     if value < 60 { return "\(value) с" }
     if value < 3600 { return "\(value / 60) мин \(value % 60) с" }

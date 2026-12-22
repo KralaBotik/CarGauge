@@ -118,6 +118,7 @@ public enum DriveSignal: UInt8, CaseIterable, Codable, Sendable, Identifiable {
         case .rpm, .map, .speed: 3
         case .fuelStatus: 5
         case .intake: 25
+        case .ambient: 30
         case .runTime, .commandedLambda: 12
         default: displayLifetime
         }
@@ -127,10 +128,12 @@ public enum DriveSignal: UInt8, CaseIterable, Codable, Sendable, Identifiable {
 }
 
 public struct DriveReading: Codable, Equatable, Sendable {
-    public enum Quality: String, Codable, Sendable { case received, noData, unsupported, malformed, ambiguous }
+    public enum Quality: String, Codable, Sendable { case received, noData, unsupported, malformed, ambiguous, timeout, linkFailure }
     public let signal: DriveSignal
     public let value: Double?
     public let bytes: [UInt8]
+    /// Only the accepted adapter reply for 0146, without synthesising CAN headers.
+    public private(set) var ambientReply: String?
     public var requestedAt: Date? = nil
     public var protocolID: String? = nil
     public let timestamp: Date
@@ -160,11 +163,15 @@ public struct DriveReading: Codable, Equatable, Sendable {
         return monotonic >= coolant.monotonic
     }
 
-    static func decode(_ signal: DriveSignal, response: String, timestamp: Date, monotonic: Double) throws -> Self {
+    public static func decode(_ signal: DriveSignal, response: String, timestamp: Date, monotonic: Double) throws -> Self {
         let replies = try DiagnosticDecoder.modePID(mode: 1, pid: signal.rawValue, bytes: signal.length, response: response)
         guard let bytes = replies.first else { throw OBDError.malformedResponse }
         guard replies.count == 1 else { throw OBDError.ambiguousResponse }
-        return Self(signal: signal, value: signal.decode(bytes), bytes: bytes, timestamp: timestamp, monotonic: monotonic)
+        var sample = Self(signal: signal, value: signal.decode(bytes), bytes: bytes, timestamp: timestamp, monotonic: monotonic)
+        if signal == .ambient {
+            sample.ambientReply = String(response.prefix(256)).trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ">")))
+        }
+        return sample
     }
 }
 
@@ -246,12 +253,12 @@ public struct VehiclePollPlan: Sendable {
 
     private func channels(background: Bool) -> [DriveSignal] {
         DriveSignal.extra.filter { signal in
-            supports(signal) && (!background || Self.essential.contains(signal))
+            supports(signal) && (!background || Self.backgroundChannels.contains(signal))
         }
     }
 
     private static let fuelInputs: Set<DriveSignal> = [.map, .intake, .fuelStatus, .commandedLambda]
-    private static let essential = fuelInputs.union([.speed, .runTime])
+    private static let backgroundChannels = fuelInputs.union([.speed, .runTime, .ambient])
 
     public mutating func started(_ signal: DriveSignal, at time: Double) {
         attemptedAt[signal] = time
@@ -293,7 +300,12 @@ public struct VehiclePollPlan: Sendable {
         let isMissingFuelInput = Self.fuelInputs.contains(signal) && !failed.contains(signal)
             && (receivedAt[signal].map { now - $0 >= signal.pollDeadline } ?? (plannedAt[signal] == nil))
         let groupAdvantage = isMissingFuelInput ? min(2, signal.pollDeadline / 4) : 0
-        return origin + signal.pollDeadline - expectedCost(for: signal) - groupAdvantage
+        // The first sample has no predecessor to display. Give it a shorter
+        // initial deadline inside the same secondary budget. The 30 s
+        // minimum between attempts still applies, even after a failed reply.
+        let firstAmbient = signal == .ambient && plannedAt[signal] == nil && attemptedAt[signal] == nil
+        let deadline = firstAmbient ? 12 : signal.pollDeadline
+        return origin + deadline - expectedCost(for: signal) - groupAdvantage
     }
 
 }

@@ -8,6 +8,7 @@ import CoreLocation
 /// Runs alongside the display. No location or HTTP operation is awaited by the ELM loop.
 @MainActor final class OutsideMonitor: NSObject, ObservableObject {
     private enum Key {
+        static let compare = "outside.compareCity.v1"
         static let mode = "outside.mode.v1"
         static let location = "outside.allowApproximate.v1"
         static let city = "outside.city.v1"
@@ -22,6 +23,10 @@ import CoreLocation
     @Published private(set) var confirmed = false
     @Published private(set) var weather: OutsideTemperature?
     @Published private(set) var notice: String?
+    @Published private(set) var responses = AmbientResponses()
+    @Published private(set) var intake: DriveReading?
+    @Published private(set) var compareCity: Bool
+    var collectWeather: Bool { mode.usesWeather || (mode == .obdOnly && compareCity) }
     private var adapter: UUID?
     private var active = false
     private var nextRequest: Date = .distantPast
@@ -32,6 +37,7 @@ import CoreLocation
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        compareCity = defaults.bool(forKey: Key.compare)
         mode = defaults.string(forKey: Key.mode).flatMap(OutsideMode.init(rawValue:)) ?? .automatic
         locationEnabled = defaults.bool(forKey: Key.location)
         city = defaults.data(forKey: Key.city)
@@ -42,11 +48,25 @@ import CoreLocation
 
     func connect(_ id: UUID?) {
         disconnect()
+        resetTrip()
         adapter = id
         confirmed = id != nil && defaults.string(forKey: Key.verified) == id?.uuidString
     }
 
+    func resetTrip() {
+        responses = AmbientResponses()
+        probe = AmbientProbe()
+        intake = nil
+    }
+
+    func setCompareCity(_ enabled: Bool) {
+        compareCity = enabled
+        defaults.set(enabled, forKey: Key.compare)
+        changed()
+    }
+
     func disconnect() {
+        intake = nil
         if task != nil, weather == nil { nextRequest = .distantPast }
         cancelPending()
         adapter = nil
@@ -68,12 +88,19 @@ import CoreLocation
         #endif
     }
 
-    func observe(_ sample: DriveReading?, support: Bool?, now: Date, tick: Double) -> OutsideTemperature? {
+    func observe(_ sample: DriveReading?, support: Bool?, now: Date, tick: Double,
+                 inlet: DriveReading? = nil) -> OutsideTemperature? {
         guard mode != .off, adapter != nil else { return nil }
         if advertised != support { advertised = support }
-        if let sample { probe.receive(sample, advertised: support == true) }
-        let sensor = probe.verified(confirmed: confirmed, at: now, tick: tick)
-        if mode.usesWeather, !(mode == .automatic && sensor != nil) { refreshIfNeeded(now) }
+        if let inlet, inlet.signal == .intake { intake = inlet }
+        if let sample, support == true {
+            responses.record(sample)
+            probe.receive(sample, advertised: true)
+        } else if support != true, probe.last != nil {
+            probe = AmbientProbe()
+        }
+        let sensor = probe.display(confirmed: confirmed, at: now, tick: tick)
+        if collectWeather { refreshIfNeeded(now) }
         return mode.select(obd: sensor, weather: weather, at: now)
     }
 
@@ -84,18 +111,34 @@ import CoreLocation
         }
         #endif
         guard adapter != nil else { return nil }
-        return mode.select(obd: probe.verified(confirmed: confirmed, at: now, tick: DriveClock.now),
+        return mode.select(obd: probe.display(confirmed: confirmed, at: now, tick: DriveClock.now),
                            weather: weather, at: now)
     }
     #if DEBUG
-    var preview: OutsideTemperature?
+    var preview: OutsideTemperature? {
+        didSet { weather = preview }
+    }
+
+    func previewECU(at now: Date) throws {
+        let tick = DriveClock.now
+        adapter = UUID()
+        advertised = true
+        for offset in stride(from: -182.0, through: -2.0, by: 30.0) {
+            let r = try DriveReading.decode(.ambient, response: "41 46 16",
+                                                      timestamp: now + offset, monotonic: tick + offset)
+            responses.record(r)
+            probe.receive(r, advertised: true)
+        }
+        intake = DriveReading(signal: .intake, value: 3, bytes: [43], timestamp: now - 2, monotonic: tick - 2)
+        weather = OutsideTemperature(celsius: -21, date: now - 600, source: .city, city: city.name)
+    }
     #endif
 
     func setMode(_ value: OutsideMode) {
         mode = value
         defaults.set(value.rawValue, forKey: Key.mode)
         if !value.usesLocation { locationEnabled = false; defaults.set(false, forKey: Key.location) }
-        if value == .off { probe = AmbientProbe(); advertised = nil }
+        if value == .off { resetTrip(); advertised = nil }
         changed()
     }
 
@@ -196,7 +239,7 @@ import CoreLocation
     }
 
     private func fetch(city target: WeatherCity?, coordinate: CLLocationCoordinate2D? = nil) {
-        guard adapter != nil, mode.usesWeather,
+        guard adapter != nil, collectWeather,
               let lat = target?.latitude ?? coordinate?.latitude, let lon = target?.longitude ?? coordinate?.longitude,
               let url = OutsideWeather.forecastURL(latitude: lat, longitude: lon, nearby: target == nil) else { return }
         let token = version

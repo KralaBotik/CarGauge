@@ -42,6 +42,8 @@ extension TelemetryArchive {
                       AND lr.signal=4 AND lr.quality='received' ORDER BY lf.elapsed DESC LIMIT 1) AND l.signal=4
                 WHERE (t.last_utc<? OR t.started_utc>?) AND t.started_utc>=? AND t.last_utc<=?
                   AND f.speed=0 AND f.rpm>0 AND c.value BETWEEN 80 AND 105 AND s.signal=? AND s.quality='received'
+                  AND (s.signal!=70 OR EXISTS(SELECT 1 FROM outside_sample o WHERE o.trip_id=t.id
+                       AND o.source='obd' AND o.utc=s.utc AND o.degrees=s.value))
                   AND NOT EXISTS (SELECT 1 FROM event e WHERE e.trip_id=t.id AND e.kind='wall_clock_change')
                 GROUP BY t.id,(CAST(a.value / 10 AS INTEGER) - (a.value / 10 < CAST(a.value / 10 AS INTEGER))),CAST(l.value/10 AS INTEGER)
                 HAVING COUNT(s.value)>=5 ORDER BY t.id

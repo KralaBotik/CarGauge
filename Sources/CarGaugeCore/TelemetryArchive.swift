@@ -54,6 +54,15 @@ public actor TelemetryArchive {
                     city TEXT NOT NULL, degrees REAL NOT NULL, first_seen REAL NOT NULL,
                     PRIMARY KEY(trip_id,utc,source,city)) WITHOUT ROWID
                 """)
+            // Keep unverified samples out of the trusted outside_sample joins,
+            // including when opening this database with a build 25 reader.
+            try db.execute("""
+                CREATE TABLE IF NOT EXISTS air_reference(
+                    trip_id INTEGER NOT NULL REFERENCES trip(id) ON DELETE CASCADE,
+                    utc REAL NOT NULL, source TEXT NOT NULL CHECK(source IN ('obd','nearby','city')),
+                    city TEXT NOT NULL, degrees REAL NOT NULL, first_seen REAL NOT NULL,
+                    PRIMARY KEY(trip_id,utc,source,city)) WITHOUT ROWID
+                """)
             try db.execute("UPDATE trip SET finish = 'app_interrupted' WHERE finish IS NULL")
             try db.execute("""
                 INSERT INTO gap(trip_id, started_utc, reason)
@@ -83,7 +92,7 @@ public actor TelemetryArchive {
                 try db.transaction {
                     try Self.saveFrame(frame, id: active.id, elapsed: frame.monotonic - active.origin,
                                        delta: delta, interrupted: interrupted, engineOnly: !streamBreak, database: db)
-                    if frame.outside != active.previous.outside {
+                    if frame.outside != active.previous.outside || frame.outsideWeather != active.previous.outsideWeather {
                         try Self.saveOutside(frame, trip: active.id, db: db)
                     }
                     if abs(frame.timestamp.timeIntervalSince(active.previous.timestamp) - elapsed) > 2 {
@@ -438,23 +447,37 @@ public actor TelemetryArchive {
     }
 
     private static func saveOutside(_ frame: TripFrame, trip: Int64, db: DriveSQL) throws {
-        guard let item = frame.outside, item.fresh(at: frame.timestamp) else { return }
-        try db.run("""
-            INSERT INTO outside_sample(trip_id,utc,source,city,degrees,first_seen) VALUES (?,?,?,?,?,?)
-            ON CONFLICT(trip_id,utc,source,city) DO NOTHING
-            """, [.integer(trip), .time(item.date), .text(item.source.rawValue), .text(item.city ?? ""),
-                  .real(item.celsius), .time(frame.timestamp)])
+        func insert(_ item: OutsideTemperature, reference: Bool) throws {
+            guard item.fresh(at: frame.timestamp) else { return }
+            let table = reference ? "air_reference" : "outside_sample"
+            try db.run("""
+                INSERT INTO \(table)(trip_id,utc,source,city,degrees,first_seen) VALUES (?,?,?,?,?,?)
+                ON CONFLICT(trip_id,utc,source,city) DO NOTHING
+                """, [.integer(trip), .time(item.date), .text(item.source.rawValue), .text(item.city ?? ""),
+                      .real(item.celsius), .time(frame.timestamp)])
+        }
+        if let item = frame.outside {
+            try insert(item, reference: item.source == .obd && !item.checkedECU)
+        }
+        if let model = frame.outsideWeather, model.source != .obd, model != frame.outside {
+            try insert(model, reference: true)
+        }
     }
 
     public func outsideHistory(trip: Int64) throws -> [OutsideTemperature] {
         var result: [OutsideTemperature] = []
         try database().query("""
-            SELECT utc,source,city,degrees FROM outside_sample WHERE trip_id=? ORDER BY utc DESC
+            SELECT utc,source,city,degrees,1 FROM outside_sample WHERE trip_id=?1
+            UNION ALL
+            SELECT utc,source,city,degrees,0 FROM air_reference r WHERE trip_id=?1 AND source='obd'
+                AND NOT EXISTS (SELECT 1 FROM outside_sample s WHERE s.trip_id=r.trip_id AND s.utc=r.utc
+                    AND s.source=r.source AND s.degrees=r.degrees)
+            ORDER BY utc DESC
             """, [.integer(trip)]) { row in
             guard let time = DriveSQL.number(row, 0), let raw = DriveSQL.string(row, 1),
                   let source = OutsideTemperature.Source(rawValue: raw), let v = DriveSQL.number(row, 3) else { return }
             result.append(OutsideTemperature(celsius: v, date: Date(timeIntervalSince1970: time),
-                                             source: source, city: DriveSQL.string(row, 2)))
+                                             source: source, city: DriveSQL.string(row, 2), checked: DriveSQL.number(row, 4) == 1))
         }
         return result
     }

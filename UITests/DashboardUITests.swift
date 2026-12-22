@@ -142,6 +142,7 @@ final class DashboardUITests: XCTestCase {
         air.tap()
         let close = app.buttons["outside-history-close"]
         XCTAssertTrue(close.waitForExistence(timeout: responseTimeout))
+        XCTAssertTrue(app.buttons["air-json"].waitForExistence(timeout: responseTimeout))
         snapshot(app, named: "93-Outside-Trip")
         close.tap()
         let detail = app.buttons["trip-more-summary"]
@@ -152,6 +153,16 @@ final class DashboardUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["recording-gaps"].firstMatch.waitForLabel(
             matching: "Перерывы в записи поездки, 4", timeout: responseTimeout))
         snapshot(app, named: "70-Trip-Details")
+    }
+
+    @MainActor func testOutsideECU() {
+        let app = launch(options: ["--connected-dashboard-fixture", "--coolant-fixture=32", "--outside-fixture-ecu"])
+        let air = app.buttons["outside-temperature"]
+        XCTAssertTrue(air.waitForLabel(matching: ".*ЭБУ.*не проверено.*−18.*", timeout: responseTimeout))
+        snapshot(app, named: "95-Outside-ECU")
+        air.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["ambient-hex"].firstMatch.waitForLabel(matching: ".*41 46 16.*", timeout: responseTimeout))
+        snapshot(app, named: "96-Outside-Compare")
     }
 
     @MainActor func testOutsideTemperature() {
@@ -538,7 +549,7 @@ final class DashboardUITests: XCTestCase {
     @MainActor func testReleaseIgnoresTestLaunchFlags() {
         let app = XCUIApplication()
         app.launchArguments = ["--telemetry-history-fixture", "--diagnostic-survey-fixture", "--simulation-scenario", "overheat", "--adapter-list-fixture", "--adapter-waiting-fixture",
-                               "--glance-preview-fixture", "--carplay-layout-fixture", "--connected-dashboard-fixture", "--daily-trip-fixture", "--coolant-fixture=40", "--custom-band-fixture", "--outside-fixture", "--extra-gauges-fixture"]
+                               "--glance-preview-fixture", "--carplay-layout-fixture", "--connected-dashboard-fixture", "--daily-trip-fixture", "--coolant-fixture=40", "--custom-band-fixture", "--outside-fixture", "--outside-fixture-ecu", "--extra-gauges-fixture"]
         app.launch()
         XCTAssertTrue(app.buttons["find-adapter"].waitForExistence(timeout: responseTimeout))
         XCTAssertFalse(app.staticTexts["coolant-value"].exists)
@@ -550,7 +561,7 @@ final class DashboardUITests: XCTestCase {
     @MainActor func testReleaseUpgradeRetainsPreferences() {
         let app = XCUIApplication()
         app.launchArguments = ["--telemetry-history-fixture", "--diagnostic-survey-fixture", "--simulation-scenario", "overheat", "--adapter-list-fixture", "--adapter-waiting-fixture",
-                               "--glance-preview-fixture", "--carplay-layout-fixture", "--connected-dashboard-fixture", "--daily-trip-fixture", "--coolant-fixture=40", "--custom-band-fixture", "--outside-fixture", "--extra-gauges-fixture"]
+                               "--glance-preview-fixture", "--carplay-layout-fixture", "--connected-dashboard-fixture", "--daily-trip-fixture", "--coolant-fixture=40", "--custom-band-fixture", "--outside-fixture", "--outside-fixture-ecu", "--extra-gauges-fixture"]
         app.launch()
         XCTAssertTrue(app.buttons["retry-connection"].waitForExistence(timeout: responseTimeout))
         XCTAssertFalse(app.staticTexts["coolant-value"].exists)

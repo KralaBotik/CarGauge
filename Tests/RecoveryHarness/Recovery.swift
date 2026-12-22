@@ -81,8 +81,22 @@ import Foundation
       try await wait(seconds: 40) { model.standby?.recovery == nil }
       precondition(model.activityIsRunning && model.isRunning && model.coolant?.isFresh(at: .now) == true)
     }
+    if scenario == "normal" {
+      let monitor = model.drive.outside
+      try await wait(seconds: 45) { monitor.responses.successes >= 1 && monitor.intake != nil }
+      precondition(monitor.current(at: .now)?.celsius == -18 && !monitor.confirmed)
+      precondition(monitor.responses.lastSuccess?.ambientReply?.contains("41 46 16") == true)
+      precondition(monitor.intake?.value == 28 && model.coolant?.isFresh(at: .now) == true)
+      monitor.setMode(.obdOnly)
+      precondition(!monitor.collectWeather && monitor.current(at: .now)?.source == .obd)
+      monitor.setCompareCity(true)
+      precondition(monitor.collectWeather && !monitor.locationEnabled)
+      precondition(OutsideMonitor(defaults: defaults).compareCity)
+      print("PASS background recovered 0146 + 010F with fresh coolant, forced unverified ECU and comparison")
+    }
     precondition(TelemetryPresentation.requests == 1 && TelemetryPresentation.ends == 0)
     model.stop()
+    try await wait(seconds: 3) { model.drive.outside.current(at: .now) == nil }
     precondition(model.standby?.phase == .paused && TelemetryPresentation.ends == 1)
     print("PASS", scenario, "DashboardModel background recovery, one card, manual stop (simulated transport)")
   }

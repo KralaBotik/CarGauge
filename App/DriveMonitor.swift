@@ -237,6 +237,12 @@ import Foundation
         if let (signal, started) = inFlight {
             plan.observedCost(now - started, for: signal)
             plan.completed(signal, at: now, received: false)
+            if signal == .ambient || signal == .intake {
+                let failure = DriveReading(signal: signal, value: nil, bytes: [], timestamp: .now,
+                                           monotonic: now, quality: linkFailure as? OBDError == .timeout ? .timeout : .linkFailure)
+                batch.append(failure)
+                updatedReadings[signal] = failure
+            }
         }
         for signal in pending { plan.deferPlanned(signal) }
         plan.refreshFreshness(at: now, background: background)
@@ -256,6 +262,7 @@ import Foundation
         if startTracker.update(runtime: runtime, rpm: rpm, at: now) {
             lastCommittedTrip = nil
             tripAcceptsFramesSince = now
+            outside.resetTrip()
             enqueue(.boundary(owner, "runtime_reset", true))
         }
         // Retain the history integration contract while refreshing the display
@@ -264,13 +271,16 @@ import Foundation
         let stamp = Date()
         let outsideValue = outside.observe(batch.last { $0.signal == .ambient },
                                            support: plan.masks[0x40].map { _ in plan.supports(.ambient) },
-                                           now: stamp, tick: now)
+                                           now: stamp, tick: now, inlet: batch.last { $0.signal == .intake })
         var frame = TripFrame(timestamp: stamp, monotonic: now, readings: batch, rpm: rpm?.value,
                               speed: speed?.isFresh(at: now, within: 3) == true ? speed?.value : nil,
                               fuel: volumeRate, estimatedEngineStart: startTracker.estimate, connectedAt: connectedAt)
         frame.outside = outsideValue
+        if outside.collectWeather { frame.outsideWeather = outside.weather }
         var diagnostics = readings
-        if outsideValue?.source != .obd { diagnostics.removeValue(forKey: .ambient) }
+        if outsideValue?.checkedECU != true || diagnostics[.ambient]?.timestamp != outsideValue?.date {
+            diagnostics.removeValue(forKey: .ambient)
+        }
         health.evaluate(owner: owner, readings: diagnostics, telemetry: frame,
                         tripID: lastCommittedTrip.flatMap { $0.owner == owner ? $0.id : nil },
                         thresholds: thresholds)
