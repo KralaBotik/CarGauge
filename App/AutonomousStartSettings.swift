@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct AutonomousStartSettings: View {
     @Environment(\.gaugePalette) private var palette
@@ -60,16 +61,50 @@ private struct StandbyRow: View, Equatable {
             }
             .buttonStyle(.plain)
             .accessibilityHidden(true)
-            Toggle("Ожидать адаптер между поездками", isOn: Binding(
-                get: { model.automaticMonitoring },
-                set: { model.automaticMonitoring = $0 }
-            ))
-                .labelsHidden()
+            StandbySwitch(model: model, selected: selected, tint: palette.operating)
                 .fixedSize()
                 .frame(minHeight: 44)
-                .tint(palette.operating)
-                .accessibilityIdentifier("autonomy-consent")
         }
         .disabled(!available)
+    }
+}
+
+/// Hold the same native switch and target throughout a gesture. An unrelated
+/// sample must never push a previous value back into an in-flight touch.
+private struct StandbySwitch: UIViewRepresentable {
+    let model: DashboardModel
+    let selected: Bool
+    let tint: Color
+
+    @MainActor final class Coordinator: NSObject {
+        weak var model: DashboardModel?
+
+        @objc func changed(_ sender: UISwitch) {
+            guard let model else { return }
+            model.automaticMonitoring = sender.isOn
+            // The session policy can reject the change, e.g. after adapter removal.
+            if sender.isOn != model.automaticMonitoring {
+                sender.setOn(model.automaticMonitoring, animated: false)
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> UISwitch {
+        let control = UISwitch()
+        control.accessibilityLabel = "Ожидать адаптер между поездками"
+        control.accessibilityIdentifier = "autonomy-consent"
+        control.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .valueChanged)
+        return control
+    }
+
+    func updateUIView(_ control: UISwitch, context: Context) {
+        context.coordinator.model = model
+        control.isEnabled = context.environment.isEnabled
+        control.onTintColor = UIColor(tint)
+        if !control.isTracking && control.isOn != selected {
+            control.setOn(selected, animated: false)
+        }
     }
 }
