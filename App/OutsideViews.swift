@@ -9,18 +9,13 @@ struct OutsideLine: View {
     let details: () -> Void
     var body: some View {
         if let item = monitor.current(at: now) {
-            HStack(spacing: 8) {
-                Button(action: details) {
-                    let prefix = item.celsius < 0 ? "❄️ " : ""
-                    Text(verbatim: "\(prefix)\(item.caption) \(item.degrees)")
-                        .font(.subheadline.weight(.medium)).monospacedDigit()
-                        .multilineTextAlignment(.leading)
-                        .frame(minHeight: 44)
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("outside-temperature")
-                if item.source != .obd { WeatherCredit().font(.caption) }
+            Button(action: details) {
+                OutsideCaption(item: item)
+                    .font(.subheadline.weight(.medium))
+                    .frame(minHeight: 44)
             }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("outside-temperature")
         }
     }
 }
@@ -56,7 +51,7 @@ private extension OutsideMode {
 
     var explanation: String {
         switch self {
-        case .automatic: "Сначала ЭБУ, даже без сверки. Если нет ответа, показываем погоду рядом или в выбранном городе с подписью источника."
+        case .automatic: "Сначала ЭБУ, даже без сверки. Если нет ответа, показываем погоду рядом или в выбранном городе."
         case .obdOnly: "Только 0146, даже без сверки. Если нет свежего ответа, погода его не заменяет."
         case .nearbyFirst: "Разрешите геопозицию для погоды рядом. Запасные источники — ЭБУ, затем город."
         case .cityFirst: "Погода в выбранном городе. При отсутствии данных — ЭБУ."
@@ -120,9 +115,8 @@ struct OutsideSettings: View {
         } header: {
             Text("Погода")
         } footer: {
-            Text("Во время измерений CarGauge запрашивает погоду примерно раз в 15 минут. При разрешении и открытом приложении в Open-Meteo уходит разовая позиция с округлением до 0,1°. В остальных случаях используется город. В поездках координат нет.")
+            Text("Во время измерений CarGauge запрашивает погоду примерно раз в 15 минут. С вашего разрешения открытое приложение отправляет разовые координаты для прогноза с округлением до 0,1°. В остальных случаях используется город. В поездках координат нет.")
         }
-        Attribution()
     }
 
     private var sensor: some View {
@@ -154,17 +148,6 @@ struct OutsideSettings: View {
     }
 }
 
-private struct Attribution: View {
-    var body: some View {
-        Section {
-            WeatherCredit()
-            Link("Лицензия CC BY 4.0", destination: URL(string: "https://creativecommons.org/licenses/by/4.0/")!)
-        } footer: {
-            Text("Модельная температура воздуха на высоте 2 м. Для отображения округляется до целого градуса.")
-        }
-    }
-}
-
 private struct CityPicker: View {
     @ObservedObject var monitor: OutsideMonitor
     @Environment(\.dismiss) private var dismiss
@@ -189,12 +172,8 @@ private struct CityPicker: View {
                         }
                     }
                 }
-            } footer: { Text("Для поиска в Open-Meteo отправляется только введённое название.") }
+            } footer: { Text("Для поиска отправляется только введённое название города.") }
             Button("Выбрать Миасс") { monitor.setCity(.miass); dismiss() }
-            Section {
-                WeatherCredit()
-                Link("Города · GeoNames", destination: URL(string: "https://www.geonames.org/")!)
-            }
         }
         .navigationTitle("Город")
         .onDisappear { pending?.cancel(); pending = nil }
@@ -229,14 +208,18 @@ struct OutsideHistory: View {
             HStack {
                 Button { open = true } label: {
                     HStack {
-                        if let latest { Text("\(latest.caption) · \(latest.degrees)") }
-                        else { Text("Сравнить температуры воздуха") }
+                        if let latest, latest.source == .obd {
+                            Text("\(latest.caption) · \(latest.degrees)")
+                        } else if let latest {
+                            OutsideCaption(item: latest)
+                        } else {
+                            Text("Сравнить температуры воздуха")
+                        }
                         Image(systemName: "chevron.right").font(.caption)
                     }.frame(minHeight: 44)
                 }
                 .accessibilityIdentifier("trip-outside")
                 Spacer()
-                if let latest, latest.source != .obd { WeatherCredit().font(.caption) }
             }
             .sheet(isPresented: $open) {
                 NavigationStack {
@@ -247,7 +230,8 @@ struct OutsideHistory: View {
                                 let item = records[index]
                                 VStack(alignment: .leading) {
                                     OutsideCaption(item: item)
-                                    Text("\(item.origin) · \(item.date.formatted(date: .abbreviated, time: .standard))")
+                                    let time = item.date.formatted(date: .abbreviated, time: .standard)
+                                    Text(verbatim: item.source == .obd ? "\(item.origin) · \(time)" : time)
                                         .foregroundStyle(.secondary).font(.footnote)
                                 }
                             }
@@ -285,10 +269,12 @@ private struct AirReadouts: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
             LabeledContent("Впуск · 010F", value: inlet)
-            LabeledContent { Text(model?.degrees ?? "—") } label: { WeatherCredit() }
             if let model {
                 let minutes = Int(now.timeIntervalSince(model.date) / 60)
-                Text("\(model.origin) · \(minutes) мин назад").font(.footnote).foregroundStyle(.secondary)
+                OutsideCaption(item: model)
+                    .accessibilityValue("\(minutes) мин назад")
+            } else {
+                LabeledContent("Погода", value: "—")
             }
             Divider()
             Text("Ответы 0146 за поездку").font(.subheadline.bold())
@@ -416,9 +402,6 @@ private struct AirChart: View {
             Text("Точки отмечают время исходных данных. Пропуски не заполнены.").font(.caption)
             if report.points.contains(where: { $0.quality == "unverifiedECU" }) {
                 Text("Есть непроверенные показания ЭБУ.").font(.caption)
-            }
-            if report.points.contains(where: { $0.channel == .weather }) {
-                HStack { WeatherCredit(); Text("· модель, 2 м") }.font(.caption)
             }
         }
     }

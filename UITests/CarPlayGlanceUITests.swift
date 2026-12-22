@@ -94,6 +94,7 @@ final class CarPlayGlanceUITests: XCTestCase {
             XCTAssertTrue(label.contains(status), label)
             if !diagnostics {
                 XCTAssertTrue(label.contains("Миасс") && label.contains("−24"), label)
+                XCTAssertFalse(label.contains("Open-Meteo"), label)
             }
             XCTAssertFalse(label.contains("Нет свежих данных"), label)
             for detail in ["Замер ОЖ", "#42", "BLE", "OBD"] {

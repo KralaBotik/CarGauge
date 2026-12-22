@@ -143,6 +143,7 @@ final class DashboardUITests: XCTestCase {
         let close = app.buttons["outside-history-close"]
         XCTAssertTrue(close.waitForExistence(timeout: responseTimeout))
         XCTAssertTrue(app.buttons["air-json"].waitForExistence(timeout: responseTimeout))
+        assertPlainWeather(in: app)
         snapshot(app, named: "93-Outside-Trip")
         close.tap()
         let detail = app.buttons["trip-more-summary"]
@@ -165,20 +166,28 @@ final class DashboardUITests: XCTestCase {
         snapshot(app, named: "96-Outside-Compare")
     }
 
+    @MainActor private func assertPlainWeather(in app: XCUIApplication) {
+        let provider = NSPredicate(format: "label CONTAINS[c] %@ OR label CONTAINS[c] %@", "Open-Meteo", "GeoNames")
+        XCTAssertFalse(app.descendants(matching: .any).matching(provider).firstMatch.exists)
+    }
+
     @MainActor func testOutsideTemperature() {
         let app = launch(options: ["--connected-dashboard-fixture", "--coolant-fixture=32", "--outside-fixture"])
         XCTAssertTrue(app.staticTexts["coolant-value"].waitForLabel(matching: "32 градусов Цельсия", timeout: responseTimeout))
         let air = app.buttons["outside-temperature"]
         XCTAssertTrue(air.waitForLabel(matching: ".*Миасс.*−24.*", timeout: responseTimeout))
         XCTAssertTrue(air.isHittable)
+        assertPlainWeather(in: app)
         snapshot(app, named: "90-Outside-Dashboard")
         air.tap()
         let location = app.switches["outside-location"]
         XCTAssertTrue(location.waitForExistence(timeout: responseTimeout))
         XCTAssertEqual(location.value as? String, "0")
+        assertPlainWeather(in: app)
         snapshot(app, named: "91-Outside-Settings")
         app.buttons["outside-city"].tap()
         XCTAssertTrue(app.buttons["Выбрать Миасс"].waitForExistence(timeout: responseTimeout))
+        assertPlainWeather(in: app)
         snapshot(app, named: "92-Outside-City")
     }
 
@@ -435,6 +444,7 @@ final class DashboardUITests: XCTestCase {
             XCTAssertFalse(item.label.contains("расход"))
             XCTAssertFalse(item.label.contains("График"))
         }
+        assertPlainWeather(in: app)
         snapshot(app, named: "14-Glance-Fresh")
 
         app.buttons["glance-fixture-stale"].tap()
