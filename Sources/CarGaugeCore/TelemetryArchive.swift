@@ -437,7 +437,7 @@ public actor TelemetryArchive {
             coverage = (sqlite3_column_double(row, 0), sqlite3_column_double(row, 1),
                         sqlite3_column_double(row, 2), sqlite3_column_double(row, 3))
         }
-        guard coverage.base > 0, coverage.engine > 0, coverage.fuel / coverage.engine >= 0.90,
+        guard coverage.base > 0, coverage.engine > 0, abs(coverage.fuel - coverage.engine) < 0.000001,
               (0.90...1.10).contains(coverage.km / officialKm), (litres / coverage.base).isFinite else {
             throw FuelCalibrationError.coverage
         }

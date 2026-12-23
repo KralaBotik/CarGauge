@@ -122,3 +122,44 @@ public struct EngineStartTracker: Sendable {
         return reset
     }
 }
+
+/// Live-session gate. Never reuse samples across an observed fuel-mode
+/// transition, even on the second and later frames after that transition.
+public struct FuelObservationGate: Sendable {
+    private var mode: [UInt8]?
+    private var boundary: Double?
+    private var lastStatus: Double?
+
+    public init() {}
+
+    public mutating func update(_ readings: [DriveSignal: DriveReading], now: Double,
+                                profile: Bool, lambdaRequired: Bool, calibration: Double?) -> FuelRate? {
+        guard let status = readings[.fuelStatus], status.isFresh(at: now, within: DriveSignal.fuelStatus.pollDeadline)
+        else {
+            if mode != nil { boundary = now; mode = nil }
+            return nil
+        }
+        if let previous = lastStatus, status.monotonic < previous { return nil }
+        if let old = mode, old != status.bytes { boundary = status.monotonic }
+        if let prior = lastStatus, status.monotonic - prior > DriveSignal.fuelStatus.pollDeadline {
+            boundary = status.monotonic
+        }
+        lastStatus = status.monotonic
+        mode = status.bytes
+        guard let calibration, mode == [2, 0] else { return nil }
+        var required: [DriveSignal] = [.map, .rpm, .intake, .fuelStatus]
+        if lambdaRequired { required.append(.commandedLambda) }
+        for signal in required {
+            guard let item = readings[signal], item.isFresh(at: now, within: signal.pollDeadline),
+                  item.monotonic >= (boundary ?? -.infinity) else { return nil }
+        }
+        if lambdaRequired {
+            guard let value = readings[.commandedLambda]?.value, (0.97...1.03).contains(value) else { return nil }
+        }
+        guard let rate = SpeedDensity.estimate(readings: readings, at: now, targetProfile: profile,
+                                               calibration: calibration) else { return nil }
+        let expiry = required.compactMap { signal in readings[signal].map { $0.monotonic + signal.pollDeadline } }.min()
+        return FuelRate(litresPerHour: rate.litresPerHour, baseLitresPerHour: rate.baseLitresPerHour,
+                        calibration: rate.calibration, validUntil: expiry)
+    }
+}

@@ -21,6 +21,7 @@ import Foundation
     private var cooldownOwner: UUID?
     private var cooldown = OptionalPollCooldown()
     private var plan = VehiclePollPlan()
+    private var fuelGate = FuelObservationGate()
     private var startTracker = EngineStartTracker()
     private var discovery = VehicleSupportDiscovery()
     private var budget = DrivePollBudget()
@@ -88,6 +89,7 @@ import Foundation
         lastCommittedTrip = nil
         tripAcceptsFramesSince = DriveClock.now
         supported = []
+        fuelGate = FuelObservationGate()
         readings = [:]
         fuel = nil
         lastVoltage = nil
@@ -252,9 +254,9 @@ import Foundation
         let rpm = batch.first { $0.isCurrentRPM(after: primaryCoolant, at: now) }
         let speed = batch.first { $0.signal == .speed && $0.quality == .received }
         let runtime = batch.first { $0.signal == .runTime }
-        let estimate = linkFailure == nil ? currentCalibration.flatMap {
-            SpeedDensity.estimate(readings: readings, at: now, targetProfile: plan.isTargetProfile, calibration: $0)
-        } : nil
+        let estimate = linkFailure == nil ? fuelGate.update(readings, now: now,
+            profile: plan.isTargetProfile, lambdaRequired: plan.supports(.commandedLambda),
+            calibration: currentCalibration) : nil
         fuel = estimate
         onDisplayFuel(CarPlayFuelReading.display(rate: estimate, speed: readings[.speed],
                                                  at: .now, monotonic: now))
@@ -399,6 +401,7 @@ import Foundation
         outside.disconnect()
         tripAcceptsFramesSince = .infinity
         calibrationRead?.cancel()
+        fuelGate = FuelObservationGate()
         readings = [:]
         fuel = nil
         let interrupted = automatic
