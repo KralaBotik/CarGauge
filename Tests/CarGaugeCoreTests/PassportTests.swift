@@ -1,0 +1,172 @@
+import Foundation
+import Testing
+@testable import CarGaugeCore
+
+private let referenceTime = Date(timeIntervalSince1970: 1_798_000_000)
+
+private func scratchURL() -> URL {
+    FileManager.default.temporaryDirectory.appendingPathComponent("Passport-\(UUID()).sqlite")
+}
+
+private func removeScratch(_ url: URL) {
+    for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: url.path + suffix) }
+}
+
+private func samples(_ values: [Double], exclude: Set<Int> = []) -> [PassportSample] {
+    values.enumerated().map { index, value in
+        .init(id: Int64(index), date: referenceTime + Double(index - values.count + 1) * 86_400,
+              value: value, count: 15, excluded: exclude.contains(index))
+    }
+}
+
+private let mapKey = PassportKey(metric: .manifold, mode: "idle", referenceLoad: "low")
+
+@Test func passportHistoryHasFrozenReferencesAndRequiresPersistenceAndRecovery() {
+    let baseline = [Double](repeating: 31, count: 5)
+    let outliers = [Double](repeating: 44, count: 100)
+    let values = baseline + [39, 39, 32] + outliers + [31, 31]
+    let series = PassportSeries.analyze(samples(values), key: mapKey, now: referenceTime)
+    #expect(series.center == 31)
+    #expect(series.upper == 36)
+    #expect(series.lower == 26)
+    #expect(series.points[5].state == .watch)
+    #expect(series.points[6].state == .watch)
+    #expect(series.points[7].state == .reference)
+    #expect(series.points[10].state == .deviation)
+    #expect(series.points.suffix(3).map(\.state) == [.deviation, .deviation, .recovered])
+    #expect(series.trends.map(\.id) == [7, 30, 90])
+    #expect(series.trends.map(\.count) == [7, 30, 90])
+    #expect(series.trends.first?.current == 44)
+    #expect(series.trends.first?.previous == 44)
+}
+
+@Test func passportRejectsContaminatedPeriodsAmbiguousHistoryAndSingleExcursions() {
+    let values = [32.0, 33, 80, 31, 30, 32, 33, 50, 50, 50, 31, 31, 31]
+    let dirty = PassportSeries.analyze(samples(values, exclude: [2, 8, 11]), key: mapKey, now: referenceTime)
+    #expect(dirty.points[4].state == .learning)
+    #expect(dirty.center == 32)
+    #expect(!dirty.points.contains { $0.state == .deviation })
+    #expect(dirty.trends[0].count == 5)
+    let interrupted = PassportSeries.analyze(samples(values, exclude: [2, 11]), key: mapKey, now: referenceTime)
+    #expect(interrupted.state == .deviation)
+    #expect(interrupted.points[11].excluded)
+    let broad = PassportSeries.analyze(samples([1, 25, 50, 75, 100]), key: mapKey, now: referenceTime)
+    #expect(broad.center == nil)
+    #expect(broad.state == .learning)
+}
+
+@Test func passportGradualShiftAndDescriptiveFuelCannotCreateAnAlert() {
+    let values = samples([31, 31, 31, 31, 31, 31, 33, 34, 35, 37])
+    let series = PassportSeries.analyze(values, key: mapKey, now: referenceTime)
+    #expect(series.state == .deviation)
+    #expect(series.explanation.contains("Постепенный"))
+    for metric in [PassportMetric.idleFuel, .oxygen1, .oxygen2, .warmup, .intake] {
+        let key = PassportKey(metric: metric, mode: "idle", referenceLoad: "low")
+        let observation = PassportSeries.analyze(values, key: key, now: referenceTime)
+        #expect(observation.observationOnly && observation.state == .watch)
+        #expect(!observation.points.contains { $0.state == .deviation })
+    }
+}
+
+#if DEBUG
+@Test func passportReadsRecordedTripsAfterRestartAndCorrelatesTheSameOperatingConditions() async throws {
+    let url = scratchURL()
+    defer { removeScratch(url) }
+    try await TelemetryArchive(url: url).seedInsightsFixture(now: referenceTime)
+    let reader = try DriveSQL(url: url)
+    try reader.execute("PRAGMA query_only=ON")
+    let cache = PassportCache()
+    let report = try reader.transaction(readOnly: true) { try PassportReport.read(reader, now: referenceTime, cache: cache) }
+    #expect(cache.statistics.hits == 0)
+    #expect(cache.statistics.trips == 21)
+    #expect(report.tripCount == 21)
+    #expect(report.excludedTrips == 0)
+    #expect(report.series.first?.state == .deviation)
+    let deviations = report.series.filter { $0.state == .deviation }
+    #expect(Set(deviations.map(\.metric)) == [.longTrim, .manifold])
+    for item in deviations {
+        #expect(item.points.count == 21)
+        #expect(item.points.last?.id == 21)
+        #expect(item.related.count == 1)
+        #expect(item.trends[0].current != nil && item.trends[0].previous != nil)
+    }
+    #expect(report.series.contains { $0.metric == .idleFuel })
+    #expect(!report.series.contains { $0.metric == .warmup })
+    #expect(report.series.contains { $0.metric == .manifold && $0.state == .reference && $0.context.contains("км/ч") })
+    let writer = try DriveSQL(url: url)
+    try writer.execute("""
+        INSERT INTO monitoring_event VALUES('event','issue','critical',1,\(referenceTime.timeIntervalSince1970 - 129),21,0,x'');
+        INSERT INTO dtc_finding VALUES('stored','P0115',\(referenceTime.timeIntervalSince1970 - 86400 - 129),1,NULL,1,20,'can');
+        """)
+    let blocked = try PassportReport.read(reader, now: referenceTime, cache: cache)
+    #expect(cache.statistics.hits == 21)
+    #expect(blocked.activeCodes == ["P0115"])
+    #expect(blocked.excludedTrips == 2)
+    #expect(blocked.series.first?.state != .deviation)
+    // External in-place modification of immutable frames requires an explicit cache reset.
+    cache.removeAll()
+    try writer.execute("UPDATE reading SET quality='noData' WHERE signal=3")
+    let muted = try PassportReport.read(reader, now: referenceTime, cache: cache)
+    #expect(cache.statistics.hits == 21)
+    #expect(!muted.series.contains { $0.metric == .longTrim || $0.metric == .idleFuel })
+    #expect(muted.series.contains { $0.metric == .manifold })
+}
+
+@Test func passportCacheIsBoundedAndIsolatedFromOtherArchives() async throws {
+    let a = scratchURL()
+    let b = scratchURL()
+    defer { removeScratch(a); removeScratch(b) }
+    try await TelemetryArchive(url: a).seedInsightsFixture(now: referenceTime)
+    try await TelemetryArchive(url: b).seedInsightsFixture(now: referenceTime)
+    let first = try DriveSQL(url: a)
+    let second = try DriveSQL(url: b)
+    try second.execute("UPDATE reading SET value=25 WHERE signal=11")
+    let cache = PassportCache(maximumTrips: 3, maximumPoints: 48)
+    let original = try PassportReport.read(first, now: referenceTime, cache: cache)
+    #expect(cache.statistics.trips <= 3 && cache.statistics.points <= 48 && cache.statistics.hits == 0)
+    let cached = try PassportReport.read(first, now: referenceTime, cache: cache)
+    #expect(cached.series.count == original.series.count)
+    let hits = cache.statistics.hits
+    #expect(hits > 0)
+    let other = try PassportReport.read(second, now: referenceTime, cache: cache)
+    #expect(cache.statistics.hits == hits)
+    #expect(other.series.filter { $0.metric == .manifold }.allSatisfy { $0.center == 25 })
+    #expect(original.series.contains { $0.metric == .manifold && $0.state == .deviation })
+}
+
+#endif
+
+@Test func passportDoesNotBridgeWarmupGapsOrLearnFromMissingRpm() async throws {
+    let url = scratchURL()
+    defer { removeScratch(url) }
+    let archive = TelemetryArchive(url: url)
+    for trip in 1...4 {
+        let start = referenceTime - Double(5 - trip) * 86_400
+        let owner = UUID()
+        for index in 0...45 {
+            let time = Double(index * 2)
+            let stamp = start + time
+            let temperature = trip == 2 ? 52.0 + Double(index) : min(86, 38 + Double(index) * 1.5)
+            let speed = trip == 3 && index == 12 ? 11.0 : 0.0
+            let rpm: Double? = trip == 4 && index == 12 ? nil : 820
+            var inputs: [(DriveSignal, Double)] = [(.coolant, temperature), (.speed, speed), (.load, 14), (.map, 38)]
+            if let rpm { inputs.append((.rpm, rpm)) }
+            let batch = inputs.map { signal, value in
+                DriveReading(signal: signal, value: value, bytes: [], timestamp: stamp, monotonic: time)
+            }
+            _ = try await archive.record(owner: owner, frame: TripFrame(timestamp: stamp, monotonic: time, readings: batch,
+                                                                        rpm: rpm, speed: speed, fuel: nil))
+        }
+        try await archive.end(owner: owner, reason: "engine_stopped")
+    }
+    let reader = try DriveSQL(url: url)
+    let report = try PassportReport.read(reader, now: referenceTime)
+    let warmup = try #require(report.series.first { $0.metric == .warmup })
+    #expect(warmup.points.map(\.id) == [1])
+    #expect(warmup.points.first?.value == 40.0 / 60)
+    #expect(warmup.observationOnly)
+    try reader.execute("UPDATE reading SET offset=-10,utc=utc-10 WHERE signal=12")
+    let stale = try PassportReport.read(reader, now: referenceTime)
+    #expect(stale.series.isEmpty)
+    #expect(stale.excludedTrips == 4)
+}
