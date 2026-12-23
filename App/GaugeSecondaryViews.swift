@@ -114,6 +114,7 @@ struct GaugeSettingsView: View {
     let isActive: Bool
     let showAdapter: () -> Void
     let showDiagnostics: () -> Void
+    let showMaintenance: () -> Void
     @State private var confirmsReset = false
     @State private var showsCarPlayLog = false
     @State private var showsScale = false
@@ -135,6 +136,15 @@ struct GaugeSettingsView: View {
                 DashboardOptions(drive: model.drive)
             }
             GaugeSection(title: "Автомобиль") {
+                Button(action: showMaintenance) {
+                    HStack {
+                        Label("Обслуживание и заправки", systemImage: "wrench.and.screwdriver")
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                    }
+                    .frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("maintenance-nav")
                 if let name = model.configuredName {
                     LabeledContent("Адаптер", value: name)
                         .font(.subheadline)

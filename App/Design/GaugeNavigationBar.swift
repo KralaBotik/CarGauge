@@ -1,23 +1,23 @@
 import SwiftUI
 
 enum GaugeMainSection: String, CaseIterable {
-    case instruments, history, maintenance, settings
+    case instruments, history, totals, passport
 
     var title: String {
         switch self {
         case .instruments: "Приборы"
         case .history: "Поездки"
-        case .maintenance: "ТО"
-        case .settings: "Настройки"
+        case .totals: "Итоги"
+        case .passport: "Паспорт"
         }
     }
 
     var symbol: String {
         switch self {
-        case .instruments: "gauge.with.dots.needle.33percent"
-        case .history: "chart.xyaxis.line"
-        case .maintenance: "wrench.and.screwdriver"
-        case .settings: "gearshape"
+        case .instruments: "thermometer.medium"
+        case .history: "car"
+        case .totals: "chart.bar"
+        case .passport: "waveform.path.ecg"
         }
     }
 }
@@ -27,6 +27,8 @@ struct GaugeNavigationBar: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let selection: GaugeMainSection
     let select: (GaugeMainSection) -> Void
+    let inSettings: Bool
+    let openSettings: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
@@ -35,8 +37,19 @@ struct GaugeNavigationBar: View {
                 ForEach(GaugeMainSection.allCases, id: \.self) { section in
                     sectionButton(section)
                 }
+                Divider().frame(height: 26).accessibilityHidden(true)
+                Button(action: openSettings) {
+                    Image(systemName: "gearshape").font(.system(size: 20, weight: .medium))
+                        .frame(width: 46, height: 48)
+                        .contentShape(Rectangle())
+                        .foregroundStyle(inSettings ? palette.accent : palette.muted)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Настройки")
+                .accessibilityAddTraits(inSettings ? .isSelected : [])
+                .accessibilityIdentifier("settings-nav")
             }
-            .padding(.horizontal, GaugeSpacing.medium)
+            .padding(.horizontal, GaugeSpacing.small)
             .padding(.vertical, GaugeSpacing.xsmall)
             .frame(maxWidth: 560)
             .frame(maxWidth: .infinity)
@@ -47,34 +60,24 @@ struct GaugeNavigationBar: View {
     }
 
     private func sectionButton(_ section: GaugeMainSection) -> some View {
-        let selected = section == selection
+        let selected = !inSettings && section == selection
         return Button {
             select(section)
         } label: {
-            Group {
-                if typeSize.isAccessibilitySize {
-                    ViewThatFits(in: .horizontal) {
-                        Text(section.title).font(.caption2.weight(.semibold))
-                            .fixedSize(horizontal: true, vertical: false)
-                        Image(systemName: section.symbol).font(.caption.weight(.semibold))
-                    }
-                } else {
-                    ViewThatFits(in: .horizontal) {
-                        Label(section.title, systemImage: section.symbol)
-                            .fixedSize(horizontal: true, vertical: false)
-                        Text(section.title).fixedSize(horizontal: true, vertical: false)
-                        Image(systemName: section.symbol)
-                    }
-                    .font(.caption.weight(.semibold))
-                }
+            VStack(spacing: 3) {
+                Image(systemName: section.symbol)
+                    .font(.system(size: typeSize.isAccessibilitySize ? 22 : 18, weight: .medium))
+                Text(section.title).font(.caption2.weight(.semibold))
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                    .lineLimit(1).minimumScaleFactor(0.78)
             }
-            .frame(maxWidth: .infinity, minHeight: 46)
+            .frame(maxWidth: .infinity, minHeight: 48)
             .contentShape(Rectangle())
             .foregroundStyle(selected ? palette.accent : palette.muted)
             .background(selected ? palette.panel : .clear, in: RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(section == .maintenance ? "Обслуживание" : section.title)
+        .accessibilityLabel(section.title)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("\(section.rawValue)-nav")
     }

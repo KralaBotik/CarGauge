@@ -70,7 +70,7 @@ import UIKit
 }
 
 private enum GaugeDestination: Hashable {
-    case diagnostics
+    case diagnostics, settings, maintenance
 }
 
 struct CarGaugeShell: View {
@@ -94,6 +94,8 @@ struct CarGaugeShell: View {
                 sectionView
                     .navigationDestination(for: GaugeDestination.self) { destination in
                         switch destination {
+                        case .settings: settingsPage
+                        case .maintenance: maintenancePage
                         case .diagnostics:
                             GaugeDiagnosticsView(model: model, ble: model.ble)
                                 .navigationTitle("Диагностика")
@@ -107,7 +109,8 @@ struct CarGaugeShell: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .clipped()
 
-            GaugeNavigationBar(selection: section, select: selectSection)
+            GaugeNavigationBar(selection: section, select: selectSection, inSettings: path.first == .settings,
+                               openSettings: { path = [.settings] })
         }
         .background(palette.canvas, ignoresSafeAreaEdges: .all)
         .sheet(isPresented: $showsAdapterSetup) {
@@ -140,7 +143,7 @@ struct CarGaugeShell: View {
         case .instruments:
             DashboardView(model: model, previewDate: previewDate,
                           showHistory: { selectSection(.history) }, showAdapter: { showsAdapterSetup = true },
-                          showDiagnostics: { path.append(.diagnostics) }, showMaintenance: { selectSection(.maintenance) })
+                          showDiagnostics: { path.append(.diagnostics) }, showMaintenance: { path.append(.maintenance) })
                 .navigationTitle("Приборы")
                 .toolbar(.hidden, for: .navigationBar)
         case .history:
@@ -148,7 +151,20 @@ struct CarGaugeShell: View {
                 .navigationTitle("Поездки")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar(.visible, for: .navigationBar)
-        case .maintenance:
+        case .totals:
+            OperatingView(archive: model.drive.archive, isFixture: model.drive.isFixture)
+                .navigationTitle("Итоги")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar(.visible, for: .navigationBar)
+        case .passport:
+            PassportView(drive: model.drive, showDiagnostics: { path.append(.diagnostics) })
+                .navigationTitle("Паспорт")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar(.visible, for: .navigationBar)
+        }
+    }
+
+    private var maintenancePage: some View {
             MaintenanceView(store: model.drive.service, openFuelCalibration: { showsFuelCalibration = true },
                             useFuelInterval: { interval in
                                 let archive = model.drive.archive
@@ -168,14 +184,16 @@ struct CarGaugeShell: View {
                             .accessibilityIdentifier("maintenance-export")
                     }
                 }
-        case .settings:
+    }
+
+    private var settingsPage: some View {
             GaugeSettingsView(model: model, appearance: $appearance, isActive: isActive,
                               showAdapter: { showsAdapterSetup = true },
-                              showDiagnostics: { path.append(.diagnostics) })
+                              showDiagnostics: { path.append(.diagnostics) },
+                              showMaintenance: { path.append(.maintenance) })
                 .navigationTitle("Настройки")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar(.visible, for: .navigationBar)
-        }
     }
 
     private func selectSection(_ destination: GaugeMainSection) {

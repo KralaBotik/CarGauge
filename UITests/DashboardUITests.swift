@@ -301,7 +301,10 @@ final class DashboardUITests: XCTestCase {
 
     @MainActor func testMaintenanceNavigationAndReport() {
         let app = launch(appearance: "light", options: ["--telemetry-history-fixture"])
-        app.buttons["maintenance-nav"].tap()
+        app.buttons["settings-nav"].tap()
+        let service = app.buttons["maintenance-nav"]
+        XCTAssertTrue(service.waitForExistence(timeout: responseTimeout))
+        service.tap()
         XCTAssertTrue(app.staticTexts["maintenance-odometer"].waitForExistence(timeout: responseTimeout))
         XCTAssertTrue(app.buttons["maintenance-add-odometer"].exists)
         snapshot(app, named: "18-Maintenance-Plan")
@@ -527,7 +530,7 @@ final class DashboardUITests: XCTestCase {
     @discardableResult
     @MainActor private func assertBottomNavigation(_ app: XCUIApplication, file: StaticString = #filePath,
                                                      line: UInt = #line) -> CGFloat {
-        let buttons = ["instruments-nav", "history-nav", "settings-nav"].map { app.buttons[$0] }
+        let buttons = ["instruments-nav", "history-nav", "totals-nav", "passport-nav", "settings-nav"].map { app.buttons[$0] }
         for button in buttons {
             XCTAssertTrue(button.waitForExistence(timeout: responseTimeout), file: file, line: line)
             XCTAssertTrue(button.isHittable, file: file, line: line)
