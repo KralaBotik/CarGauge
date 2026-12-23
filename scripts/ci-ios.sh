@@ -40,6 +40,7 @@ if simulator="$(printf '%s\n' "$devices" | python3 scripts/select_simulator.py)"
   debug_selection=()
   if [[ "${CARGAUGE_AUTONOMY_SMOKE:-false}" == true ]]; then
     debug_selection=(
+      "-only-testing:$test_target/InsightUITests"
       "-only-testing:$test_target/AutonomousStartUITests"
       "-only-testing:$test_target/CarPlayDiagnosticsUITests"
       "-only-testing:$test_target/CarPlayGlanceUITests"

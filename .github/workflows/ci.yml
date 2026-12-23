@@ -65,12 +65,12 @@ jobs:
       id-token: write
     # Standard hosted Apple Silicon. A failed-only retry can use Intel
     # when the ARM queue refuses the job, without changing the source SHA.
-    runs-on: ${{ github.run_attempt == 1 && 'macos-26' || 'macos-26-intel' }}
-    timeout-minutes: 100
+    runs-on: ${{ github.ref != 'refs/heads/feature/insights-0.10.0' && github.run_attempt == 1 && 'macos-26' || 'macos-26-intel' }}
+    timeout-minutes: 135
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       CARGAUGE_IOS_RUNTIME: ${{ inputs.runtime }}
-      CARGAUGE_AUTONOMY_SMOKE: ${{ github.ref == 'refs/heads/experiment/autonomous-monitoring-0.9.2' }}
+      CARGAUGE_AUTONOMY_SMOKE: ${{ (github.ref == 'refs/heads/experiment/autonomous-monitoring-0.9.2' || github.ref == 'refs/heads/feature/insights-0.10.0') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -114,14 +114,14 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
       - name: Attest IPA and build manifest
-        if: ${{ success() && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/experiment/autonomous-monitoring-0.9.2') }}
+        if: ${{ success() && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || (github.ref == 'refs/heads/experiment/autonomous-monitoring-0.9.2' || github.ref == 'refs/heads/feature/insights-0.10.0')) }}
         uses: actions/attest-build-provenance@96278af6caaf10aea03fd8d33a09a777ca52d62f # v3.2.0
         with:
           subject-path: |
             .artifacts/ios.*/CarGauge.ipa
             .artifacts/ios.*/CarGauge-build.json
       - name: Publish CarGauge.ipa
-        if: ${{ success() && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/experiment/autonomous-monitoring-0.9.2') }}
+        if: ${{ success() && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || (github.ref == 'refs/heads/experiment/autonomous-monitoring-0.9.2' || github.ref == 'refs/heads/feature/insights-0.10.0')) }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: CarGauge-IPA
