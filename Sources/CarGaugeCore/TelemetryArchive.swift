@@ -18,7 +18,8 @@ public actor TelemetryArchive {
         let reason: String
     }
 
-    private let url: URL
+    let url: URL
+    let passportCache = PassportCache()
     private var connection: DriveSQL?
     private var active: Active?
     private var pendingEnd: PendingEnd?
@@ -63,6 +64,7 @@ public actor TelemetryArchive {
                     city TEXT NOT NULL, degrees REAL NOT NULL, first_seen REAL NOT NULL,
                     PRIMARY KEY(trip_id,utc,source,city)) WITHOUT ROWID
                 """)
+            try db.execute(OperatingReport.schema)
             try db.execute("UPDATE trip SET finish = 'app_interrupted' WHERE finish IS NULL")
             try db.execute("""
                 INSERT INTO gap(trip_id, started_utc, reason)

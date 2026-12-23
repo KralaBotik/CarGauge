@@ -60,3 +60,77 @@ import Testing
     #expect(rate(13)?.validUntil == 14)
     #expect(rate(14.1) == nil)
 }
+
+@Test func modeMustBeReestablishedBeforeReusingInputs() {
+    var gate = FuelObservationGate()
+    var samples = [DriveSignal: DriveReading]()
+    func refresh(_ t: Double, status: Bool) {
+        for (signal, value) in [(DriveSignal.fuelStatus, 2.0), (.rpm, 850), (.map, 32), (.intake, 21), (.commandedLambda, 1)] {
+            if status != (signal == .fuelStatus) { continue }
+            samples[signal] = DriveReading(signal: signal, value: value, bytes: status ? [2,0] : [],
+                                            timestamp: Date(timeIntervalSince1970: t), monotonic: t)
+        }
+    }
+    func rate(_ t: Double) -> FuelRate? {
+        gate.update(samples, now: t, profile: true, lambdaRequired: true, calibration: 1)
+    }
+    refresh(0, status: true)
+    refresh(0, status: false)
+    #expect(rate(0) != nil)
+    samples[.fuelStatus] = nil
+    #expect(rate(1) == nil)
+    refresh(1.5, status: false)
+    refresh(2, status: true)
+    #expect(rate(2) == nil)
+    refresh(2.1, status: false)
+    #expect(rate(2.1) != nil)
+    gate.engineBoundary(at: 2.2)
+    #expect(rate(2.3) == nil)
+    refresh(2.4, status: false)
+    #expect(rate(2.4) == nil)
+    refresh(2.5, status: true)
+    #expect(rate(2.5) != nil)
+}
+
+#if DEBUG
+@Test func insightsSnapshotSurvivesUpgradeAndConcurrentPriceEdit() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let file = dir.appendingPathComponent("car.sqlite")
+    let now = Date(timeIntervalSince1970: 1_798_000_000)
+    do {
+        let archive = TelemetryArchive(url: file)
+        try await archive.seedInsightsFixture(now: now)
+        _ = try await archive.applyMaintenance(.saveFill(MaintenanceFill(date: .init(now - 150),
+             odometer: .init(), litres: 20, unitPriceMinor: 6240, totalMinor: 124800,
+             fuel: "АИ-95", fullTank: true)))
+        try DriveSQL(url: file).run("DROP TABLE operating_price", [])
+    }
+    let archive = TelemetryArchive(url: file)
+    #expect(try await archive.operatingPrices().isEmpty)
+    let clock = ContinuousClock()
+    let start = clock.now
+    async let initial = archive.passportReport(now: now)
+    try await archive.setOperatingPrice(rubles: 62.4, effective: now - 60 * 86400)
+    let stats = try await archive.operatingReport(period: .all, now: now)
+    let first = try await initial
+    let warm = clock.now
+    let second = try await archive.passportReport(now: now)
+    print("21 trips, both reports and price write", start.duration(to: warm), "cached passport", warm.duration(to: clock.now))
+    #expect(stats.current.trips == 21)
+    #expect(stats.current.refuelCost == 1248)
+    #expect((stats.current.tripCost ?? 0) > 0)
+    #expect(first.series.filter { $0.state == .deviation }.count >= 2)
+    #expect(first.series.map(\.id) == second.series.map(\.id))
+    try DriveSQL(url: file).execute("UPDATE trip SET finish = 'link_lost' WHERE id IN (19,20)")
+    let separate = try await archive.passportReport(now: now)
+    #expect(separate.series.contains { $0.state == .deviation })
+    try DriveSQL(url: file).execute("UPDATE trip SET engine_start_utc=(SELECT started_utc-100 FROM trip WHERE id=19) WHERE id IN (20,21)")
+    let interrupted = try await archive.passportReport(now: now)
+    #expect(!interrupted.series.contains { $0.state == .deviation })
+    #expect(interrupted.excludedTrips >= 2)
+    let reopened = TelemetryArchive(url: file)
+    #expect(try await reopened.operatingPrices().first?.rubles == 62.4)
+    #expect(try await reopened.recentTrips().count == 21)
+}
+#endif

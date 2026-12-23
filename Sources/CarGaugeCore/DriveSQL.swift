@@ -1,7 +1,7 @@
 import CSQLite
 import Foundation
 
-/// Owned exclusively by TelemetryArchive. Statements never escape synchronous calls.
+/// Each connection has one owner. Statements never escape synchronous calls.
 final class DriveSQL {
     struct Failure: LocalizedError {
         let message: String
@@ -17,9 +17,10 @@ final class DriveSQL {
     private let handle: OpaquePointer
     var lastID: Int64 { sqlite3_last_insert_rowid(handle) }
 
-    init(url: URL) throws {
+    init(url: URL, readOnly: Bool = false) throws {
         var db: OpaquePointer?
-        let status = sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil)
+        let mode = readOnly ? SQLITE_OPEN_READONLY : (SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
+        let status = sqlite3_open_v2(url.path, &db, mode | SQLITE_OPEN_FULLMUTEX, nil)
         guard let db else { throw Failure(message: "SQLite open: \(status)") }
         guard status == SQLITE_OK else {
             let message = String(cString: sqlite3_errmsg(db))
@@ -28,6 +29,9 @@ final class DriveSQL {
         }
         handle = db
         sqlite3_busy_timeout(db, 250)
+        if readOnly {
+            sqlite3_progress_handler(db, 4096, { _ in Task.isCancelled ? 1 : 0 }, nil)
+        }
     }
 
     deinit { sqlite3_close_v2(handle) }

@@ -132,6 +132,12 @@ public struct FuelObservationGate: Sendable {
 
     public init() {}
 
+    public mutating func engineBoundary(at time: Double) {
+        boundary = time
+        mode = nil
+        lastStatus = nil
+    }
+
     public mutating func update(_ readings: [DriveSignal: DriveReading], now: Double,
                                 profile: Bool, lambdaRequired: Bool, calibration: Double?) -> FuelRate? {
         guard let status = readings[.fuelStatus], status.isFresh(at: now, within: DriveSignal.fuelStatus.pollDeadline)
@@ -140,7 +146,8 @@ public struct FuelObservationGate: Sendable {
             return nil
         }
         if let previous = lastStatus, status.monotonic < previous { return nil }
-        if let old = mode, old != status.bytes { boundary = status.monotonic }
+        if let boundary, status.monotonic < boundary { return nil }
+        if lastStatus != nil, mode != status.bytes { boundary = status.monotonic }
         if let prior = lastStatus, status.monotonic - prior > DriveSignal.fuelStatus.pollDeadline {
             boundary = status.monotonic
         }

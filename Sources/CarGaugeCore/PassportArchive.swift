@@ -14,10 +14,18 @@ extension PassportReport {
         var count = 0
         var omitted = 0
         try db.query("""
-            SELECT t.id, t.started_utc, t.last_utc, t.finish,
-                   EXISTS(SELECT 1 FROM event e WHERE e.trip_id=t.id AND kind='wall_clock_change'),
-                   t.owner,(SELECT id FROM frame WHERE trip_id=t.id ORDER BY elapsed DESC LIMIT 1)
-            FROM trip t WHERE finish IS NOT NULL AND started_utc <= ? ORDER BY started_utc, id
+            WITH records AS (
+                SELECT t.id, t.started_utc, t.last_utc, t.finish, t.owner, t.engine_start_utc,
+                       EXISTS(SELECT 1 FROM event e WHERE e.trip_id=t.id AND kind='wall_clock_change') AS clock_change
+                FROM trip t WHERE started_utc <= ?
+            ), sequenced AS (
+                SELECT *, LEAD(CASE WHEN clock_change=0 AND engine_start_utc <= started_utc
+                                    THEN engine_start_utc END) OVER (ORDER BY id) AS next_start
+                FROM records
+            )
+            SELECT t.id, t.started_utc, t.last_utc, t.finish, t.clock_change,
+                   t.owner,(SELECT id FROM frame WHERE trip_id=t.id ORDER BY elapsed DESC LIMIT 1), t.next_start
+            FROM sequenced t WHERE finish IS NOT NULL ORDER BY started_utc, id
             """, [.time(now)]) { row in
             try Task.checkCancellation()
             count += 1
@@ -37,8 +45,14 @@ extension PassportReport {
             }
             // Keep mutable evidence outside the cache. A survey can arrive
             // after its trip and must veto training immediately.
+            // Some ECUs vanish before two zero RPM samples. Only admit the last
+            // lost-link segment if the very next record independently places
+            // a new start after it. Never add time or fuel between the records.
+            let separateStart = key.finish == "link_lost" && DriveSQL.number(row, 7).map {
+                $0.isFinite && $0 - end > TripInterval.maximumGap
+            } == true
             let excluded = issues.intersects(id: id, start: start, end: end) || aggregate.unsafe
-                || key.finish == "storage_interrupted"
+                || (key.finish != "engine_stopped" && !separateStart)
             for item in aggregate.points {
                 let sample = PassportSample(id: id, date: Date(timeIntervalSince1970: start),
                                             value: item.value, count: item.count, excluded: excluded)

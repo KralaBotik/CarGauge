@@ -254,6 +254,14 @@ import Foundation
         let rpm = batch.first { $0.isCurrentRPM(after: primaryCoolant, at: now) }
         let speed = batch.first { $0.signal == .speed && $0.quality == .received }
         let runtime = batch.first { $0.signal == .runTime }
+        let reset = startTracker.update(runtime: runtime, rpm: rpm, at: now)
+        if reset || rpm?.value == 0 { fuelGate.engineBoundary(at: now) }
+        if reset {
+            lastCommittedTrip = nil
+            tripAcceptsFramesSince = now
+            outside.resetTrip()
+            enqueue(.boundary(owner, "runtime_reset", true))
+        }
         let estimate = linkFailure == nil ? fuelGate.update(readings, now: now,
             profile: plan.isTargetProfile, lambdaRequired: plan.supports(.commandedLambda),
             calibration: currentCalibration) : nil
@@ -261,12 +269,6 @@ import Foundation
         onDisplayFuel(CarPlayFuelReading.display(rate: estimate, speed: readings[.speed],
                                                  at: .now, monotonic: now))
 
-        if startTracker.update(runtime: runtime, rpm: rpm, at: now) {
-            lastCommittedTrip = nil
-            tripAcceptsFramesSince = now
-            outside.resetTrip()
-            enqueue(.boundary(owner, "runtime_reset", true))
-        }
         // Retain the history integration contract while refreshing the display
         // from the same model if its latest inputs are still eligible.
         let volumeRate = batch.contains { $0.signal == .map && $0.quality == .received } ? estimate : nil
