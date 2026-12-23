@@ -19,15 +19,18 @@ struct PassportKey: Hashable, Sendable {
         [metric.rawValue, mode, referenceLoad, calibration.map { String($0.bitPattern) } ?? ""].joined(separator: "|")
     }
 
-    var context: String {
-        [mode, referenceLoad].filter { !$0.isEmpty }.joined(separator: " · ")
+    func context(calibrationNumber: Int?) -> String {
+        var labels = [mode, referenceLoad]
+        if let calibrationNumber { labels.append("калибровка №\(calibrationNumber)") }
+        return labels.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 }
 
 extension PassportSeries {
     /// Freeze the first robust reference. Failed seed candidates slide by one
     /// eligible trip. Subsequent excursions never move the reference.
-    static func analyze(_ samples: [PassportSample], key: PassportKey, now: Date) -> Self {
+    static func analyze(_ samples: [PassportSample], key: PassportKey, now: Date,
+                        calibrationNumber: Int? = nil) -> Self {
         let metric = key.metric
         var baseline: [Double] = []
         var anchor: Double?
@@ -99,7 +102,16 @@ extension PassportSeries {
                     if band <= 3 * metric.deadband, deviations.filter({ $0 <= band }).count >= 4 {
                         anchor = median
                         width = band
-                        state = metric.descriptive ? .watch : .reference
+                        // The robust seed may contain one outlier. If it is
+                        // today's trip, keep it as the first excursion.
+                        if !metric.descriptive, abs(sample.value - median) > width {
+                            direction = sample.value > median ? 1 : -1
+                            consecutive = 1
+                            recent = [sample.value]
+                            state = .watch
+                        } else {
+                            state = metric.descriptive ? .watch : .reference
+                        }
                     }
                 }
             }
@@ -141,7 +153,8 @@ extension PassportSeries {
                                  previous: prior.count >= 2 ? MonitoringBaseline.median(prior) : nil,
                                  count: current.count, previousCount: prior.count)
         }
-        return Self(id: key.id, metric: metric, context: key.context, state: state, center: anchor,
+        return Self(id: key.id, metric: metric, context: key.context(calibrationNumber: calibrationNumber),
+                    state: state, center: anchor,
                     lower: anchor.map { $0 - width }, upper: anchor.map { $0 + width },
                     points: points, trends: trends, related: [], explanation: detail + caution,
                     recommendation: metric.note, observationOnly: metric.descriptive)
@@ -149,10 +162,24 @@ extension PassportSeries {
 
     static func ordered(_ results: [PassportKey: [PassportSample]], now: Date) throws -> [Self] {
         let priorities: [PassportState: Int] = [.deviation: 0, .recovered: 1, .watch: 2, .reference: 3, .learning: 4]
+        // Number distinct factors in order of first observation. This
+        // distinguishes even very close factors without false decimal precision.
+        var firstSeen: [Double: Date] = [:]
+        for (key, samples) in results {
+            guard let factor = key.calibration, let first = samples.first else { continue }
+            firstSeen[factor] = min(firstSeen[factor] ?? .distantFuture, first.date)
+        }
+        let ordered = firstSeen.sorted {
+            $0.value == $1.value ? $0.key < $1.key : $0.value < $1.value
+        }
+        var labels: [Double: Int] = [:]
+        if ordered.count > 1 {
+            for (index, entry) in ordered.enumerated() { labels[entry.key] = index + 1 }
+        }
         var series: [Self] = []
         for (key, samples) in results {
             try Task.checkCancellation()
-            series.append(analyze(samples, key: key, now: now))
+            series.append(analyze(samples, key: key, now: now, calibrationNumber: key.calibration.flatMap { labels[$0] }))
         }
         series.sort {
             let priority0 = $0.observationOnly ? 5 : priorities[$0.state, default: 6]

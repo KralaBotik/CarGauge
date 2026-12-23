@@ -170,3 +170,59 @@ private let mapKey = PassportKey(metric: .manifold, mode: "idle", referenceLoad:
     #expect(stale.series.isEmpty)
     #expect(stale.excludedTrips == 4)
 }
+
+@Test func passportSeedOutlierIsObservedAndCanStartAPersistentShift() {
+    let coolant = PassportKey(metric: .coolant, mode: "idle", referenceLoad: "low")
+    for outlier in [100.0, 80.0] {
+        let baseline = [90.0, 90, 90, 90, outlier]
+        let summary = PassportSeries.analyze(samples(baseline), key: coolant, now: referenceTime)
+        #expect(summary.lower == 86 && summary.upper == 94)
+        #expect(summary.state == .watch && summary.points.last?.state == .watch)
+        let persistent = PassportSeries.analyze(samples(baseline + [outlier, outlier]), key: coolant, now: referenceTime)
+        #expect(persistent.points.suffix(3).map(\.state) == [.watch, .watch, .deviation])
+        let recovered = PassportSeries.analyze(samples(baseline + [90]), key: coolant, now: referenceTime)
+        #expect(recovered.state == .reference)
+    }
+}
+
+@Test func passportLabelsAreDistinctAcrossFuelCalibrations() throws {
+    let points = samples([1, 1, 1, 1, 1])
+    var values: [PassportKey: [PassportSample]] = [:]
+    for factor in [1.0, 1.01542, 1.01543] {
+        let key = PassportKey(metric: .idleFuel, mode: "Холостой ход", referenceLoad: "до 25 %", calibration: factor)
+        values[key] = points
+    }
+    let series = try PassportSeries.ordered(values, now: referenceTime)
+    #expect(Set(series.map(\.context)).count == 3)
+    #expect(series.allSatisfy { $0.context.contains("калибровка") })
+}
+
+@Test func passportRejectsAnOverheatEvenIfRPMIsLostOrZero() async throws {
+    let url = scratchURL()
+    defer { removeScratch(url) }
+    let archive = TelemetryArchive(url: url)
+    for trip in 1...3 {
+        let start = referenceTime - Double(trip) * 86_400
+        let owner = UUID()
+        for index in 0...25 {
+            let time = Double(index * 2)
+            let stamp = start + time
+            let last = index == 25
+            let rpm: Double? = last ? (trip == 1 ? 0 : nil) : 850
+            var inputs: [(DriveSignal, Double)] = [(.coolant, last ? 105 : 88), (.speed, 0), (.load, 14), (.map, 38)]
+            if let rpm { inputs.append((.rpm, rpm)) }
+            let batch = inputs.map { signal, value in
+                let stale = trip == 3 && last && signal == .coolant ? 10.0 : 0
+                return DriveReading(signal: signal, value: value, bytes: [], timestamp: stamp - stale, monotonic: time - stale)
+            }
+            _ = try await archive.record(owner: owner, frame: TripFrame(timestamp: stamp, monotonic: time, readings: batch,
+                                                                        rpm: rpm, speed: 0, fuel: nil))
+        }
+        try await archive.end(owner: owner, reason: "engine_stopped")
+    }
+    let reader = try DriveSQL(url: url)
+    let report = try PassportReport.read(reader, now: referenceTime)
+    #expect(report.excludedTrips == 2)
+    let series = try #require(report.series.first { $0.metric == .coolant })
+    #expect(Set(series.points.filter(\.excluded).map(\.id)) == Set<Int64>([1, 2]))
+}

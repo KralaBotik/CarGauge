@@ -306,14 +306,17 @@ private struct PassportTrip {
     }
 
     private mutating func summarize() {
-        guard let coolant = fresh(.coolant, current: true)?.value, (-40...215).contains(coolant),
-              let rpm = fresh(.rpm, current: true)?.value, (1...16_384).contains(rpm) else {
+        guard let coolant = fresh(.coolant, current: true)?.value, (-40...215).contains(coolant) else {
             reset()
             return
         }
         // No hot excursion can become part of the frozen reference, even if
         // live monitoring was disabled or the issue event couldn't be saved.
         if coolant >= Double(ThermalThresholds.standard.warning) { unsafe = true }
+        guard let rpm = fresh(.rpm, current: true)?.value, (1...16_384).contains(rpm) else {
+            reset()
+            return
+        }
         if coolant >= 75 { warmed = true }
         guard let speed = fresh(.speed)?.value, (0...255).contains(speed) else {
             idle = nil
