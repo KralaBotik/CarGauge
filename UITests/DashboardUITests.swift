@@ -561,7 +561,7 @@ final class DashboardUITests: XCTestCase {
     #else
     @MainActor func testReleaseIgnoresTestLaunchFlags() {
         let app = XCUIApplication()
-        app.launchArguments = ["--telemetry-history-fixture", "--diagnostic-survey-fixture", "--simulation-scenario", "overheat", "--adapter-list-fixture", "--adapter-waiting-fixture",
+        app.launchArguments = ["--insights-fixture", "--telemetry-history-fixture", "--diagnostic-survey-fixture", "--simulation-scenario", "overheat", "--adapter-list-fixture", "--adapter-waiting-fixture",
                                "--glance-preview-fixture", "--carplay-layout-fixture", "--connected-dashboard-fixture", "--daily-trip-fixture", "--coolant-fixture=40", "--custom-band-fixture", "--outside-fixture", "--outside-fixture-ecu", "--extra-gauges-fixture"]
         app.launch()
         XCTAssertTrue(app.buttons["find-adapter"].waitForExistence(timeout: responseTimeout))
@@ -573,7 +573,7 @@ final class DashboardUITests: XCTestCase {
 
     @MainActor func testReleaseUpgradeRetainsPreferences() {
         let app = XCUIApplication()
-        app.launchArguments = ["--telemetry-history-fixture", "--diagnostic-survey-fixture", "--simulation-scenario", "overheat", "--adapter-list-fixture", "--adapter-waiting-fixture",
+        app.launchArguments = ["--insights-fixture", "--telemetry-history-fixture", "--diagnostic-survey-fixture", "--simulation-scenario", "overheat", "--adapter-list-fixture", "--adapter-waiting-fixture",
                                "--glance-preview-fixture", "--carplay-layout-fixture", "--connected-dashboard-fixture", "--daily-trip-fixture", "--coolant-fixture=40", "--custom-band-fixture", "--outside-fixture", "--outside-fixture-ecu", "--extra-gauges-fixture"]
         app.launch()
         XCTAssertTrue(app.buttons["retry-connection"].waitForExistence(timeout: responseTimeout))

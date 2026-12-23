@@ -177,6 +177,9 @@ struct DriveTripDetail: View {
             if drive.isFixture { SourceIndicator(source: .simulator) }
             #endif
             summary
+            if trip.litres != nil {
+                TripExpense(archive: drive.archive, trip: trip, testData: drive.isFixture)
+            }
             OutsideHistory(archive: drive.archive, trip: trip.id, records: outside)
             if let fuel {
                 if channels.contains(.coolant) {

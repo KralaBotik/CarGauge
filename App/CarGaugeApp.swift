@@ -82,6 +82,10 @@ struct CarGaugeShell: View {
     @StateObject private var navigation = InstrumentNavigation.shared
     @State private var section: GaugeMainSection = .instruments
     @State private var path: [GaugeDestination] = []
+    #if DEBUG
+    @State private var fixtureStarted = false
+    @State private var fixtureReady = false
+    #endif
     @State private var showsAdapterSetup = false
     @State private var showsServiceExport = false
     @State private var showsFuelCalibration = false
@@ -90,6 +94,11 @@ struct CarGaugeShell: View {
     var body: some View {
         let palette = GaugePalette(scheme: colorScheme)
         VStack(spacing: 0) {
+            #if DEBUG
+            if fixtureReady && section == .instruments {
+                Text("Тестовая история").accessibilityIdentifier("insights-ready")
+            }
+            #endif
             NavigationStack(path: $path) {
                 sectionView
                     .navigationDestination(for: GaugeDestination.self) { destination in
@@ -121,6 +130,23 @@ struct CarGaugeShell: View {
             showsAdapterSetup = false
         }
         .task(id: isActive) {
+            #if DEBUG
+            if isActive, model.drive.isFixture, previewDate != nil, !fixtureStarted,
+               ProcessInfo.processInfo.arguments.contains("--insights-fixture") {
+                fixtureStarted = true
+                let archive = model.drive.archive
+                let now = Date()
+                do {
+                    try await archive.seedInsightsFixture(now: now)
+                    try await archive.setOperatingPrice(rubles: 58.2, effective: now - 5_184_000)
+                    try await archive.setOperatingPrice(rubles: 62.4, effective: now - 432_000)
+                    _ = try await archive.applyMaintenance(.saveFill(MaintenanceFill(date: .init(now - 150),
+                        odometer: .init(), litres: 20, unitPriceMinor: 6240, totalMinor: 124800,
+                        fuel: "АИ-95", fullTank: true)))
+                    fixtureReady = true
+                } catch { assertionFailure(String(describing: error)) }
+            }
+            #endif
             guard isActive, previewDate == nil else { return }
             await model.drive.health.prepare()
             await model.drive.service.refresh()
