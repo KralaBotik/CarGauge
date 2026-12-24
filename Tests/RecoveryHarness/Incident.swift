@@ -12,11 +12,16 @@ import CarGaugeCore
     static func suspendExecutor(_ duration: Double) { Thread.sleep(forTimeInterval: duration) }
     static func main() async throws {
         let argument = CommandLine.arguments.last!
+        if argument == "delay" { try await rejectedDelay(); return }
         if argument == "delegates" { try await checkWait(); return }
         let id = UUID()
         let defaults = UserDefaults.standard
         defaults.set(true, forKey: "autoLiveActivity")
         precondition(AdapterPreferences(defaults: defaults).confirm(id: id, name: "test", coolant: Reading(92, at: .now), at: .now))
+        if argument.hasPrefix("foreground-") {
+            try await foregroundCheck(id, scenario: argument)
+            return
+        }
         var plan = AdapterStandby(adapter: id)
         _ = plan.tripSignal(verified: id, running: false, at: Date() - 267)
         defaults.set(try JSONEncoder().encode(plan), forKey: "carGauge.daily-standby.v1")
@@ -215,5 +220,156 @@ extension Incident {
         try await Task.sleep(for: .milliseconds(600))
         precondition(missing.lookups == 1 && !waiter.active)
         print("PASS pending before suspension, delayed restoration, retirement, stale callbacks, permissions and cancellation")
+    }
+}
+
+extension Incident {
+    /// Feed real delegates through all five failed pending connections and the
+    /// final delayed request. A single foreground admission survives held.
+    static func foregroundCheck(_ id: UUID, scenario: String) async throws {
+        let defaults = UserDefaults.standard
+        defaults.set(scenario != "foreground-disabled", forKey: "autoConnect")
+        var plan = AdapterStandby(adapter: id)
+        plan.manualStart()
+        plan.engineObserved()
+        precondition(plan.beginBackgroundRecovery(at: .now))
+        defaults.set(try JSONEncoder().encode(plan), forKey: "carGauge.daily-standby.v1")
+        let model = DashboardModel()
+        model.resumeMonitoringAtLaunch()
+        model.sceneChanged(active: false, background: true)
+
+        func pending(_ delay: Double) -> (CBCentralManager, AdapterWait, CBPeripheral) {
+            let central = CBCentralManager.latest!
+            let waiter = central.delegate as! AdapterWait
+            let peer = CBPeripheral(id)
+            central.cached = [peer]
+            waiter.centralManagerDidUpdateState(central)
+            precondition(central.delays.count == 1 && abs(central.delays[0] - delay) < 1.1)
+            return (central, waiter, peer)
+        }
+        for delay in [2.0, 8, 15, 20, 40] {
+            let (central, waiter, peer) = pending(delay)
+            peer.state = .disconnected
+            waiter.centralManager(central, didFailToConnect: peer, error: nil)
+        }
+        let (old, waiter, oldPeer) = pending(2100)
+        if scenario != "foreground-pending" {
+            oldPeer.state = .disconnected
+            waiter.centralManager(old, didFailToConnect: oldPeer, error: nil)
+            precondition(model.standby?.phase == .held)
+        }
+        if scenario == "foreground-manual" { model.stop() }
+        model.sceneChanged(active: true, background: false)
+        if scenario == "foreground-disabled" || scenario == "foreground-manual" {
+            precondition(!model.isRunning && !model.waitingForAdapter && BLETransport.connects == 0)
+            precondition(CBCentralManager.latest === old && old.delegate == nil)
+            print("PASS", scenario, "no wake")
+            return
+        }
+        precondition(model.waitingForAdapter)
+        let central: CBCentralManager
+        let peer: CBPeripheral
+        let delegate: AdapterWait
+        if scenario == "foreground-pending" {
+            precondition(old.cancellations == 1 && CBCentralManager.latest === old)
+            oldPeer.state = .disconnected
+            waiter.centralManager(old, didDisconnectPeripheral: oldPeer, error: nil)
+            precondition(old.delays.last == 0 && old.delays.count == 2)
+            (central, delegate, peer) = (old, waiter, oldPeer)
+        } else {
+            (central, delegate, peer) = pending(0)
+            precondition(central !== old)
+        }
+        for _ in 0..<4 {
+            model.sceneChanged(active: false, background: true)
+            model.sceneChanged(active: true, background: false)
+        }
+        precondition(CBCentralManager.latest === central && BLETransport.connects == 0)
+        if scenario == "foreground-failed" {
+            BLETransport.failHandshake = true
+        }
+        peer.state = .connected
+        delegate.centralManager(central, didConnect: peer)
+        if scenario == "foreground-failed" {
+            try await until(4) { model.standby?.phase == .held }
+            model.sceneChanged(active: false, background: true)
+            model.sceneChanged(active: true, background: false)
+            precondition(!model.isRunning && !model.waitingForAdapter && BLETransport.connects == 1)
+        } else {
+            try await until(4) { model.standby?.phase == .driving && model.activityIsRunning }
+            precondition(model.coolant?.isFresh(at: .now) == true && BLETransport.connects == 1)
+        }
+        try await Task.sleep(for: .milliseconds(80))
+        let events = try await model.carPlayJournal.report(from: Date() - 60, through: .now).events
+        precondition(events.filter { $0.kind == .foregroundProbe }.count == 1)
+        model.stop()
+        print("PASS", scenario, "one foreground admission, no competing connection")
+    }
+}
+
+extension Incident {
+    static func rejectedDelay() async throws {
+        let id = UUID()
+        let waiter = AdapterWait()
+        var failures = 0
+        var trace: [String] = []
+        func submit(_ plan: AdapterStandby, domain: String) -> (CBCentralManager, CBPeripheral) {
+            waiter.wait(for: plan) { event in
+                switch event {
+                case .failed: failures += 1
+                case .trace(let kind, let reason, _):
+                    if kind.rawValue == "pendingError" { trace.append(reason!.rawValue) }
+                default: break
+                }
+            }
+            let central = CBCentralManager.latest!
+            let item = CBPeripheral(id)
+            central.cached = [item]
+            waiter.centralManagerDidUpdateState(central)
+            precondition(central.delays.count == 1)
+            item.state = .disconnected
+            waiter.centralManager(central, didFailToConnect: item, error: NSError(domain: domain, code: 1))
+            return (central, item)
+        }
+        var plan = AdapterStandby(adapter: id)
+        plan.manualStart()
+        plan.engineObserved()
+        precondition(plan.beginBackgroundRecovery(at: .now))
+        let (quick, item) = submit(plan, domain: CBErrorDomain)
+        guard waiter.active && failures == 0 else {
+            print("FAIL: invalid delay option exhausted a request without trying a safe undelayed connect")
+            exit(1)
+        }
+        precondition(quick.delays == [2] && item.state == .disconnected)
+        try await Task.sleep(for: .milliseconds(300))
+        precondition(quick.delays.count == 1)
+        try await until(4) { quick.delays == [2,0] }
+        precondition(plan.delay(at: .now) == 0)
+        item.state = .disconnected
+        waiter.centralManager(quick, didFailToConnect: item, error: NSError(domain: CBErrorDomain, code: 1))
+        precondition(!waiter.active && failures == 1 && quick.delays.count == 2)
+
+        var parked = AdapterStandby(adapter: id)
+        parked.release(at: .now, linkLost: false)
+        let (sleeping, _) = submit(parked, domain: CBErrorDomain)
+        precondition(sleeping.delays == [2100] && failures == 1)
+        waiter.centralManagerDidUpdateState(sleeping)
+        precondition(sleeping.delays.count == 1)
+        precondition(parked.tripSignal(verified: id, running: false, at: .now) == .expedite)
+        waiter.expedite(parked)
+        precondition(sleeping.delays == [2100,0])
+        waiter.cancel()
+        plan.manualStart()
+        plan.engineObserved()
+        precondition(plan.beginBackgroundRecovery(at: .now))
+        let (cancelled, _) = submit(plan, domain: CBErrorDomain)
+        waiter.cancel()
+        _ = submit(plan, domain: CBATTErrorDomain)
+        _ = submit(plan, domain: "Harness.Other")
+        precondition(failures == 3 && !waiter.active)
+        precondition(trace == ["coreBluetooth","coreBluetooth","coreBluetooth","coreBluetooth","attError","otherDomain"])
+        try await Task.sleep(for: .milliseconds(2150))
+        precondition(cancelled.delays.count == 1)
+        print("PASS delay rejected once, no early wake, explicit expedite, cancellation, equal codes in different domains")
     }
 }

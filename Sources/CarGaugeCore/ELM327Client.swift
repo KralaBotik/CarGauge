@@ -25,6 +25,18 @@ public struct SupplementaryRecovery: Sendable {
 
     private var resumeAt: [SupplementarySensor: Double] = [:]
     private var attempts: [SupplementarySensor: Int] = [:]
+    private var voltageNeedsPrimary = false
+    private var primaryCount = 0
+
+    /// A slow reconnect must not consume the entire voltage backoff. Require
+    /// three consecutive live primary pairs on this link before retrying ATRV.
+    public var allowsVoltage: Bool { !voltageNeedsPrimary || primaryCount >= 3 }
+
+    public mutating func beginLink() { primaryCount = 0 }
+
+    public mutating func primaryPair(running: Bool) {
+        primaryCount = running ? min(3, primaryCount + 1) : 0
+    }
 
     public init() {}
 
@@ -37,12 +49,18 @@ public struct SupplementaryRecovery: Sendable {
 
     public mutating func received(_ sensor: SupplementarySensor) {
         attempts[sensor] = nil
+        if sensor == .voltage { voltageNeedsPrimary = false }
     }
 
     public mutating func record(_ timeout: SupplementaryTimeout, at time: Double = DriveClock.now) {
         if timeout == .ecuVoltage {
             initialVoltageSource = .adapter
         } else {
+            if timeout == .adapterVoltage {
+                voltageNeedsPrimary = true
+                primaryCount = 0
+                initialVoltageSource = .adapter
+            }
             skippedSensors.insert(timeout.sensor)
             let sensor = timeout.sensor
             let count = min((attempts[sensor] ?? 0) + 1, 3)
@@ -68,6 +86,7 @@ public struct SupplementaryRecovery: Sendable {
     public private(set) var rpmFailure: DriveReading.Quality?
     private var sequenceInProgress = false
     private var initialCoolant: Reading?
+    public private(set) var lastCommandDuration: TimeInterval?
     public private(set) var lastCommand: String?
     public private(set) var adapterIdentification: String?
     public private(set) var latestDriveReadings: [DriveSignal: DriveReading] = [:]
@@ -205,7 +224,11 @@ public struct SupplementaryRecovery: Sendable {
         lastCommand = command
         let sent = tick()
         var accepted = false
-        defer { onCommand?(command, tick() - sent, accepted) }
+        defer {
+            let duration = tick() - sent
+            lastCommandDuration = duration
+            onCommand?(command, duration, accepted)
+        }
         let response = try await transport.exchange(command, timeout: timeout)
         try Task.checkCancellation()
         // The system can suspend both a deadline task and the callback queue.

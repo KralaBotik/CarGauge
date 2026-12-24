@@ -12,7 +12,7 @@ swiftc -swift-version 6 -D DEBUG -D CARGAUGE_APPLICATION \
   App/{DashboardModel,OutsideMonitor,DriveMonitor,VehicleHealthMonitor,DiagnosticLocalStore,AdapterWait}.swift \
   "$harness"/{Doubles,Incident}.swift .build/debug/CarGaugeCore.build/*.swift.o -o "$tmp/replay"
 scenarios=("${@}")
-if (( $# == 0 )); then scenarios=(delegates handshake join radio noData 170.243); fi
+if (( $# == 0 )); then scenarios=(delegates delay handshake join radio noData foreground-held foreground-pending foreground-failed foreground-manual foreground-disabled 170.243); fi
 for scenario in "${scenarios[@]}"; do
   mkdir "$tmp/$scenario"
   (cd "$tmp/$scenario" && HOME="$PWD" XDG_CONFIG_HOME="$PWD/config" \

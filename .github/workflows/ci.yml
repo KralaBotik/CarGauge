@@ -45,6 +45,7 @@ jobs:
             bash scripts/compare-background.sh .artifacts/core
             bash scripts/test-recovery.sh
             bash scripts/test-incident.sh
+            bash scripts/test-voltage-gap.sh 4-early 4-probe 30 60 90 139 60-early 60-zero 60-manual 139-background 139-deadline 139.281-log
             for scenario in warmup overheat noVoltagePID disconnect reconnect missingCoolant invalidCoolant hangingAdapter engineOff; do
               swift run cargauge-simulator "$scenario"
             done

@@ -24,6 +24,9 @@ public struct AdapterStandby: Codable, Equatable, Sendable {
         public let started: Date
         public fileprivate(set) var attempt: Int
         public fileprivate(set) var quickStep: Int?
+        // Nil in older plans. A foreground rescue must prove stability before
+        // another automatic sequence can be earned by this connection.
+        public fileprivate(set) var validationOnly: Bool?
 
         public func remaining(at now: Date) -> TimeInterval {
             let elapsed = now.timeIntervalSince(started)
@@ -32,6 +35,26 @@ public struct AdapterStandby: Codable, Equatable, Sendable {
         }
     }
     public private(set) var recovery: Recovery?
+
+    // A user returning to a recently interrupted drive can spend one
+    // foreground check after the passive recovery failed. This is optional
+    // for older saved plans. Nothing is armed by a normal park or by launch.
+    private var interruptedAt: Date?
+
+    public mutating func takeForegroundProbe(verified: UUID?, at now: Date) -> Bool {
+        guard verified == adapter, recovery?.validationOnly != true, phase == .waiting || phase == .held else { return false }
+        let expiredPending = recoveringDrive && recovery?.remaining(at: now) == 0
+        guard let since = expiredPending ? recovery?.started : interruptedAt,
+              (0..<EngineEvidenceWindow.recheckHorizon).contains(now.timeIntervalSince(since)) else { return false }
+        interruptedAt = nil
+        recoveringDrive = false
+        hasSpare = false
+        departureRetries = nil
+        recovery = Recovery(started: now, attempt: Recovery.delays.count, validationOnly: true)
+        phase = .waiting
+        notBefore = nil
+        return true
+    }
 
     /// Move the short background retries onto CoreBluetooth before iOS can
     /// suspend the app. These replace (not supplement) the 2/8 second sleeps.
@@ -63,7 +86,7 @@ public struct AdapterStandby: Codable, Equatable, Sendable {
     /// Request a successor only after a concrete failure. Re-entry, scene
     /// changes and a pending connect are not failures and spend no attempts.
     public mutating func retryDrive(at now: Date, pendingFailed: Bool = false) -> Bool {
-        guard var budget = recovery, hasSpare,
+        guard var budget = recovery, budget.validationOnly != true, hasSpare,
               (recoveringDrive && (phase == .waiting || phase == .checking)) || phase == .driving,
               pendingFailed || delay(at: now) == 0, Recovery.delays.indices.contains(budget.attempt) else { return false }
         let delay: TimeInterval
@@ -118,6 +141,7 @@ public struct AdapterStandby: Codable, Equatable, Sendable {
         if let lastTripSignal, (0..<180).contains(now.timeIntervalSince(lastTripSignal)) {
             return .duplicate
         }
+        interruptedAt = nil
         lastTripSignal = now
         let early = delay(at: now) > 0
         if phase == .held || running || recovery?.remaining(at: now) == 0 {
@@ -136,6 +160,7 @@ public struct AdapterStandby: Codable, Equatable, Sendable {
     public init(adapter: UUID) { self.adapter = adapter }
 
     public mutating func manualStop() {
+        interruptedAt = nil
         departureRetries = nil
         recovery = nil
         phase = .paused
@@ -144,6 +169,7 @@ public struct AdapterStandby: Codable, Equatable, Sendable {
     }
 
     public mutating func manualStart() {
+        interruptedAt = nil
         departureRetries = nil
         recovery = nil
         phase = .checking
@@ -172,9 +198,10 @@ public struct AdapterStandby: Codable, Equatable, Sendable {
     public mutating func takeConnection(_ id: UUID, verified: UUID?, at now: Date) -> Bool {
         guard phase == .waiting, delay(at: now) == 0,
               AutonomousStartProbePolicy.matches(armed: adapter, verified: verified, observed: id) else { return false }
+        interruptedAt = nil
         // A system connect can remain pending overnight. Never treat a
         // new departure as the tail of yesterday's session.
-        if let recovery, recovery.remaining(at: now) == 0 {
+        if let recovery, recovery.validationOnly != true, recovery.remaining(at: now) == 0 {
             self.recovery = nil
             recoveringDrive = false
             hasSpare = false
@@ -192,7 +219,8 @@ public struct AdapterStandby: Codable, Equatable, Sendable {
         hasSpare = true
     }
 
-    public mutating func hold() {
+    public mutating func hold(preserveForegroundProbe: Bool = false) {
+        if !preserveForegroundProbe { interruptedAt = nil }
         departureRetries = nil
         guard phase != .paused else { return }
         recovery = nil
@@ -201,9 +229,10 @@ public struct AdapterStandby: Codable, Equatable, Sendable {
         notBefore = nil
     }
 
-    public mutating func release(at now: Date, linkLost: Bool) {
+    public mutating func release(at now: Date, linkLost: Bool, exhaustedDrive: Bool = false) {
         departureRetries = nil
         guard phase != .paused, phase != .held else { return }
+        interruptedAt = exhaustedDrive && recovery?.validationOnly != true ? recovery?.started : nil
         guard hasSpare else { hold(); return }
         recoveringDrive = linkLost && phase == .driving && recovery == nil
         recovery = recoveringDrive ? Recovery(started: now, attempt: 1) : nil
@@ -245,6 +274,11 @@ public struct RecoveryStability: Sendable {
 /// to stop consuming power, never proof that the engine is off.
 public struct EngineEvidenceWindow: Sendable {
     private static let evidenceLifetime: Double = 60
+    // An execution gap is permission to ask the car once under the
+    // existing retry budget, never permission to display or integrate RPM.
+    static let recheckHorizon: Double = 15 * 60
+    private var lastObservation: Double?
+    private var resumedWithoutRPM: Double?
     private var lastRunning: Double
     private var sawRunning = false
     public private(set) var lostWhileRunning = false
@@ -252,18 +286,39 @@ public struct EngineEvidenceWindow: Sendable {
     public init(start: Double) { lastRunning = start }
 
     public mutating func observe(_ observation: AutonomousStartProbePolicy.EngineObservation, now: Double) {
+        defer { lastObservation = now }
         switch observation {
         case .running:
+            resumedWithoutRPM = nil
             lastRunning = now
             sawRunning = true
             lastWasZero = false
             lostWhileRunning = false
         case .stopped:
+            resumedWithoutRPM = nil
             sawRunning = false
             lastWasZero = true
             lostWhileRunning = false
-        case .insufficient: break
+        case .insufficient:
+            if resumedWithoutRPM == nil && canRevalidate(at: now) { resumedWithoutRPM = now }
         }
+    }
+
+    public func ageOfRunningSample(at time: Double) -> Double? {
+        guard sawRunning, time.isFinite, lastRunning.isFinite, time >= lastRunning else { return nil }
+        return time - lastRunning
+    }
+
+    /// Distinguish silence between observations from ongoing negative evidence.
+    /// A first incomplete reply after resumption can use at most eight seconds
+    /// on the live link to obtain a fresh pair. It cannot extend its own window.
+    public func canRevalidate(at time: Double) -> Bool {
+        guard let age = ageOfRunningSample(at: time), age < Self.recheckHorizon,
+              let lastObservation, time >= lastObservation else { return false }
+        if let resumedWithoutRPM {
+            return time - resumedWithoutRPM < 8
+        }
+        return lastObservation - lastRunning <= 8 && time - lastObservation >= 10
     }
 
     public mutating func disconnected(at time: Double) {

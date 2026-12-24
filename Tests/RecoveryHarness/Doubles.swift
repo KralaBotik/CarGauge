@@ -38,7 +38,14 @@ import CoreBluetooth
 
   static var delayReset = false
   #if canImport(CoreBluetooth)
+  private static func blockExecutor(_ seconds: Double) { Thread.sleep(forTimeInterval: seconds) }
   static let knownServices = ["18F0"]
+  static var stallVoltage: Double?
+  static var voltageReturned = false
+  static var deadlineFired = false
+  static var onVoltageReturn: (() -> Void)?
+  static var wire: [String] = []
+  static var zeroRPM = false
   static var lossStep = 0
   static var onlyNoData = false
   static var failHandshake = false
@@ -84,6 +91,22 @@ import CoreBluetooth
       try await Task.sleep(for: .seconds(timeout + 0.25))
     }
     #if canImport(CoreBluetooth)
+    Self.wire.append(command)
+    if command == "010C" && Self.zeroRPM { return "41 0C 00 00\r>" }
+    if command == "ATRV", let gap = Self.stallVoltage {
+      Self.stallVoltage = nil
+      // Only the harness stalls the executor. Return a well-formed response
+      // after its deadline to exercise the real ELM327Client time check.
+      Self.blockExecutor(gap)
+      Self.voltageReturned = true
+      Self.onVoltageReturn?()
+      Self.onVoltageReturn = nil
+      if Self.deadlineFired {
+        isClosed = true
+        throw OBDError.timeout
+      }
+      return "14.1V\r>"
+    }
     if Self.failHandshake {
       Self.failHandshake = false
       try await Task.sleep(for: .milliseconds(350))
@@ -186,8 +209,19 @@ import CoreBluetooth
     hasActiveHandle = false
   }
   func publish(coolant: Reading, source: DataSource, level: ThermalLevel, badge: CoolantBadge?) { Self.stale = false }
-  func publishActivityIfDue(force: Bool = false) {}
-  func markActivityStale() { if hasActiveHandle { Self.stale = true } }
+  func publishActivityIfDue(force: Bool = false) {
+    #if canImport(CoreBluetooth)
+    if hasActiveHandle, BLETransport.stallVoltage != nil {
+      onEvent?(.updateReturned, 1, measurementSession, .now)
+    }
+    #endif
+  }
+  func markActivityStale() {
+    if hasActiveHandle && !Self.stale {
+      Self.stale = true
+      onEvent?(.stale, 1, measurementSession, nil)
+    }
+  }
   func markTemperatureUnavailable() {}
   func resetMeasurements() {}
   func clearWidget() {}

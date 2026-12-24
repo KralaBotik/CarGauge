@@ -10,6 +10,7 @@ public actor CarPlayDiagnosticJournal {
         case activityStarted, activityPublished, activityUpdateReturned, activityStale, activityEnded
         case pollStopped, retryScheduled, retryExhausted, backgroundBudgetExhausted, sessionBudgetExhausted
         case incident
+        case engineEvidenceAge, driveRevalidation, foregroundProbe, voltageDeferred, pendingError, pendingDelayFallback
         case processLaunched, executionGap, coolantGap, pidFirstValue, pidStale, pidRecovered
         case bleWaiting, standbyDelayed, standbyHeld, standbyRadioOff, standbyDisabled
         case driveRecoveryRetry, driveRecoveryExhausted, driveRecoveryStable, driveRecoveryHandshakeFailed
@@ -28,6 +29,7 @@ public actor CarPlayDiagnosticJournal {
 
     public enum Reason: String, Codable, Sendable {
         case manual, engineOff, bluetoothUnavailable, transport, coreBluetooth, timeout, invalidResponse
+        case attError, otherDomain, invalidParameters
         case peripheralMissing, cachedPeripheral, connectedPeripheral, peripheralStateUnknown
         case profileUnsupported, radioResetting, radioOff, radioUnsupported, radioUnauthorized, radioUnknown
         case prematureConnection, invalidHandoff, handoffLost, staleOwner, retiringConnection

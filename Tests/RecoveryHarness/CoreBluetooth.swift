@@ -41,3 +41,9 @@ public protocol CBCentralManagerDelegate: AnyObject {}
         delays.append((options?[CBConnectPeripheralOptionStartDelayKey] as? NSNumber)?.doubleValue ?? 0)
     }
 }
+
+public let CBErrorDomain = "CBErrorDomain"
+public let CBATTErrorDomain = "CBATTErrorDomain"
+public enum CBError {
+    public enum Code: Int { case invalidParameters = 1 }
+}

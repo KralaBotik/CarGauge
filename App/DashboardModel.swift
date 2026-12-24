@@ -289,6 +289,10 @@ enum MeasurementPhase {
             }
         }
 
+        if becameActive && (!started || returningFromBackground) {
+            recheckInterruptedDriveOnOpen()
+        }
+
         if !started {
             guard active else { return }
             started = true
@@ -330,6 +334,20 @@ enum MeasurementPhase {
         } else {
             startAutomaticActivityIfPossible()
         }
+    }
+
+    /// Opening the app is not a departure signal. Only consume a previously
+    /// earned, one-shot check. Never interrupt an in-flight recovery budget.
+    private func recheckInterruptedDriveOnOpen() {
+        guard source == .vehicle, autoConnect, !manuallyStopped, !isRunning,
+              !isAdapterSetupOpen, pendingAdapterID == nil, !isAwaitingSystemControl,
+              driveStart.duration(to: .now) < .seconds(VehicleSessionPolicy.maximumSessionTime),
+              var plan = standby, plan.takeForegroundProbe(verified: monitoringTargetID, at: .now) else { return }
+        standby = plan
+        logCarPlay(.foregroundProbe, reason: .interrupted)
+        status = "Повторно проверяем связь с автомобилем"
+        waiter.expedite(plan)
+        submitWait()
     }
 
     func startDiagnosticSurvey() {
@@ -478,7 +496,9 @@ enum MeasurementPhase {
         let targetID = pendingAdapterID ?? adapterPreferences.preferredID
         if !preservingHistory || pendingAdapterID != nil { supplementaryRecovery = SupplementaryRecovery() }
         let preserveCard = adopted != nil && standby?.recoveringDrive == true
-        if !preserveCard || standby?.recovery == nil { driveStart = .now }
+        // The foreground check can arrive after the card ended. It still
+        // belongs to the interrupted session and cannot reset its time limit.
+        if adopted == nil || standby?.recovery == nil { driveStart = .now }
         recoveryStability = RecoveryStability()
         stopSession(resetBLE: false, preserveCard: preserveCard)
         if let adopted {
@@ -620,7 +640,7 @@ enum MeasurementPhase {
             standby = saved
             manuallyStopped = saved.phase == .paused
             if manuallyStopped { phase = .stopped; status = "Остановлено вручную. Возобновите измерения на главном экране." }
-            if saved.phase == .held { holdStandby() }
+            if saved.phase == .held { holdStandby(preserveForegroundProbe: true) }
         }
         submitWait()
     }
@@ -704,9 +724,10 @@ enum MeasurementPhase {
             if retryDeparture(reason) { return }
             logCarPlay(.adapterRetryExhausted, reason: reason)
             if standby?.hasSpare == true {
-                standby?.release(at: .now, linkLost: false)
+                let exhausted = standby?.recoveringDrive == true
+                standby?.release(at: .now, linkLost: false, exhaustedDrive: exhausted)
                 submitWait()
-            } else { holdStandby(reason) }
+            } else { holdStandby(reason, preserveForegroundProbe: true) }
         case .connected(let link):
             guard !isRunning, !isAdapterSetupOpen, let identifier = link.selectedID,
                   standby?.takeConnection(identifier, verified: adapterPreferences.verifiedID, at: .now) == true else {
@@ -716,7 +737,8 @@ enum MeasurementPhase {
             }
             logCarPlay(.handoff, code: standby?.departureRetries)
             preparePresentationOnce()
-            start(preservingHistory: standby?.recoveringDrive == true, adopted: link)
+            let interrupted = standby?.recoveringDrive == true || standby?.recovery?.validationOnly == true
+            start(preservingHistory: interrupted, adopted: link)
             logCarPlay(.autonomyAdapterConnected)
         }
     }
@@ -754,9 +776,10 @@ enum MeasurementPhase {
         return true
     }
 
-    private func holdStandby(_ reason: CarPlayDiagnosticJournal.Reason? = nil) {
+    private func holdStandby(_ reason: CarPlayDiagnosticJournal.Reason? = nil,
+                             preserveForegroundProbe: Bool = false) {
         if recoveryExpiry != nil { endActivity() }
-        standby?.hold()
+        standby?.hold(preserveForegroundProbe: preserveForegroundProbe)
         logCarPlay(.standbyHeld, reason: reason)
         phase = .parked
         switch reason {
@@ -767,9 +790,9 @@ enum MeasurementPhase {
         }
     }
 
-    private func returnToStandby(linkLost: Bool = false) {
+    private func returnToStandby(linkLost: Bool = false, exhaustedDrive: Bool = false) {
         guard automaticSession else { return }
-        standby?.release(at: .now, linkLost: linkLost)
+        standby?.release(at: .now, linkLost: linkLost, exhaustedDrive: exhaustedDrive)
         if waitingForAdapter { submitWait() } else { holdStandby() }
     }
 
@@ -1062,6 +1085,7 @@ enum MeasurementPhase {
                 self.logCarPlay(.commandSlow, command: command, code: Int(duration * 1000))
             }
             confirmedOnLink = false
+            supplementaryRecovery.beginLink()
             nextScheduled = nil
             lastCompletion = nil
             lastNoData = []
@@ -1189,7 +1213,7 @@ enum MeasurementPhase {
                     presentation.publishActivityIfDue()
                     refreshActivityState()
                     supplementaryRecovery.retryDue(at: DriveClock.now)
-                    let readVoltage = !isAwaitingSystemControl
+                    let readVoltage = !isAwaitingSystemControl && supplementaryRecovery.allowsVoltage
                         && (!recordsDrive || drive.shouldReadVoltage(at: DriveClock.now))
                     var snapshot = try await client.readSupplementary(source: source, coolant: reading,
                         skipping: supplementaryRecovery.skippedSensors, includeVoltage: readVoltage,
@@ -1209,6 +1233,7 @@ enum MeasurementPhase {
                             }
                             let observation = client.engineObservation(coolant: reading, rpm: rpm, at: .now)
                             let observedAt = DriveClock.now
+                            self.supplementaryRecovery.primaryPair(running: observation == .running)
                             self.evidence.observe(observation, now: observedAt)
                             if self.automaticSession, self.standby?.recovery != nil,
                                self.recoveryStability.observe(observation, at: observedAt) {
@@ -1270,7 +1295,8 @@ enum MeasurementPhase {
                     let observation = client.engineObservation(coolant: reading, rpm: snapshot.rpm, at: .now)
                     let validRPM = observation == .insufficient ? nil : engineSample.rpm
                     let shouldPark = engine.shouldPark(after: validRPM, at: engineSample.at)
-                    let noEngineEvidence = evidence.expired(at: DriveClock.now)
+                    let evaluatedAt = DriveClock.now
+                    let noEngineEvidence = evidence.expired(at: evaluatedAt) && !evidence.canRevalidate(at: evaluatedAt)
                     if !automaticSession || observation == .running { retryBudget.didCompleteCycle() }
                     if recordsDrive, unverifiedControlOwner != id {
                         lastCapturedCoolant = reading.timestamp
@@ -1325,7 +1351,13 @@ enum MeasurementPhase {
                 }
             } catch {
                 guard !Task.isCancelled, id == runID else { return }
-                evidence.disconnected(at: DriveClock.now)
+                let interruptedAt = DriveClock.now
+                let recheck = confirmedOnLink && evidence.canRevalidate(at: interruptedAt)
+                if automaticSession, let age = evidence.ageOfRunningSample(at: interruptedAt) {
+                    logCarPlay(.engineEvidenceAge, reason: evidence.expired(at: interruptedAt) ? .stale : nil,
+                               code: Int(min(age, 86_400) * 1000), sampleDate: supplementary?.rpm?.timestamp)
+                }
+                evidence.disconnected(at: interruptedAt)
                 let timeout = error as? OBDError == .timeout || error is SupplementaryTimeout
                 let reason: CarPlayDiagnosticJournal.Reason
                 switch error as? OBDError {
@@ -1342,7 +1374,8 @@ enum MeasurementPhase {
                     }
                 }
                 if let command = client.lastCommand {
-                    logCarPlay(timeout ? .obdTimeout : .obdError, command: command, reason: reason)
+                    let elapsed = client.lastCommandDuration.map { Int(max(0, min(86_400, $0)) * 1000) }
+                    logCarPlay(timeout ? .obdTimeout : .obdError, command: command, reason: reason, code: elapsed)
                 } else {
                     logCarPlay(.bleError, reason: reason)
                 }
@@ -1371,6 +1404,7 @@ enum MeasurementPhase {
                 }
                 if let timeout = error as? SupplementaryTimeout {
                     supplementaryRecovery.record(timeout)
+                    if timeout == .adapterVoltage { logCarPlay(.voltageDeferred, command: "ATRV", reason: .timeout) }
                 }
                 #if DEBUG
                 let shouldRetry = source == .simulator ? simulatedBreak : (autoConnect || automaticSession) && pendingAdapterID == nil && targetID != nil
@@ -1378,8 +1412,10 @@ enum MeasurementPhase {
                 #else
                 let shouldRetry = (autoConnect || automaticSession) && pendingAdapterID == nil && targetID != nil
                 #endif
-                let avoidWake = automaticSession && (evidence.lastWasZero || evidence.expired(at: DriveClock.now)
-                    || (!evidence.lostWhileRunning && (error as? OBDError) == .noData))
+                let singleCheck = !confirmedOnLink && standby?.hasSpare == false && standby?.departureRetries == nil
+                let avoidWake = automaticSession && (singleCheck || evidence.lastWasZero ||
+                    (!recheck && (evidence.expired(at: DriveClock.now)
+                    || (!evidence.lostWhileRunning && (error as? OBDError) == .noData))))
                 // A powered-off radio cannot reconnect in the transport.
                 // Keep one passive manager for the next poweredOn instead.
                 let canRearm = ble.permitsAutomaticRetry || reason == .radioOff
@@ -1387,6 +1423,11 @@ enum MeasurementPhase {
                     logCarPlay(.pollStopped, reason: reason)
                     stopSession()
                     holdStandby(reason)
+                    return
+                }
+                if automaticSession, driveStart.duration(to: .now) >= .seconds(VehicleSessionPolicy.maximumSessionTime) {
+                    logCarPlay(.sessionBudgetExhausted, reason: .timeLimit)
+                    pauseSession("Длительный сеанс завершён", journalReason: .timeLimit)
                     return
                 }
                 if automaticSession, standby?.recovery != nil {
@@ -1399,16 +1440,20 @@ enum MeasurementPhase {
                        continueDriveRecovery(reason: reason) { return }
                     logCarPlay(.pollStopped, reason: reason)
                     stopSession()
-                    returnToStandby()
+                    returnToStandby(exhaustedDrive: shouldRetry && !avoidWake && canRearm)
                     return
                 }
                 if automaticSession, shouldRetry, !avoidWake, canRearm {
-                    if !sceneIsActive || reason == .radioOff, evidence.lostWhileRunning, var plan = standby,
+                    // Activation can precede the late delegate, or the scene can
+                    // sleep again immediately. Register one system wait in either
+                    // order instead of leaving a foreground timer responsible.
+                    if recheck || evidence.lostWhileRunning, var plan = standby,
                        plan.beginBackgroundRecovery(at: .now) {
                         // Register a delayed system connection now. A sleeping
                         // process cannot initiate a connection on a Swift timer.
                         let keep = presentation.hasActiveHandle
                         if keep { retainInterruptedCard(for: AdapterStandby.Recovery.lifetime) }
+                        if recheck { logCarPlay(.driveRevalidation, command: client.lastCommand, reason: reason) }
                         logCarPlay(.driveRecoveryWaiting, reason: reason, code: 2)
                         stopSession(preserveCard: keep)
                         standby = plan

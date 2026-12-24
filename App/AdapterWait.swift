@@ -29,6 +29,9 @@ import Foundation
     private var expediteRequested = false
     private var restoredConnection = false
     private var submittedAt: ContinuousClock.Instant?
+    private var usedDelayOption = false
+    private var delayRejected = false
+    private var deferredSubmission: Task<Void, Never>?
     private var recheck: Task<Void, Never>?
     private var checks = 0
     private var emit: ((Event) -> Void)?
@@ -57,6 +60,7 @@ import Foundation
     func update(_ plan: AdapterStandby) {
         guard plan.adapter == request?.adapter, plan.phase == .waiting else { return }
         request = plan
+        if delayRejected, plan.delay(at: .now) == 0, let central { resolve(central) }
     }
 
     func expedite(_ plan: AdapterStandby) {
@@ -78,6 +82,10 @@ import Foundation
     }
 
     private func clear() {
+        deferredSubmission?.cancel()
+        deferredSubmission = nil
+        delayRejected = false
+        usedDelayOption = false
         request = nil
         expediteRequested = false
         restoredConnection = false
@@ -141,6 +149,24 @@ import Foundation
         emit?(.trace(.pendingRetired, nil, nil))
     }
 
+    // Only after the OS explicitly rejects a delayed request. A local
+    // deadline is opportunistic under suspension. Never wake the parked
+    // adapter early, and never retry an optionless refusal in this slot.
+    private func waitWithoutOption(_ manager: CBCentralManager, delay: TimeInterval) {
+        guard deferredSubmission == nil else { return }
+        deferredSubmission = Task { [weak self, weak manager] in
+            do { try await Task.sleep(for: .seconds(delay), clock: .continuous) }
+            catch { return }
+            guard !Task.isCancelled, let self, let manager, self.central === manager else { return }
+            self.deferredSubmission = nil
+            guard let request = self.request, request.delay(at: .now) == 0 else {
+                self.fail(.pendingTimeout)
+                return
+            }
+            self.resolve(manager)
+        }
+    }
+
     private func resolve(_ manager: CBCentralManager) {
         guard manager === central, manager.state == .poweredOn else { return }
         if retiringTrial {
@@ -194,12 +220,23 @@ import Foundation
             resetChecks()
             restoredConnection = false
             expediteRequested = false
-            submitted = true
             let delay = request.delay(at: .now)
-            let options: [String: Any]? = delay > 0
-                ? [CBConnectPeripheralOptionStartDelayKey: NSNumber(value: delay.rounded(.up))] : nil
+            if delayRejected {
+                if delay > 0 { waitWithoutOption(manager, delay: delay); return }
+                if request.recoveringDrive, request.recovery?.remaining(at: .now) == 0 {
+                    fail(.pendingTimeout)
+                    return
+                }
+            }
+            deferredSubmission?.cancel()
+            deferredSubmission = nil
+            submitted = true
+            usedDelayOption = delay > 0
+            let seconds = Int(delay.rounded(.up))
+            let options: [String: Any]? = usedDelayOption
+                ? [CBConnectPeripheralOptionStartDelayKey: NSNumber(value: seconds)] : nil
             submittedAt = .now
-            emit?(.trace(.pendingSubmitted, nil, Int(delay.rounded(.up))))
+            emit?(.trace(.pendingSubmitted, nil, seconds))
             manager.connect(known, options: options)
             emit?(.waiting)
         @unknown default: fail(.peripheralStateUnknown)
@@ -257,6 +294,7 @@ extension AdapterWait: @preconcurrency CBCentralManagerDelegate {
         switch central.state {
         case .poweredOn: resolve(central)
         case .poweredOff, .resetting:
+            usedDelayOption = false
             submitted = false
             device = nil
             restoredConnection = false
@@ -297,6 +335,24 @@ extension AdapterWait: @preconcurrency CBCentralManagerDelegate {
             resolve(central)
         } else {
             logElapsed(reason)
+            if let error = error as NSError? {
+                let domain: CarPlayDiagnosticJournal.Reason = switch error.domain {
+                case CBErrorDomain: .coreBluetooth
+                case CBATTErrorDomain: .attError
+                default: .otherDomain
+                }
+                emit?(.trace(.pendingError, domain, error.code))
+                if reason == .connectFailed, domain == .coreBluetooth,
+                   error.code == CBError.Code.invalidParameters.rawValue,
+                   usedDelayOption, !delayRejected, let request {
+                    submitted = false
+                    usedDelayOption = false
+                    delayRejected = true
+                    emit?(.trace(.pendingDelayFallback, .invalidParameters, Int(request.delay(at: .now).rounded(.up))))
+                    resolve(central)
+                    return
+                }
+            }
             fail(reason, (error as NSError?)?.code)
         }
     }
