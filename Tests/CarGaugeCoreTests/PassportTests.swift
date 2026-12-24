@@ -272,3 +272,41 @@ private let mapKey = PassportKey(metric: .manifold, mode: "idle", referenceLoad:
     #expect(!result.series.contains { $0.state == .deviation })
 }
 #endif
+
+@Test func passportLongPauseDoesNotResolveOrReannounceAnOldDeviation() {
+    var values = samples([31,31,31,31,31,50,50,50])
+    let now = referenceTime + 50*86400
+    let stale = PassportSeries.analyze(values,key:mapKey,now:now)
+    #expect(stale.state == .inactive)
+    #expect(stale.center == 31)
+    #expect(stale.trends[0].current == nil && stale.trends[1].current == nil)
+    #expect(stale.trends[2].current != nil)
+    values.append(.init(id:8,date:now,value:31,count:10,excluded:false))
+    #expect(PassportSeries.analyze(values,key:mapKey,now:now).state == .inactive)
+    values.append(.init(id:9,date:now+86400,value:32,count:10,excluded:false))
+    #expect(PassportSeries.analyze(values,key:mapKey,now:now+86400).state == .recovered)
+}
+
+#if DEBUG
+@Test func passportUsesIndependentDTCIntervalsWhenHistoryComplete() async throws {
+    let url = scratchURL()
+    defer { removeScratch(url) }
+    let archive = TelemetryArchive(url:url)
+    try await archive.seedInsightsFixture(now:referenceTime)
+    let writer = try DriveSQL(url:url)
+    let base = referenceTime.timeIntervalSince1970 - 20*86400
+    for (index, kind) in [(0,"first_seen"),(2,"not_reported"),(19,"reappeared")] {
+        try writer.execute("""
+            INSERT INTO diagnostic_receipt VALUES('scan\(index)',\(base + Double(index*86400) - 60),NULL,x'');
+            INSERT INTO dtc_history VALUES('scan\(index)','stored','P0115','\(kind)');
+            """)
+    }
+    try writer.execute("""
+        INSERT INTO dtc_finding VALUES('stored','P0115',\(base-60),\(base+19*86400-60),NULL,2,20,'can');
+        """)
+    let result = try await archive.passportReport(now:referenceTime)
+    #expect(result.excludedTrips == 5)
+    let manifold = try #require(result.series.first { $0.metric == .manifold })
+    #expect(manifold.points.filter(\.excluded).map(\.id) == [1,2,3,20,21])
+}
+#endif

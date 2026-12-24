@@ -90,9 +90,15 @@ import Foundation
       precondition(model.activityIsRunning && model.isRunning && model.coolant?.isFresh(at: .now) == true)
     }
     if scenario == "normal" {
+      BLETransport.warmTrip = true
       let monitor = model.drive.outside
       try await wait(seconds: 45) { monitor.responses.successes >= 1 && monitor.intake != nil }
-      try await wait(seconds: 20) { model.drive.readings[.load]?.quality == .received }
+      let optional: [DriveSignal] = [.load, .shortTrim, .longTrim, .oxygen1, .oxygen2]
+      try await wait(seconds: 40) {
+        optional.allSatisfy { model.drive.readings[$0]?.quality == .received }
+      }
+      precondition(model.drive.readings[.oxygen2]?.bytes == [0x85,0x80])
+      print("PASS background DashboardModel + DriveMonitor received 0104 0106 0107 0114 0115 after BLE loss")
       precondition(model.drive.readings[.load]?.bytes == [0x32])
       precondition(monitor.current(at: .now)?.celsius == -18 && !monitor.confirmed)
       precondition(monitor.responses.lastSuccess?.ambientReply?.contains("41 46 16") == true)

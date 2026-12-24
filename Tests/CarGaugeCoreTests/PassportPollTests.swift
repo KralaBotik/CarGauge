@@ -88,3 +88,16 @@ private func snapshot(_ t: Double, rpm: Double = 810, speed: Double = 0, temp: D
     #expect(pick(150) == nil)
     #expect(pick(154) == .load)
 }
+
+@Test func delayedNoDataHonoursBothCooldowns() {
+    var window = PassportPollWindow()
+    func probe(_ t: Double) -> DriveSignal? {
+        window.next(at:t,until:t+1,plan:fullPlan,budget:.init(),inputs:snapshot(t,temp:50))
+    }
+    #expect(probe(1) == .load)
+    window.finish(.init(signal:.load,value:nil,bytes:[],timestamp:.now,monotonic:1.75,quality:.noData),
+                  started:1,until:2)
+    window.resetLink()
+    #expect(probe(60) == nil)
+    #expect(probe(122) == .load)
+}

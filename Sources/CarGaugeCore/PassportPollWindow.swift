@@ -103,7 +103,8 @@ public struct PassportPollWindow: Sendable {
         } else {
             let count = min(3, (failures[signal] ?? 0) + 1)
             failures[signal] = count
-            disabledUntil[signal] = reading.monotonic + [30.0, 120, 600][count - 1]
+            let retry = reading.monotonic + [30.0, 120, 600][count - 1]
+            disabledUntil[signal] = max(retry, disabledUntil[signal] ?? -.infinity)
         }
         pending = reading
     }

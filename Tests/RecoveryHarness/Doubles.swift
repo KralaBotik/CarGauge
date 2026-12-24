@@ -52,6 +52,7 @@ import CoreBluetooth
   }
   #endif
   static var timeouts = 0
+  static var warmTrip = false
   static var connects = 0
   static var disconnects = 0
 
@@ -103,6 +104,16 @@ import CoreBluetooth
     if Self.timeouts > 0 {
       Self.timeouts -= 1
       throw OBDError.timeout
+    }
+    if Self.warmTrip {
+      switch command {
+      case "0105": return "41 05 80\r>"
+      case "0106": return "41 06 82\r>"
+      case "0107": return "41 07 81\r>"
+      case "0114": return "41 14 74 80\r>"
+      case "0115": return "41 15 85 80\r>"
+      default: break
+      }
     }
     if command == "0104" { return "41 04 32\r>" }
     if command == "0146" { return "41 46 16\r>" }

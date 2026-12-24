@@ -29,6 +29,7 @@ import Foundation
         var cycle = 0
         var temperatures: [Double] = []
         var extra = 0
+        var liveFrames = ""
         var attempts: [String:Int] = [:]
         #if PASSPORT_BACKGROUND
         var tail = PassportPollWindow()
@@ -130,6 +131,10 @@ import Foundation
                                   speed:velocity?.value,fuel:batch.contains{$0.signal == .map} ? fuel : nil,
                                   estimatedEngineStart:engine.estimate,connectedAt:epoch)
             try await archive.record(owner:owner,frame:frame)
+            let core = batch.filter { ![DriveSignal.load,.shortTrim,.longTrim,.oxygen1,.oxygen2].contains($0.signal) }
+            let wire = core.map { "\($0.signal.command)@\($0.monotonic)" }.sorted().joined(separator:" ")
+            let rate = frame.fuel.map { String($0.litresPerHour) } ?? "NA"
+            liveFrames += "\(wire);\(tick);\(rate)\n"
             #if PASSPORT_BACKGROUND
             if let s = tail.next(at:tick,until:limit,plan:plan,budget:budget,inputs:current) {
                 let sent = tick
@@ -151,9 +156,14 @@ import Foundation
         let counts = PassportMetric.allCases.map { metric in
             report.series.filter{$0.metric == metric}.flatMap(\.points).filter{!$0.excluded}.reduce(0){$0+$1.count}
         }
+        if let folder = ProcessInfo.processInfo.environment["TRACE_DIRECTORY"] {
+            let url = URL(fileURLWithPath:folder).appendingPathComponent("\(ms)-\(connect).txt")
+            try liveFrames.write(to:url, atomically:true, encoding:.utf8)
+        }
         let fields = [ms,connect,cycle,extra] + counts
-        print(fields.map(String.init).joined(separator:","), String(format:"%.3f,%.3f,%.3f,%.3f,%.5f",
-              gaps[gaps.count*95/100],gaps.last!,trip.fuelSeconds,trip.distanceSeconds,trip.litres ?? -1),
+        print(fields.map(String.init).joined(separator:","), String(format:"%.3f,%.3f,%.3f,%.3f",
+              gaps[gaps.count*95/100],gaps.last!,trip.fuelSeconds,trip.distanceSeconds),
+              trip.litres.map { String(format:"%.5f",$0) } ?? "NA",
               attempts.keys.sorted().map{ "\($0)=\(attempts[$0]!)" }.joined(separator:" "),separator:",")
     }
 }
