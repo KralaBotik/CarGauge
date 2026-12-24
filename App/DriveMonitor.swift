@@ -21,6 +21,8 @@ import Foundation
     private var cooldownOwner: UUID?
     private var cooldown = OptionalPollCooldown()
     private var plan = VehiclePollPlan()
+    private var passportWindow = PassportPollWindow()
+    private var linkRevision = UUID()
     private var fuelGate = FuelObservationGate()
     private var startTracker = EngineStartTracker()
     private var discovery = VehicleSupportDiscovery()
@@ -74,6 +76,8 @@ import Foundation
 
     func didConnect(owner: UUID, at date: Date) async {
         liveOwner = owner
+        linkRevision = UUID()
+        passportWindow.resetLink()
         health.begin(owner: owner)
         if cooldownOwner != owner {
             cooldown = OptionalPollCooldown()
@@ -133,6 +137,7 @@ import Foundation
         guard liveOwner == owner else { return }
         let point = DriveReading(signal: .coolant, value: nil, bytes: [], timestamp: .now,
                                  monotonic: DriveClock.now, quality: quality)
+        passportWindow.resetLink()
         readings[.coolant] = point
         fuel = nil
         let gap = TripFrame(timestamp: point.timestamp, monotonic: point.monotonic,
@@ -250,11 +255,16 @@ import Foundation
         plan.refreshFreshness(at: now, background: background)
         degradedSignals = plan.overdue
         discoveryDegraded = discovery.isDegraded
-        readings = updatedReadings
         let rpm = batch.first { $0.isCurrentRPM(after: primaryCoolant, at: now) }
         let speed = batch.first { $0.signal == .speed && $0.quality == .received }
         let runtime = batch.first { $0.signal == .runTime }
         let reset = startTracker.update(runtime: runtime, rpm: rpm, at: now)
+        if let optional = passportWindow.take(at: now, inputs: updatedReadings, frame: batch,
+                                              reset: reset || engineStopped || linkFailure != nil) {
+            batch.append(optional)
+            updatedReadings[optional.signal] = optional
+        }
+        readings = updatedReadings
         if reset || rpm?.value == 0 { fuelGate.engineBoundary(at: now) }
         if reset {
             lastCommittedTrip = nil
@@ -292,6 +302,28 @@ import Foundation
         lastThermalLevel = thermal
         enqueue(.frame(owner, frame, changedThermal ? thermal : nil))
         if let linkFailure { throw linkFailure }
+    }
+
+    /// Called only after the dashboard, fuel gate, recorder and ActivityKit have
+    /// consumed the primary frame. A reconnect always discards pending evidence.
+    func collectBackgroundObservation(owner: UUID, client: ELM327Client, nextCoolantAt: Double) async throws {
+        guard liveOwner == owner, !Task.isCancelled else { return }
+        let revision = linkRevision
+        let now = DriveClock.now
+        let limit = budget.extrasDeadline(nextCoolantAt: nextCoolantAt, rpm: readings[.rpm])
+        guard let signal = passportWindow.next(at: now, until: limit, plan: plan,
+                                                budget: budget, inputs: readings) else { return }
+        do {
+            let reply = try await client.readDriveSignal(signal)
+            guard liveOwner == owner, linkRevision == revision, !Task.isCancelled else { return }
+            passportWindow.finish(reply, started: now, until: limit)
+        } catch {
+            if liveOwner == owner, linkRevision == revision, !Task.isCancelled {
+                passportWindow.interrupted(at: DriveClock.now)
+                cooldown.timedOut(signal.command, at: DriveClock.now)
+            }
+            throw error
+        }
     }
 
     func captureInterruptedPrimary(owner: UUID, client: ELM327Client) async {
@@ -400,6 +432,7 @@ import Foundation
             return
         }
         liveOwner = nil
+        passportWindow.resetLink()
         outside.disconnect()
         tripAcceptsFramesSince = .infinity
         calibrationRead?.cancel()

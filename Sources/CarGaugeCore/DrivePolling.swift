@@ -5,6 +5,7 @@ import Foundation
 public struct DrivePollBudget: Sendable {
     private var primary = 0.30
     private var secondary = 0.18
+    var secondaryPrediction: Double { secondary }
     private var diagnostic = 0.20
     private var pendingTurns = 0
     private var support = 0.20

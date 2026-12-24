@@ -1310,6 +1310,11 @@ enum MeasurementPhase {
                         try await drive.advanceDiagnostics(owner: id, client: client, adapter: configuredName,
                                                            firstObservation: firstObservedOnLink, source: source)
                     }
+                    if !sceneIsActive, backgroundSince != nil, recordsDrive, canRecoverInBackground,
+                       unverifiedControlOwner != id, observation == .running, level == .normal, survey == nil {
+                        try await drive.collectBackgroundObservation(owner: id, client: client, nextCoolantAt: nextCoolantAt)
+                        guard !Task.isCancelled, id == runID else { return }
+                    }
                     let finished = DriveClock.now
                     if finished - nextCoolantAt > 1, finished - lastCommandWarning >= 10 {
                         lastCommandWarning = finished

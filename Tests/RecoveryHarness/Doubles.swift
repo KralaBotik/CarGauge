@@ -104,6 +104,7 @@ import CoreBluetooth
       Self.timeouts -= 1
       throw OBDError.timeout
     }
+    if command == "0104" { return "41 04 32\r>" }
     if command == "0146" { return "41 46 16\r>" }
     let reply = try await adapter.exchange(command, timeout: timeout)
 

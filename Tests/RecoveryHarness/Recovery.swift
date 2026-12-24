@@ -92,6 +92,8 @@ import Foundation
     if scenario == "normal" {
       let monitor = model.drive.outside
       try await wait(seconds: 45) { monitor.responses.successes >= 1 && monitor.intake != nil }
+      try await wait(seconds: 20) { model.drive.readings[.load]?.quality == .received }
+      precondition(model.drive.readings[.load]?.bytes == [0x32])
       precondition(monitor.current(at: .now)?.celsius == -18 && !monitor.confirmed)
       precondition(monitor.responses.lastSuccess?.ambientReply?.contains("41 46 16") == true)
       precondition(monitor.intake?.value == 28 && model.coolant?.isFresh(at: .now) == true)
