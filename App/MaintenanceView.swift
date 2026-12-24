@@ -66,7 +66,7 @@ struct MaintenanceView: View {
 
     var body: some View {
         GaugePage(spacing: GaugeSpacing.section) {
-            GaugeHeading(title: "Обслуживание", subtitle: "Регламент, журнал работ и расходы")
+            Text("Регламент, журнал работ и расходы").font(.subheadline).foregroundStyle(palette.muted)
             picker
             if let error {
                 Text(error).font(.footnote).foregroundStyle(palette.warning)

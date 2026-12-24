@@ -226,3 +226,49 @@ private let mapKey = PassportKey(metric: .manifold, mode: "idle", referenceLoad:
     let series = try #require(report.series.first { $0.metric == .coolant })
     #expect(Set(series.points.filter(\.excluded).map(\.id)) == Set<Int64>([1, 2]))
 }
+
+@Test func passportDoesNotCorrelateCommonReturnsOrHistoricExcursions() throws {
+    let second = PassportKey(metric: .longTrim, mode: "idle", referenceLoad: "low")
+    let a = samples([31,31,31,31,31,48,48,48,31,48,31])
+    let b = a.enumerated().map { index, sample in
+        PassportSample(id: [8,10].contains(index) ? sample.id : sample.id+100,
+                       date: sample.date, value: sample.value, count: sample.count, excluded: false)
+    }
+    let different = try PassportSeries.ordered([mapKey:a,second:b],now:referenceTime)
+    #expect(different.allSatisfy { $0.state == .deviation })
+    #expect(different.allSatisfy { $0.related.isEmpty })
+    let stale = try PassportSeries.ordered([mapKey:a,second:a],now:referenceTime+31*86400)
+    #expect(stale.allSatisfy { $0.state != .deviation && $0.related.isEmpty })
+    #expect(stale.allSatisfy { $0.points.last?.state == .deviation })
+    let otherMode = PassportKey(metric:.longTrim,mode:"driving",referenceLoad:"low")
+    let differentMode = try PassportSeries.ordered([mapKey:a,otherMode:a],now:referenceTime)
+    #expect(differentMode.allSatisfy { $0.related.isEmpty })
+}
+
+@Test func passportRequiresContiguousLearningAcrossLongAbsence() {
+    var values = samples([31,31,31,31,31,31])
+    let last = values.removeLast()
+    values[4] = PassportSample(id:4,date:referenceTime + 17*86400,value:31,count:10,excluded:true)
+    values.append(PassportSample(id:5,date:referenceTime + 35*86400,value:last.value,count:10,excluded:false))
+    let result = PassportSeries.analyze(values,key:mapKey,now:referenceTime+35*86400)
+    #expect(result.center == nil)
+    #expect(result.state == .learning)
+}
+
+#if DEBUG
+@Test func passportMissingReappearanceJournalCannotCertifyTraining() async throws {
+    let url = scratchURL()
+    defer { removeScratch(url) }
+    let archive = TelemetryArchive(url:url)
+    try await archive.seedInsightsFixture(now:referenceTime)
+    _ = try await archive.passportReport(now:referenceTime)
+    let writer = try DriveSQL(url:url)
+    try writer.execute("""
+        INSERT INTO dtc_finding VALUES('stored','P0115',\(referenceTime.timeIntervalSince1970 - 86400 - 129),
+                                      \(referenceTime.timeIntervalSince1970 - 15),NULL,2,21,'can');
+        """)
+    let result = try await archive.passportReport(now:referenceTime)
+    #expect(result.excludedTrips == 2)
+    #expect(!result.series.contains { $0.state == .deviation })
+}
+#endif

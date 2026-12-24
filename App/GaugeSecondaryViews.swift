@@ -50,7 +50,7 @@ struct GaugeDiagnosticsView: View {
                 .accessibilityIdentifier("diagnostic-status")
 
             #if DEBUG
-            if model.drive.isFixture || model.source == .simulator { SourceIndicator(source: .simulator) }
+            if !model.drive.isFixture && model.source == .simulator { SourceIndicator(source: .simulator) }
             #endif
             if model.source == .vehicle {
                 GaugeSection(title: "Соединение") {

@@ -94,9 +94,10 @@ public enum PassportMetric: String, CaseIterable, Sendable {
 }
 
 public enum PassportState: String, Sendable {
-    case learning, reference, watch, deviation, recovered
+    case learning, reference, watch, deviation, recovered, inactive
     public var title: String {
         switch self {
+        case .inactive: "Нужны новые данные"
         case .learning: "Накопление"
         case .reference: "В своём диапазоне"
         case .watch: "Наблюдение"

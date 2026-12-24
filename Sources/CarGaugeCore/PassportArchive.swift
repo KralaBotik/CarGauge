@@ -179,8 +179,21 @@ private struct PassportIssues {
         }
         raw += open.values.map { $0...Double.infinity }
         // Cover upgraded archives that lack a complete DTC event stream.
-        try db.query("SELECT first_utc FROM dtc_finding WHERE absent_utc IS NULL AND appearances=1") { row in
-            raw.append(sqlite3_column_double(row, 0)...Double.infinity)
+        var episodes: [String: Int] = [:]
+        try db.query("""
+            SELECT 'd:'||h.status||':'||h.code,COUNT(*) FROM dtc_history h
+            JOIN diagnostic_receipt d ON d.id=h.scan
+            WHERE h.kind IN ('first_seen','reappeared') GROUP BY h.status,h.code
+            """) { row in
+            if let key = DriveSQL.string(row, 0) { episodes[key] = Int(sqlite3_column_int64(row, 1)) }
+        }
+        try db.query("SELECT first_utc,absent_utc,appearances,'d:'||status||':'||code FROM dtc_finding") { row in
+            guard let key = DriveSQL.string(row, 3) else { return }
+            let start = sqlite3_column_double(row, 0)
+            let end = DriveSQL.number(row, 1) ?? .infinity
+            if (episodes[key] ?? 0) < sqlite3_column_int64(row, 2) || (end == .infinity && open[key] == nil) {
+                raw.append(start...(end < start ? Double.infinity : end))
+            }
         }
         for period in raw.sorted(by: { $0.lowerBound < $1.lowerBound }) {
             if let last = periods.last, period.lowerBound <= last.upperBound {

@@ -101,7 +101,7 @@ struct PassportView: View {
                 }
             }
         }
-        Text("Для сравнения нужна зафиксированная остановка или новый запуск после обрыва. В фоне доступно меньше параметров. Личная история не подтверждает исправность. Для кодов ЭБУ и обследования откройте диагностику.")
+        Text("Для сравнения нужна зафиксированная остановка или новый запуск после обрыва. В фоне дополнительные замеры зависят от скорости адаптера. Личная история не подтверждает исправность. Для кодов ЭБУ и обследования откройте диагностику.")
             .font(.footnote).foregroundStyle(palette.muted)
     }
 
@@ -186,7 +186,7 @@ private extension PassportState {
         switch self {
         case .deviation: palette.warning
         case .recovered: palette.operating
-        case .learning: palette.muted
+        case .inactive, .learning: palette.muted
         case .reference: palette.accent
         case .watch: palette.warming
         }
@@ -289,7 +289,7 @@ private struct PassportDetail: View {
                 RuleMark(x: .value("Выбрано", selection.date)).foregroundStyle(palette.muted.opacity(0.5))
             }
         }
-        .chartXScale(domain: start...now)
+        .chartXScale(domain: start...now, range: .plotDimension(startPadding: 6, endPadding: 18))
         .chartYScale(domain: .automatic(includesZero: false))
         .chartXSelection(value: $cursor)
         .chartXAxis {
@@ -303,12 +303,21 @@ private struct PassportDetail: View {
         .accessibilityIdentifier("passport-plot")
     }
 
+    private func tripCount(_ count: Int) -> String {
+        if (11...14).contains(count % 100) { return "\(count) поездок" }
+        switch count % 10 {
+        case 1: return "\(count) поездка"
+        case 2...4: return "\(count) поездки"
+        default: return "\(count) поездок"
+        }
+    }
+
     private var comparisons: some View {
         GaugeSection(title: "Медиана по поездкам") {
             ForEach(series.trends) { trend in
                 VStack(alignment: .leading, spacing: 4) {
-                    InsightRow("За \(trend.id) дней · \(trend.count) поездок", metric.display(trend.current))
-                    Text("Предыдущие \(trend.id) дней · \(metric.display(trend.previous)) · поездок \(trend.previousCount)")
+                    InsightRow("За \(trend.id) дней · \(tripCount(trend.count))", metric.display(trend.current))
+                    Text("Предыдущие \(trend.id) дней · \(metric.display(trend.previous)) · \(tripCount(trend.previousCount))")
                         .font(.caption).foregroundStyle(palette.muted)
                 }
             }

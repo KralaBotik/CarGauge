@@ -45,14 +45,18 @@ extension PassportSeries {
         var gradual = false
         var recent: [Double] = []
         var lastDate: Date?
+        var rechecking = false
+        let evidenceLifetime = 30.0 * 86_400
 
         for sample in samples {
-            if let lastDate, sample.date.timeIntervalSince(lastDate) > 30 * 86_400 {
+            if let lastDate, sample.date.timeIntervalSince(lastDate) > evidenceLifetime {
+                if anchor == nil { baseline.removeAll() }
+                if deviation { rechecking = true }
                 recent.removeAll()
                 consecutive = 0
                 returning = 0
             }
-            lastDate = sample.date
+            if !sample.excluded { lastDate = sample.date }
             if sample.excluded {
                 recent.removeAll()
                 consecutive = 0
@@ -78,12 +82,16 @@ extension PassportSeries {
                     if consecutive >= 3 || drift {
                         if !deviation { gradual = drift }
                         deviation = true
+                        rechecking = false
                         lastDirection = side
                     }
                     if deviation && returning >= 2 {
                         state = .recovered
                         deviation = false
+                        rechecking = false
                         gradual = false
+                    } else if rechecking {
+                        state = .inactive
                     } else if deviation {
                         state = .deviation
                     } else {
@@ -119,8 +127,13 @@ extension PassportSeries {
                                         state: sample.excluded ? .watch : state, excluded: sample.excluded))
         }
 
+        let stale = lastDate.map { now.timeIntervalSince($0) > evidenceLifetime } ?? false
+        if stale { state = .inactive }
         let detail: String
         switch state {
+        case .inactive:
+            detail = stale ? "Больше 30 дней нет сопоставимых поездок. В истории сохранён прежний вывод."
+                : "После долгого перерыва проверяем прежнее отклонение. Возврат в диапазон пока не подтверждён."
         case .learning:
             detail = "Для ориентира нужны пять сопоставимых поездок с устойчивыми значениями без отмеченных проблем."
         case .reference:
@@ -161,7 +174,7 @@ extension PassportSeries {
     }
 
     static func ordered(_ results: [PassportKey: [PassportSample]], now: Date) throws -> [Self] {
-        let priorities: [PassportState: Int] = [.deviation: 0, .recovered: 1, .watch: 2, .reference: 3, .learning: 4]
+        let priorities: [PassportState: Int] = [.deviation: 0, .recovered: 1, .watch: 2, .reference: 3, .learning: 4, .inactive: 6]
         // Number distinct factors in order of first observation. This
         // distinguishes even very close factors without false decimal precision.
         var firstSeen: [Double: Date] = [:]
@@ -182,8 +195,8 @@ extension PassportSeries {
             series.append(analyze(samples, key: key, now: now, calibrationNumber: key.calibration.flatMap { labels[$0] }))
         }
         series.sort {
-            let priority0 = $0.observationOnly ? 5 : priorities[$0.state, default: 6]
-            let priority1 = $1.observationOnly ? 5 : priorities[$1.state, default: 6]
+            let priority0 = $0.observationOnly && $0.state != .inactive ? 5 : priorities[$0.state, default: 6]
+            let priority1 = $1.observationOnly && $1.state != .inactive ? 5 : priorities[$1.state, default: 6]
             if priority0 != priority1 { return priority0 < priority1 }
             let a = $0.points.last?.date ?? .distantPast
             let b = $1.points.last?.date ?? .distantPast
@@ -193,8 +206,23 @@ extension PassportSeries {
         }
         // Only associate departures in the same regime and same trips.
         let deviations = series.indices.filter { series[$0].state == .deviation }
-        let recent = deviations.map { i in
-            Set(series[i].points.suffix(4).filter { !$0.excluded && ($0.state == .watch || $0.state == .deviation) }.map(\.id))
+        // A latched deviation may already have returned inside the band.
+        // Match actual excursions, never two coincident recovery observations.
+        let recent = deviations.map { i -> Set<Int64> in
+            let s = series[i]
+            guard let lower = s.lower, let upper = s.upper else { return [] }
+            var trips = Set<Int64>()
+            var side: Bool?
+            for point in s.points.suffix(4).reversed() {
+                guard !point.excluded, point.date > now - 30 * 86_400,
+                      point.state == .watch || point.state == .deviation,
+                      point.value > upper || point.value < lower else { break }
+                let above = point.value > upper
+                if let side, side != above { break }
+                side = above
+                trips.insert(point.id)
+            }
+            return trips
         }
         for (offset, i) in deviations.enumerated() {
             try Task.checkCancellation()
