@@ -20,7 +20,7 @@ import WidgetKit
     private var obdStatus = "Нет данных"
     private var lastLevel: ThermalLevel = .normal
     private var stateObserver: Task<Void, Never>?
-    enum Event { case started, submitting, updateReturned, stale, ended, observedEnd, dismissed }
+    enum Event { case started, submitting, updateReturned, stale, systemStale, ended, observedEnd, dismissed }
     var measurementSession = UUID()
     var onEvent: ((Event, UInt64, UUID, Date?) -> Void)?
     // Take the badge and alert together, on the same real sample.
@@ -54,7 +54,7 @@ import WidgetKit
         UserDefaults.standard.set([adapter.uuidString, activity.id], forKey: Self.bindingKey)
     }
 
-    func cleanUpPreviousRun(recovering adapter: UUID?) {
+    func cleanUpPreviousRun(recovering plan: AdapterStandby?, verified: UUID?) {
         generation += 1
         pendingUpdateID = nil
         activity = nil
@@ -64,11 +64,10 @@ import WidgetKit
         cancelDeferredStart()
         let previous = Activity<CarGaugeAttributes>.activities
         let binding = UserDefaults.standard.stringArray(forKey: Self.bindingKey)
-        if let adapter, let prior = previous.first(where: { handle in
-            guard handle.attributes.source == .vehicle, handle.activityState == .active || handle.activityState == .stale,
-                  binding == [adapter.uuidString, handle.id],
-                  let time = handle.content.state.sampleDate else { return false }
-            return (0...90).contains(Date.now.timeIntervalSince(time))
+        if let plan, let prior = previous.first(where: { handle in
+            guard handle.attributes.source == .vehicle, handle.activityState == .active || handle.activityState == .stale else { return false }
+            return plan.canReattachCard(verified: verified, binding: binding, handleID: handle.id,
+                                        sampleDate: handle.content.state.sampleDate, at: .now)
         }) {
             activity = prior
             observe(prior)
@@ -259,7 +258,7 @@ import WidgetKit
         stateObserver = Task { @MainActor [weak self] in
             for await state in handle.activityStateUpdates {
                 guard let self, self.activity?.id == handle.id else { return }
-                if state == .stale { self.onEvent?(.stale, self.publications.current, self.measurementSession, handle.content.state.sampleDate) }
+                if state == .stale { self.onEvent?(.systemStale, self.publications.current, self.measurementSession, handle.content.state.sampleDate) }
                 if state == .dismissed || state == .ended {
                     self.activity = nil
                     self.onEvent?(state == .dismissed ? .dismissed : .observedEnd,

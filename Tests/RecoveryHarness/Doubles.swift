@@ -25,6 +25,9 @@ import CoreBluetooth
   enum Diagnostic { case poweredOff, resetting, unauthorized, unavailable, unsupportedProfile, empty }
   var diagnosticDetail: Diagnostic = .empty
   var radioDidPowerOn: (@MainActor () -> Void)?
+  #if !LEGACY_GAP
+  var exchangeProgress: BLEExchangeProgress?
+  #endif
   var didReportBluetoothError: ((Int) -> Void)?
   var connectedName: String? = "sim"
   var selectedID: UUID?
@@ -97,7 +100,16 @@ import CoreBluetooth
       Self.stallVoltage = nil
       // Only the harness stalls the executor. Return a well-formed response
       // after its deadline to exercise the real ELM327Client time check.
+      #if !LEGACY_GAP
+      exchangeProgress = BLEExchangeProgress(timeout: timeout)
+      exchangeProgress?.note(.wrote(ack: true))
+      exchangeProgress?.note(.acknowledged)
+      if !Self.deadlineFired { exchangeProgress?.note(.prompt) }
+      #endif
       Self.blockExecutor(gap)
+      #if !LEGACY_GAP
+      exchangeProgress?.note(.delivered)
+      #endif
       Self.voltageReturned = true
       Self.onVoltageReturn?()
       Self.onVoltageReturn = nil
@@ -175,7 +187,11 @@ import CoreBluetooth
 #endif
 @MainActor final class TelemetryPresentation {
   weak var outside: OutsideMonitor?
+  #if LEGACY_GAP
   enum Event { case started, submitting, updateReturned, stale, ended, observedEnd, dismissed }
+  #else
+  enum Event { case started, submitting, updateReturned, stale, systemStale, ended, observedEnd, dismissed }
+  #endif
   var measurementSession = UUID()
   var onEvent: ((Event, UInt64, UUID, Date?) -> Void)?
   var showsDiagnostics = false
@@ -189,7 +205,11 @@ import CoreBluetooth
   var canRequestFromSystemControl: Bool { !hasActivity }
   func bindActivity(to adapter: UUID?) {}
   func setLinkStatus(ble: String, obd: String) {}
+  #if LEGACY_GAP
   func cleanUpPreviousRun(recovering adapter: UUID?) {}
+  #else
+  func cleanUpPreviousRun(recovering plan: AdapterStandby?, verified: UUID?) {}
+  #endif
   func startActivity(
     source: DataSource, latestSample: @escaping @MainActor () -> (Reading, ThermalLevel, CoolantBadge?)?,
     onDeferredResult: @escaping @MainActor (Error?) -> Void

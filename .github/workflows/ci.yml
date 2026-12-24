@@ -30,7 +30,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Install SQLite headers
-        run: apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev git diffutils
+        run: apt-get update && apt-get install -y --no-install-recommends libsqlite3-dev git diffutils python3
       - name: Record Linux dependencies
         run: |
           swift --version
@@ -43,6 +43,7 @@ jobs:
           {
             swift test
             bash scripts/compare-background.sh .artifacts/core
+            bash scripts/test-transport-gap.sh
             bash scripts/test-recovery.sh
             bash scripts/test-incident.sh
             bash scripts/test-voltage-gap.sh 4-early 4-probe 30 60 90 139 60-early 60-zero 60-manual 139-background 139-deadline 139.281-log

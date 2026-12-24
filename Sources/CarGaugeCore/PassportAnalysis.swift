@@ -80,7 +80,7 @@ extension PassportSeries {
                         && abs(sample.value - recent[0]) > width
                         && zip(recent, recent.dropFirst()).allSatisfy { ($1 - $0) * Double(side) > 0 }
                     if consecutive >= 3 || drift {
-                        if !deviation { gradual = drift }
+                        if !deviation || lastDirection != side { gradual = drift }
                         deviation = true
                         rechecking = false
                         lastDirection = side
@@ -129,6 +129,9 @@ extension PassportSeries {
 
         let stale = lastDate.map { now.timeIntervalSince($0) > evidenceLifetime } ?? false
         if stale { state = .inactive }
+        // Keep the issue latched, but never explain a new excursion with
+        // the sign of the preceding one or use it for cross-series links.
+        let pendingReversal = deviation && direction != lastDirection
         let detail: String
         switch state {
         case .inactive:
@@ -141,6 +144,8 @@ extension PassportSeries {
         case .watch:
             detail = metric.descriptive ? "Только для сравнения. Эти наблюдения не формируют предупреждений."
                 : "Отдельные значения вышли за обычные границы. Ждём повторения в том же режиме."
+        case .deviation where pendingReversal:
+            detail = "Направление изменилось. Ждём подтверждения в сопоставимых поездках."
         case .deviation:
             let side = lastDirection > 0 ? "выше" : "ниже"
             let evidence = gradual ? "Постепенный сдвиг за пять поездок" : "Три и более поездки подряд"
@@ -170,7 +175,7 @@ extension PassportSeries {
                     state: state, center: anchor,
                     lower: anchor.map { $0 - width }, upper: anchor.map { $0 + width },
                     points: points, trends: trends, related: [], explanation: detail + caution,
-                    recommendation: metric.note, observationOnly: metric.descriptive)
+                    recommendation: metric.note, observationOnly: metric.descriptive, pendingReversal: pendingReversal)
     }
 
     static func ordered(_ results: [PassportKey: [PassportSample]], now: Date) throws -> [Self] {
@@ -210,7 +215,7 @@ extension PassportSeries {
         // Match actual excursions, never two coincident recovery observations.
         let recent = deviations.map { i -> Set<Int64> in
             let s = series[i]
-            guard let lower = s.lower, let upper = s.upper else { return [] }
+            guard !s.pendingReversal, let lower = s.lower, let upper = s.upper else { return [] }
             var trips = Set<Int64>()
             var side: Bool?
             for point in s.points.suffix(4).reversed() {

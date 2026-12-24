@@ -121,6 +121,7 @@ enum BLEDiagnostic: Equatable {
     private var scanDeadline: Task<Void, Never>?
     private var retrievalDeadline: Task<Void, Never>?
     private var frame = ELMCommandFrame()
+    private(set) var exchangeProgress: BLEExchangeProgress?
     private var pendingWrite: Data?
     private var waitingForWriteAck = false
     private var discovering = false
@@ -279,6 +280,7 @@ enum BLEDiagnostic: Equatable {
                 responseWaiter = continuation
                 frame = ELMCommandFrame()
                 pendingWrite = Data((command + "\r").utf8)
+                exchangeProgress = BLEExchangeProgress(timeout: timeout)
                 armDeadline(seconds: timeout, operation: id)
                 flushWrite()
             }
@@ -460,6 +462,7 @@ enum BLEDiagnostic: Equatable {
         }
         pendingWrite = nil
         waitingForWriteAck = type == .withResponse
+        exchangeProgress?.note(.wrote(ack: waitingForWriteAck))
         peripheral.writeValue(data, for: characteristic, type: type)
     }
 
@@ -477,6 +480,7 @@ enum BLEDiagnostic: Equatable {
             self.operationID = nil
             self.frame = ELMCommandFrame()
             self.responseWaiter = nil
+            self.exchangeProgress?.note(.delivered)
             waiter.resume(returning: response)
         }
     }
@@ -730,7 +734,12 @@ extension BLETransport: @preconcurrency CBPeripheralDelegate {
             return
         }
         do {
-            if try frame.append(data) { completeExchangeIfReady() }
+            if try frame.append(data) {
+                exchangeProgress?.note(.prompt)
+                completeExchangeIfReady()
+            } else if frame.response == nil {
+                exchangeProgress?.note(.fragment)
+            }
         } catch { fail(error) }
     }
 
@@ -738,6 +747,7 @@ extension BLETransport: @preconcurrency CBPeripheralDelegate {
         guard device === peripheral, characteristic === writeCharacteristic, !closed, waitingForWriteAck else { return }
         if let error { fail(error); return }
         waitingForWriteAck = false
+        exchangeProgress?.note(.acknowledged)
         completeExchangeIfReady()
     }
 

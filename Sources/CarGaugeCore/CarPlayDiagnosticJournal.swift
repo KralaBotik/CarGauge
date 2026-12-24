@@ -10,6 +10,7 @@ public actor CarPlayDiagnosticJournal {
         case activityStarted, activityPublished, activityUpdateReturned, activityStale, activityEnded
         case pollStopped, retryScheduled, retryExhausted, backgroundBudgetExhausted, sessionBudgetExhausted
         case incident
+        case bleExchangePhase, bleDeadlineOverrun, lastCoolantAge
         case engineEvidenceAge, driveRevalidation, foregroundProbe, voltageDeferred, pendingError, pendingDelayFallback
         case processLaunched, executionGap, coolantGap, pidFirstValue, pidStale, pidRecovered
         case bleWaiting, standbyDelayed, standbyHeld, standbyRadioOff, standbyDisabled
@@ -29,7 +30,8 @@ public actor CarPlayDiagnosticJournal {
 
     public enum Reason: String, Codable, Sendable {
         case manual, engineOff, bluetoothUnavailable, transport, coreBluetooth, timeout, invalidResponse
-        case attError, otherDomain, invalidParameters
+        case writeQueued, awaitingAck, awaitingPrompt, partialFrame, frameAwaitingAck, settlingFrame, delivered
+        case attError, otherDomain, invalidParameters, systemStale
         case peripheralMissing, cachedPeripheral, connectedPeripheral, peripheralStateUnknown
         case profileUnsupported, radioResetting, radioOff, radioUnsupported, radioUnauthorized, radioUnknown
         case prematureConnection, invalidHandoff, handoffLost, staleOwner, retiringConnection
@@ -288,5 +290,42 @@ public actor CarPlayDiagnosticJournal {
             case .invalidFile: "Локальный журнал диагностики недоступен."
             }
         }
+    }
+}
+
+/// Diagnostic-only. Track the last on-time boundary in memory. A delegate
+/// first dispatched after suspension must not erase the stage we stalled in.
+/// No payload, identifier, timer, file access or extra radio operation.
+public struct BLEExchangeProgress: Sendable {
+    private let deadline: Double
+    private var lastProgress: Double
+    private var partial = false
+    public private(set) var stage: CarPlayDiagnosticJournal.Reason = .writeQueued
+
+    public init(timeout: Double, at time: Double = DriveClock.now) {
+        deadline = time + timeout
+        lastProgress = time
+    }
+
+    public enum Step { case wrote(ack: Bool), fragment, prompt, acknowledged, delivered }
+
+    public mutating func note(_ step: Step, at now: Double = DriveClock.now) {
+        guard now >= lastProgress, now < deadline else { return }
+        switch step {
+        case .wrote(let ack): stage = ack ? .awaitingAck : .awaitingPrompt
+        case .fragment:
+            partial = true
+            if stage != .awaitingAck { stage = .partialFrame }
+        case .prompt: stage = stage == .awaitingAck ? .frameAwaitingAck : .settlingFrame
+        case .acknowledged:
+            stage = stage == .frameAwaitingAck ? .settlingFrame : (partial ? .partialFrame : .awaitingPrompt)
+        case .delivered: stage = .delivered
+        }
+        lastProgress = now
+    }
+
+    public func timing(at now: Double) -> (quietMS: Int, overdueMS: Int) {
+        func ms(_ seconds: Double) -> Int { Int(min(86_400, max(0, seconds)) * 1000) }
+        return (ms(now - lastProgress), ms(now - deadline))
     }
 }

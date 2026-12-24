@@ -146,6 +146,12 @@ import CarGaugeCore
             precondition(events.contains { $0.kind.rawValue == "engineEvidenceAge" && Double($0.code ?? 0) >= 1000 * gap })
             precondition(events.contains { $0.kind.rawValue == "driveRevalidation" } == (gap >= 10))
             precondition(events.contains { $0.kind.rawValue == "voltageDeferred" })
+            let phase = mode == "deadline" ? "awaitingPrompt" : "settlingFrame"
+            precondition(events.contains { $0.kind.rawValue == "bleExchangePhase" && $0.reason?.rawValue == phase
+                && Double($0.code ?? 0) >= 1000 * gap - 1 })
+            precondition(events.contains { $0.kind.rawValue == "bleDeadlineOverrun"
+                && Double($0.code ?? 0) >= 1000 * (gap - 3) - 1 })
+            precondition(events.contains { $0.kind.rawValue == "lastCoolantAge" && Double($0.code ?? 0) >= 1000 * gap - 1 })
         }
         let successor = CBCentralManager.latest!
         precondition(successor !== pending)

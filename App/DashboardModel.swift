@@ -242,7 +242,7 @@ enum MeasurementPhase {
                 self.presentation.bindActivity(to: self.adapterPreferences.verifiedID)
             case .submitting: kind = .activityPublished
             case .updateReturned: kind = .activityUpdateReturned
-            case .stale: kind = .activityStale
+            case .stale, .systemStale: kind = .activityStale
             case .ended: kind = .activityEnded
             case .observedEnd, .dismissed:
                 // A delayed expiry must never end a later card.
@@ -250,7 +250,8 @@ enum MeasurementPhase {
                 self.recoveryExpiry = nil
                 kind = event == .dismissed ? .activityDismissed : .activityEndObserved
             }
-            self.logCarPlay(kind, session: id, sampleDate: sampleDate, publication: publication)
+            self.logCarPlay(kind, session: id, reason: event == .systemStale ? .systemStale : nil,
+                            sampleDate: sampleDate, publication: publication)
             self.refreshActivityState()
         }
         observeRadioPower()
@@ -498,7 +499,7 @@ enum MeasurementPhase {
         let preserveCard = adopted != nil && standby?.recoveringDrive == true
         // The foreground check can arrive after the card ended. It still
         // belongs to the interrupted session and cannot reset its time limit.
-        if adopted == nil || standby?.recovery == nil { driveStart = .now }
+        if adopted == nil || !preservingHistory || standby?.recovery == nil { driveStart = .now }
         recoveryStability = RecoveryStability()
         stopSession(resetBLE: false, preserveCard: preserveCard)
         if let adopted {
@@ -638,6 +639,7 @@ enum MeasurementPhase {
            saved.adapter == adapterPreferences.verifiedID {
             saved.restore(at: .now)
             standby = saved
+            if saved.recoveringDrive && saved.recovery != nil { preparePresentationOnce() }
             manuallyStopped = saved.phase == .paused
             if manuallyStopped { phase = .stopped; status = "Остановлено вручную. Возобновите измерения на главном экране." }
             if saved.phase == .held { holdStandby(preserveForegroundProbe: true) }
@@ -737,7 +739,7 @@ enum MeasurementPhase {
             }
             logCarPlay(.handoff, code: standby?.departureRetries)
             preparePresentationOnce()
-            let interrupted = standby?.recoveringDrive == true || standby?.recovery?.validationOnly == true
+            let interrupted = standby?.continuesInterruptedDrive(at: .now) == true
             start(preservingHistory: interrupted, adopted: link)
             logCarPlay(.autonomyAdapterConnected)
         }
@@ -799,7 +801,10 @@ enum MeasurementPhase {
     private func preparePresentationOnce() {
         guard !didPreparePresentation else { return }
         didPreparePresentation = true
-        presentation.cleanUpPreviousRun(recovering: standby?.recoveringDrive == true ? adapterPreferences.verifiedID : nil)
+        presentation.cleanUpPreviousRun(recovering: standby, verified: adapterPreferences.verifiedID)
+        if presentation.hasActiveHandle, let recovery = standby?.recovery {
+            retainInterruptedCard(for: recovery.remaining(at: .now))
+        }
         refreshActivityState()
     }
 
@@ -1374,6 +1379,15 @@ enum MeasurementPhase {
                     }
                 }
                 if let command = client.lastCommand {
+                    if timeout, let progress = (link as? BLETransport)?.exchangeProgress {
+                        let timing = progress.timing(at: interruptedAt)
+                        logCarPlay(.bleExchangePhase, command: command, reason: progress.stage, code: timing.quietMS)
+                        logCarPlay(.bleDeadlineOverrun, command: command, code: timing.overdueMS)
+                        if let lastCompletion {
+                            logCarPlay(.lastCoolantAge, command: "0105",
+                                       code: Int(min(86_400, max(0, interruptedAt - lastCompletion)) * 1000))
+                        }
+                    }
                     let elapsed = client.lastCommandDuration.map { Int(max(0, min(86_400, $0)) * 1000) }
                     logCarPlay(timeout ? .obdTimeout : .obdError, command: command, reason: reason, code: elapsed)
                 } else {

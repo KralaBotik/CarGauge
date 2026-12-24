@@ -5,11 +5,15 @@ tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
 harness=Tests/RecoveryHarness
 base="${GAP_BASE:-.}"
+flags=()
+if ! grep -q 'public struct BLEExchangeProgress' "$base/Sources/CarGaugeCore/CarPlayDiagnosticJournal.swift"; then
+  flags=(-D LEGACY_GAP)
+fi
 for module in Combine UserNotifications CoreBluetooth; do
   swiftc -swift-version 6 -emit-library -emit-module -module-name "$module" \
     "$harness/$module.swift" -o "$tmp/lib$module.so"
 done
-swiftc -swift-version 6 -D DEBUG -D CARGAUGE_APPLICATION \
+swiftc -swift-version 6 "${flags[@]}" -D DEBUG -D CARGAUGE_APPLICATION \
   -I "$base/.build/debug/Modules" -I "$base/Sources/CSQLite" -I "$tmp" -L "$tmp" -lCombine -lUserNotifications -lCoreBluetooth \
   "$base"/App/{DashboardModel,OutsideMonitor,DriveMonitor,VehicleHealthMonitor,DiagnosticLocalStore,AdapterWait}.swift \
   "$harness"/{Doubles,VoltageGap}.swift "$base"/.build/debug/CarGaugeCore.build/*.swift.o -o "$tmp/replay"

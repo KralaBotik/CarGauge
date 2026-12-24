@@ -310,3 +310,15 @@ private let mapKey = PassportKey(metric: .manifold, mode: "idle", referenceLoad:
     #expect(manifold.points.filter(\.excluded).map(\.id) == [1,2,3,20,21])
 }
 #endif
+
+@Test func passportDoesNotCorrelateUnconfirmedReversal() throws {
+    let second = PassportKey(metric: .longTrim, mode: "idle", referenceLoad: "low")
+    let values: [Double] = [31,31,31,31,31,48,48,48,20,20]
+    let pending = samples(values)
+    let before = try PassportSeries.ordered([mapKey:pending, second:pending], now:referenceTime)
+    #expect(before.allSatisfy { $0.state == .deviation && !$0.explanation.contains("выше") })
+    #expect(before.allSatisfy { $0.related.isEmpty })
+    let confirmed = samples(values + [20])
+    let after = try PassportSeries.ordered([mapKey:confirmed, second:confirmed], now:referenceTime)
+    #expect(after.allSatisfy { $0.state == .deviation && $0.explanation.contains("ниже") && !$0.related.isEmpty })
+}

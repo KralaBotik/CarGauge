@@ -195,6 +195,26 @@ public struct AdapterStandby: Codable, Equatable, Sendable {
         min(max(0, notBefore?.timeIntervalSince(now) ?? 0), Self.sleepAllowance)
     }
 
+    /// A pending connection can be delivered many hours later. In that case
+    /// start a new clock and chart without granting the old probe any retries.
+    public func continuesInterruptedDrive(at now: Date) -> Bool {
+        guard let recovery else { return recoveringDrive }
+        return (recoveringDrive || recovery.validationOnly == true) && recovery.remaining(at: now) > 0
+    }
+
+    /// Reattach only a handle bound by this installation to the verified
+    /// adapter. A live recovery can have published a blank, stale content
+    /// state before eviction. Reattachment never makes its readings current.
+    public func canReattachCard(verified: UUID?, binding: [String]?, handleID: String,
+                                sampleDate: Date?, at now: Date) -> Bool {
+        guard recoveringDrive, phase == .waiting || phase == .checking,
+              verified == adapter, binding == [adapter.uuidString, handleID] else { return false }
+        if let sampleDate, sampleDate > now { return false }
+        if let recovery { return recovery.validationOnly != true && recovery.remaining(at: now) > 0 }
+        guard let sampleDate else { return false }
+        return now.timeIntervalSince(sampleDate) <= 90
+    }
+
     public mutating func takeConnection(_ id: UUID, verified: UUID?, at now: Date) -> Bool {
         guard phase == .waiting, delay(at: now) == 0,
               AutonomousStartProbePolicy.matches(armed: adapter, verified: verified, observed: id) else { return false }

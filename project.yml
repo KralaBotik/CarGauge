@@ -10,7 +10,7 @@ settings:
     CARGAUGE_BUNDLE_ID: com.cargauge.prototype
     CARGAUGE_APP_GROUP: group.$(CARGAUGE_BUNDLE_ID)
     MARKETING_VERSION: "0.10.1"
-    CURRENT_PROJECT_VERSION: "29"
+    CURRENT_PROJECT_VERSION: "30"
 packages:
   CarGaugePackage:
     path: .

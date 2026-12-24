@@ -121,6 +121,7 @@ public struct PassportSeries: Identifiable, Sendable {
     public let explanation: String
     public let recommendation: String
     public let observationOnly: Bool
+    let pendingReversal: Bool
 }
 
 public struct PassportPoint: Identifiable, Sendable {

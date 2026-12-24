@@ -129,3 +129,68 @@ private func exhausted() -> AdapterStandby {
     stable.stableDriveObserved()
     #expect(stable.beginBackgroundRecovery(at: start + 50) == true)
 }
+
+@Test func overnightForegroundProbeStartsNewClockWithoutEarningNewBudget() throws {
+    for delay: Double in [20, 120, 600, 28_800] {
+        var plan = exhausted()
+        let id = plan.adapter
+        #expect(plan.takeForegroundProbe(verified: id, at: start + 10) == true)
+        let handoff = start + 10 + delay
+        #expect(plan.takeConnection(id, verified: id, at: handoff) == true)
+        #expect(plan.continuesInterruptedDrive(at: handoff) == (delay < 120))
+        plan.engineObserved()
+        #expect(plan.retryDrive(at: handoff + 1, pendingFailed: true) == false)
+        #expect(plan.beginBackgroundRecovery(at: handoff + 1) == false)
+    }
+}
+
+@Test func reattachStaleActivityOnlyToTheSameDriveInsideOriginalDeadline() throws {
+    let adapter = UUID()
+    var plan = AdapterStandby(adapter: adapter)
+    plan.manualStart()
+    plan.engineObserved()
+    let binding = [adapter.uuidString, "card"]
+    var ordinary = plan
+    ordinary.restore(at: start)
+    #expect(ordinary.canReattachCard(verified: adapter, binding: binding, handleID: "card", sampleDate: start-90, at: start))
+    #expect(!ordinary.canReattachCard(verified: adapter, binding: binding, handleID: "card", sampleDate: start-91, at: start))
+    #expect(!ordinary.canReattachCard(verified: adapter, binding: binding, handleID: "card", sampleDate: nil, at: start))
+    #expect(plan.beginBackgroundRecovery(at: start) == true)
+    plan = try JSONDecoder().decode(AdapterStandby.self, from: JSONEncoder().encode(plan))
+    plan.restore(at: start+10)
+    #expect(plan.recovery?.remaining(at: start+10) == 110)
+    for date in [nil, start-139] {
+        #expect(plan.canReattachCard(verified: adapter, binding: binding, handleID: "card", sampleDate: date, at: start+10))
+        #expect(!plan.canReattachCard(verified: adapter, binding: binding, handleID: "other", sampleDate: date, at: start+10))
+        #expect(!plan.canReattachCard(verified: UUID(), binding: binding, handleID: "card", sampleDate: date, at: start+10))
+        #expect(!plan.canReattachCard(verified: adapter, binding: binding, handleID: "card", sampleDate: date, at: start+120))
+    }
+    plan.manualStop()
+    #expect(!plan.canReattachCard(verified: adapter, binding: binding, handleID: "card", sampleDate: start, at: start+11))
+}
+
+@Test func lateCallbackCannotRewriteLastOnTimeBLEStage() {
+    var exchange = BLEExchangeProgress(timeout: 3, at: 0)
+    #expect(exchange.stage == .writeQueued)
+    exchange.note(.wrote(ack: true), at: 0.125)
+    #expect(exchange.stage == .awaitingAck)
+    exchange.note(.fragment, at: 0.25)
+    var ackFirst = exchange
+    ackFirst.note(.acknowledged, at: 0.5)
+    #expect(ackFirst.stage == .partialFrame)
+    ackFirst.note(.prompt, at: 139)
+    #expect(ackFirst.stage == .partialFrame)
+    exchange.note(.prompt, at: 0.375)
+    #expect(exchange.stage == .frameAwaitingAck)
+    exchange.note(.acknowledged, at: 0.5)
+    exchange.note(.delivered, at: 139)
+    #expect(exchange.stage == .settlingFrame)
+    #expect(exchange.timing(at: 139).quietMS == 138_500)
+    #expect(exchange.timing(at: 139).overdueMS == 136_000)
+    var noAck = BLEExchangeProgress(timeout: 3, at: 0)
+    noAck.note(.wrote(ack: false), at: 0)
+    #expect(noAck.stage == .awaitingPrompt)
+    noAck.note(.prompt, at: 0.125)
+    noAck.note(.delivered, at: 0.25)
+    #expect(noAck.stage == .delivered)
+}

@@ -12,6 +12,20 @@ public protocol CBCentralManagerDelegate: AnyObject {}
     public let identifier: UUID
     public var state: CBPeripheralState = .disconnected
     public init(_ id: UUID) { identifier = id }
+    #if GATT_DRIVER
+    public weak var delegate: (any CBPeripheralDelegate)?
+    public var name: String?
+    public var services: [CBService]?
+    public var canSendWriteWithoutResponse = true
+    public private(set) var writes: [Data] = []
+    public func discoverServices(_ ids: [CBUUID]?) {}
+    public func discoverCharacteristics(_ ids: [CBUUID]?, for service: CBService) {}
+    public func setNotifyValue(_ enabled: Bool, for characteristic: CBCharacteristic) { characteristic.isNotifying = enabled }
+    public func maximumWriteValueLength(for type: CBCharacteristicWriteType) -> Int { 20 }
+    public func writeValue(_ data: Data, for characteristic: CBCharacteristic, type: CBCharacteristicWriteType) {
+        writes.append(data)
+    }
+    #endif
 }
 @MainActor public final class CBCentralManager {
     public static var latest: CBCentralManager?
@@ -22,7 +36,7 @@ public protocol CBCentralManagerDelegate: AnyObject {}
     public var lookups = 0
     public var delays: [Double] = []
     public var cancellations = 0
-    public init(delegate: any CBCentralManagerDelegate, queue: DispatchQueue, options: [String:Any]) {
+    public init(delegate: any CBCentralManagerDelegate, queue: DispatchQueue, options: [String:Any] = [:]) {
         self.delegate = delegate
         Self.latest = self
     }

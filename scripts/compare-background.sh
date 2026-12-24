@@ -5,17 +5,18 @@ out="$1"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 base=bf90000c049f9338ac16b46c234a748bc0258b7f
-mkdir -p "$out" "$work/base" "$work/28" "$work/29"
+mkdir -p "$out" "$work/base" "$work/28" "$work/30"
 git -c safe.directory="$PWD" archive "$base" Package.swift Sources Tests | tar -xf - -C "$work/base"
 swift build -j 2 --package-path "$work/base" --target CarGaugeCore
-for revision in 28 29; do
+bash scripts/test-upgrade28.sh "$work/base"
+for revision in 28 30; do
     args=()
     if [[ "$revision" == 28 ]]; then args=("$work/base"); fi
     echo "ms,initial_c,coolant_requests,optional_requests,coolant,idle_rpm,idle_spread,stft,ltft,map,intake,o2_1,o2_2,load,adapter_v,ecu_v,idle_fuel,warmup,p95_s,max_s,fuel_s,distance_s,litres,commands" > "$out/$revision.csv"
     TRACE_DIRECTORY="$work/$revision" bash scripts/replay-background.sh "${args[@]}" >> "$out/$revision.csv"
     cat "$out/$revision.csv"
 done
-diff -qr "$work/28" "$work/29"
+diff -qr "$work/28" "$work/30"
 awk -F, '
   FNR==1 { next }
   NR==FNR { rows[FNR]=$0; next }
@@ -32,5 +33,5 @@ awk -F, '
     if ($1==410 && $4!=0) exit 1
   }
   END { if (FNR!=8 || length(rows)!=7) exit 1 }
-' "$out/28.csv" "$out/29.csv"
+' "$out/28.csv" "$out/30.csv"
 echo 'PASS identical primary and regular PID timelines, frame times and fuel estimates on seven replays'
